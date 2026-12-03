@@ -179,3 +179,17 @@ Use these unless the user asks otherwise:
 - **Docs in sync**: if you change a convention, the WS port, or the packaging layout, update this
   file accordingly.
 - **Commit format**: Conventional Commits.
+
+## New app line (`develop-1.0`)
+
+- Branch rule: `develop-1.0` is the long-lived line for the multi-window app; `release/*` season
+  branches take bug fixes only and are never merged from `develop-1.0` (cherry-pick fixes the other
+  way when needed). Do not push to `master` or `develop-1.0` directly; open a pull request from a
+  `feat/*` or `fix/*` branch.
+- Commits: `<type>(<scope>): <summary>` followed by `Refs: T-XXX` in the body. No `Co-Authored-By`
+  and no AI/tool trailer.
+- Working copies live on the external drive: `/Volumes/ExternalSSD/DevData/Workspace/Rogo/`
+  (`thingblock-desktop`, `thingblock-editor`, `thingblock-link` as siblings). Keep build outputs
+  (`target/`, `node_modules/`) there too.
+- A change to a contract (WS port/protocol, packaging layout, the editor-shell bridge) goes through
+  a pull request that the whole team (PO, Vinh, Le Ngoc Tuan) can see.

@@ -4,6 +4,15 @@ The ThingBlock desktop app. It bundles the [thingblock-editor](../thingblock-edi
 [thingblock-link](../thingblock-link) helper, which compiles and uploads firmware, into one
 installable app.
 
+## Branches
+
+- `develop-1.0` is the line for the new app (one app, several windows: home screen + editor).
+  Work for it lands here through pull requests from `feat/*` / `fix/*` branches.
+- `release/*` are the competition-season builds. They only receive bug fixes.
+- A season bug fix is cherry-picked onto `develop-1.0` when it applies there. `develop-1.0` is
+  never merged into a season branch.
+- `master` is untouched by the `develop-1.0` work.
+
 ## Prerequisites
 
 - Rust + Cargo
