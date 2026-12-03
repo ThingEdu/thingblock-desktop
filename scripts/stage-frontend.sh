@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Stage the built editor plus the thingblock-resource pack into frontend/, the
-# directory tauri.conf.json points frontendDist at. Runs after build:editor (it
-# consumes that build's output). macOS + Linux path; Windows uses
+# Stage the shell UI (home screen), the built editor and the thingblock-resource
+# pack into frontend/, the directory tauri.conf.json points frontendDist at. Runs
+# after build:editor and build:shell-ui (it consumes their output). Layout:
+#   frontend/index.html, assets/   home screen (shell-ui)
+#   frontend/editor/               the editor, opened in its own window
+#   frontend/thingblock-resource/  the resource pack, absolute base kept macOS + Linux path; Windows uses
 # stage-frontend.ps1.
 #
 # The pack ships inside the frontend so the editor reads it from its own origin.
@@ -18,6 +21,12 @@ EDITOR_DIR="$(cd "$DESKTOP_DIR/../thingblock-editor" && pwd)"
 FRONTEND_DIR="$DESKTOP_DIR/frontend"
 EDITOR_BUILD="$EDITOR_DIR/packages/thingblock-gui/build"
 RESOURCE_PACK="$EDITOR_DIR/packages/thingblock-resource/dist/thingblock-resource"
+SHELL_UI_BUILD="$DESKTOP_DIR/shell-ui/dist"
+
+if [ ! -d "$SHELL_UI_BUILD" ]; then
+    echo "stage-frontend: no shell UI build at $SHELL_UI_BUILD; run build:shell-ui first" >&2
+    exit 1
+fi
 
 if [ ! -d "$EDITOR_BUILD" ]; then
     echo "stage-frontend: no editor build at $EDITOR_BUILD; run build:editor first" >&2
@@ -28,9 +37,12 @@ if [ ! -d "$RESOURCE_PACK" ]; then
     exit 1
 fi
 
-echo "Staging editor build..."
+echo "Staging shell UI..."
 rm -rf "$FRONTEND_DIR"
-cp -R "$EDITOR_BUILD" "$FRONTEND_DIR"
+cp -R "$SHELL_UI_BUILD" "$FRONTEND_DIR"
+
+echo "Staging editor build..."
+cp -R "$EDITOR_BUILD" "$FRONTEND_DIR/editor"
 
 echo "Staging thingblock-resource pack into the frontend..."
 cp -R "$RESOURCE_PACK" "$FRONTEND_DIR/thingblock-resource"
@@ -40,7 +52,7 @@ cp -R "$RESOURCE_PACK" "$FRONTEND_DIR/thingblock-resource"
 # editor itself, so the editor artifact stays host-agnostic and reusable against a
 # cloud backend. The inline script runs before the deferred bundle.
 echo "Injecting the resource base..."
-INDEX="$FRONTEND_DIR/index.html"
+INDEX="$FRONTEND_DIR/editor/index.html"
 if ! grep -q '</head>' "$INDEX"; then
     echo "stage-frontend: no </head> in $INDEX; cannot inject the resource base" >&2
     exit 1

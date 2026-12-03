@@ -98,10 +98,23 @@ released independently; this shell pins to built artifacts.
 
 ## The frontend contract (don't drift from it)
 
-- `scripts/stage-frontend.{sh,ps1}` copies the editor's production build into `frontend/`
-  (gitignored) and drops the `thingblock-resource` pack in beside it, so the packs are served from
-  the editor's **own origin** — no CORS, no address-space check, on any platform. It runs *after*
-  `build:editor` in `beforeBuildCommand`, because it consumes that build's output.
+- `scripts/stage-frontend.{sh,ps1}` assembles `frontend/` (gitignored): the shell UI's build
+  (`shell-ui/dist`, the home screen) at the root, the editor's production build under `editor/`,
+  and the `thingblock-resource` pack in `thingblock-resource/`, so the packs are served from the
+  editor's **own origin** — no CORS, no address-space check, on any platform. It runs *after*
+  `build:editor` and `build:shell-ui` in `beforeBuildCommand`, because it consumes their output.
+- Two windows, both created by the shell: `home` (declared in `tauri.conf.json`, loads
+  `index.html`) and `editor` (created by the `open_editor` command, loads `editor/index.html`; in
+  `tauri dev` it loads the editor dev server on 8601). Home hides while the editor is open and
+  returns when it closes; closing home ends the app. Every webview command is listed in
+  `build.rs` and granted per window in `capabilities/home.json` / `capabilities/editor.json` —
+  a new command must be added to both places, and home must never get file or dialog access.
+- A native window close never runs the editor's `onbeforeunload` guard, so on a close request the
+  shell runs that guard itself (`windows::close_editor_with_guard`) and asks before dropping
+  unsaved work. Links that leave the app origin open in the system browser
+  (`navigation::decide`); they never replace an app page or open an app window.
+- `shell-ui/` is the home screen: Vite + React 18 + TypeScript, tested with Vitest + Testing
+  Library (`npm run test:shell-ui`, `invoke` mocked). It never imports editor code.
 - Never stage into the editor's own tree. `thingblock-editor` is a backend-agnostic client that also
   fronts the cloud service; a pack baked into its build would make the pack editor-versioned instead
   of service-versioned and leave desktop-only bytes in an artifact meant to be reused. This repo
@@ -121,6 +134,7 @@ Standard Rust toolchain (edition 2024) for the shell; npm for the Tauri CLI and 
 npm run tauri dev        # run the desktop app against the editor dev server + link sidecar
 npm run dist             # production installer (= tauri build): stages sidecar, builds the editor
 npm run dist:debug       # faster unoptimized bundle for local testing
+npm run test:shell-ui    # unit tests of the home screen
 cargo fmt --manifest-path src-tauri/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```

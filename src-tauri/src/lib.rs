@@ -9,7 +9,9 @@ use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
 mod confirm_dialog;
+mod navigation;
 mod project_file;
+mod windows;
 
 /// WS port the bundled `thingblock-link` sidecar listens on. Contract with the
 /// editor, which connects to `ws://localhost:<this>` — keep both sides in lockstep.
@@ -25,25 +27,37 @@ const SIDECAR_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 struct LinkSidecarState {
     child: Mutex<Option<CommandChild>>,
     exited_rx: Mutex<Option<tauri::async_runtime::Receiver<()>>>,
-    /// Set once we've started our own shutdown sequence, so the `window.close()`
-    /// it ends with isn't mistaken for a fresh user close request.
+    /// Set once the shutdown sequence has started: the exit it ends with must not be
+    /// mistaken for a fresh user request to quit.
     closing: AtomicBool,
+    /// Set while a quit is being decided (the editor may still ask about unsaved work), so the
+    /// editor window going away does not bring the home window back for a moment.
+    quitting: AtomicBool,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Must be first: a second copy of the app has to reach this callback before anything
+        // else starts (the sidecar owns port 3030, so two copies would fight for it).
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            windows::bring_forward(app);
+        }))
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(LinkSidecarState::default())
         .manage(project_file::ProjectFileState::default())
+        .manage(windows::CloseGuardState::default())
         .invoke_handler(tauri::generate_handler![
             project_file::pick_save_path,
             project_file::pick_open_path,
             project_file::write_project_file,
             project_file::read_project_file,
             project_file::set_window_title,
-            confirm_dialog::confirm_dialog
+            confirm_dialog::confirm_dialog,
+            windows::open_editor,
+            windows::editor_close_answer
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {
@@ -57,34 +71,80 @@ pub fn run() {
             // reports project-load failures through a generic alert and puts the real
             // exception on the console. Opening the inspector is opt-in via the
             // environment so support can ask for it without shipping it to every user.
+            // It opens on the home window; the editor window does the same when created.
             if std::env::var_os("THINGBLOCK_DEVTOOLS").is_some() {
-                // The window carries the config's default label; take whichever one
-                // exists rather than hard-coding it.
-                if let Some(window) = app.webview_windows().values().next() {
+                if let Some(window) = app.get_webview_window(windows::HOME) {
                     window.open_devtools();
                 }
             }
+            windows::install_menu(app.handle())?;
             spawn_link_sidecar(app.handle())?;
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                let state = window.state::<LinkSidecarState>();
-                if state.closing.swap(true, Ordering::SeqCst) {
-                    // This is the close we triggered ourselves after stopping the
-                    // sidecar; let it proceed instead of looping.
-                    return;
+            let app = window.app_handle();
+            match (window.label(), event) {
+                (windows::EDITOR, WindowEvent::CloseRequested { api, .. }) => {
+                    // The editor's own unsaved-work guard decides; see `windows`.
+                    api.prevent_close();
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        windows::close_editor_with_guard(&app).await;
+                    });
                 }
-                api.prevent_close();
-                let window = window.clone();
-                tauri::async_runtime::spawn(async move {
-                    stop_link_sidecar(&window.state::<LinkSidecarState>()).await;
-                    let _ = window.close();
-                });
+                (windows::EDITOR, WindowEvent::Destroyed) => {
+                    if !app
+                        .state::<LinkSidecarState>()
+                        .quitting
+                        .load(Ordering::SeqCst)
+                    {
+                        windows::show_home(app);
+                    }
+                }
+                (windows::HOME, WindowEvent::CloseRequested { api, .. }) => {
+                    // Home is the app's main window: closing it ends the app.
+                    api.prevent_close();
+                    request_quit(app);
+                }
+                _ => {}
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| match event {
+            tauri::RunEvent::ExitRequested { api, .. } => {
+                if !app
+                    .state::<LinkSidecarState>()
+                    .closing
+                    .load(Ordering::SeqCst)
+                {
+                    // Cmd+Q, menu Quit, last window closed: stop the sidecar first.
+                    api.prevent_exit();
+                    request_quit(app);
+                }
+            }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => windows::bring_forward(app),
+            _ => {}
+        });
+}
+
+/// Quit the app: let the editor ask about unsaved work, then stop the sidecar and exit.
+fn request_quit(app: &tauri::AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<LinkSidecarState>();
+        state.quitting.store(true, Ordering::SeqCst);
+        if !windows::close_editor_with_guard(&app).await {
+            state.quitting.store(false, Ordering::SeqCst);
+            return;
+        }
+        if state.closing.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        stop_link_sidecar(&state).await;
+        app.exit(0);
+    });
 }
 
 /// Request the sidecar to shut down gracefully (see `watch_stdin_for_shutdown` on

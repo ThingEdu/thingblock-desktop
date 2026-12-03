@@ -1,0 +1,25 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "editor",
+  "description": "The editor window: the project file and dialog commands it has always had, plus the close-guard answer. In `tauri dev` the editor comes from its dev server, hence the remote URL.",
+  "windows": [
+    "editor"
+  ],
+  "remote": {
+    "urls": [
+      "http://localhost:8601/*"
+    ]
+  },
+  "permissions": [
+    "core:default",
+    "dialog:allow-message",
+    "dialog:allow-confirm",
+    "allow-confirm-dialog",
+    "allow-editor-close-answer",
+    "allow-pick-open-path",
+    "allow-pick-save-path",
+    "allow-read-project-file",
+    "allow-set-window-title",
+    "allow-write-project-file"
+  ]
+}
