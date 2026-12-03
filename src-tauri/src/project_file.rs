@@ -45,7 +45,10 @@ pub fn with_project_extension(path: PathBuf) -> PathBuf {
     if has_ext {
         path
     } else {
-        let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+        let mut name = path
+            .file_name()
+            .map(|n| n.to_os_string())
+            .unwrap_or_default();
         name.push(".");
         name.push(PROJECT_EXTENSION);
         path.with_file_name(name)
@@ -76,7 +79,10 @@ pub fn decode_path_header(value: &str) -> Option<PathBuf> {
 }
 
 fn last_dir_file(app: &AppHandle) -> Option<PathBuf> {
-    app.path().app_config_dir().ok().map(|dir| dir.join(LAST_DIR_FILE))
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|dir| dir.join(LAST_DIR_FILE))
 }
 
 fn last_dir(app: &AppHandle) -> Option<PathBuf> {
@@ -163,7 +169,10 @@ pub fn write_project_file(
         .and_then(decode_path_header)
         .ok_or("missing project path")?;
     if !state.is_allowed(&path) {
-        return Err(format!("not a path chosen in the save dialog: {}", path.display()));
+        return Err(format!(
+            "not a path chosen in the save dialog: {}",
+            path.display()
+        ));
     }
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("expected the project as a raw body".into());
@@ -175,10 +184,16 @@ pub fn write_project_file(
 
 /// Read a project the user picked in the Open dialog.
 #[tauri::command]
-pub fn read_project_file(state: State<'_, ProjectFileState>, path: String) -> Result<Response, String> {
+pub fn read_project_file(
+    state: State<'_, ProjectFileState>,
+    path: String,
+) -> Result<Response, String> {
     let path = PathBuf::from(path);
     if !state.is_allowed(&path) {
-        return Err(format!("not a path chosen in the open dialog: {}", path.display()));
+        return Err(format!(
+            "not a path chosen in the open dialog: {}",
+            path.display()
+        ));
     }
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(Response::new(bytes))
@@ -196,17 +211,32 @@ mod tests {
 
     #[test]
     fn adds_the_extension_when_missing() {
-        assert_eq!(with_project_extension("/a/Dự án".into()), PathBuf::from("/a/Dự án.tb"));
-        assert_eq!(with_project_extension("/a/x.tb".into()), PathBuf::from("/a/x.tb"));
-        assert_eq!(with_project_extension("/a/x.TB".into()), PathBuf::from("/a/x.TB"));
-        assert_eq!(with_project_extension("/a/x.sb3".into()), PathBuf::from("/a/x.sb3.tb"));
+        assert_eq!(
+            with_project_extension("/a/Dự án".into()),
+            PathBuf::from("/a/Dự án.tb")
+        );
+        assert_eq!(
+            with_project_extension("/a/x.tb".into()),
+            PathBuf::from("/a/x.tb")
+        );
+        assert_eq!(
+            with_project_extension("/a/x.TB".into()),
+            PathBuf::from("/a/x.TB")
+        );
+        assert_eq!(
+            with_project_extension("/a/x.sb3".into()),
+            PathBuf::from("/a/x.sb3.tb")
+        );
     }
 
     #[test]
     fn decodes_uri_encoded_paths() {
         // encodeURIComponent('/Users/em/Dự án ThingBlock.tb')
         let header = "%2FUsers%2Fem%2FD%E1%BB%B1%20%C3%A1n%20ThingBlock.tb";
-        assert_eq!(decode_path_header(header), Some(PathBuf::from("/Users/em/Dự án ThingBlock.tb")));
+        assert_eq!(
+            decode_path_header(header),
+            Some(PathBuf::from("/Users/em/Dự án ThingBlock.tb"))
+        );
         assert_eq!(decode_path_header(""), None);
         assert_eq!(decode_path_header("%zz"), None);
         assert_eq!(decode_path_header("%E1"), None);
