@@ -5,16 +5,20 @@
   "identifier": "com.thingblock.desktop",
   "build": {
     "frontendDist": "../frontend",
-    "devUrl": "http://localhost:8601",
-    "beforeDevCommand": "npm run stage:sidecar && npm run dev:editor",
-    "beforeBuildCommand": "npm run stage:sidecar && npm run build:editor && npm run stage:frontend"
+    "devUrl": "http://localhost:1420",
+    "beforeDevCommand": "npm run stage:sidecar && npm run dev:ui",
+    "beforeBuildCommand": "npm run stage:sidecar && npm run build:editor && npm run build:shell-ui && npm run stage:frontend"
   },
   "app": {
     "windows": [
       {
+        "label": "home",
         "title": "ThingBlock",
+        "url": "index.html",
         "width": 1280,
         "height": 800,
+        "minWidth": 900,
+        "minHeight": 600,
         "resizable": true,
         "fullscreen": false,
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,LocalNetworkAccessChecks,PrivateNetworkAccessRespectPreflightResults,BlockInsecurePrivateNetworkRequests"
