@@ -8,6 +8,33 @@ use reqwest::Url;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use zeroize::Zeroizing;
+
+/// A token or ticket. Wiped from memory when dropped, never printed: `{:?}` shows `<redacted>`.
+#[derive(Clone)]
+pub struct Secret(Zeroizing<String>);
+
+impl Secret {
+    pub fn new(value: String) -> Self {
+        Self(Zeroizing::new(value))
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
+impl<'de> Deserialize<'de> for Secret {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(Secret::new)
+    }
+}
 
 /// How a call to the service failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,7 +46,7 @@ pub enum ApiFailure {
     /// An answer that is not the service's own envelope, or a 5xx without a code.
     Server { status: u16 },
     /// The service refused with its error envelope.
-    Refused(ApiError),
+    Refused(Box<ApiError>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -32,15 +59,23 @@ pub struct ApiError {
     pub attempts_left: Option<u64>,
     /// First `error.fields[].rule`, e.g. `min_length`, `common`, `same_as_current`.
     pub rule: Option<String>,
+    /// First `error.fields[].field`, e.g. `refreshToken`.
+    pub field: Option<String>,
 }
 
 impl ApiFailure {
-    /// True when the service said this refresh token / session is no longer valid.
+    /// True only when the service itself said this refresh token / session is no longer valid.
+    /// Anything else (a proxy answering 400, a 404, a 5xx) says nothing about the session, so it
+    /// must not sign people out or delete what is remembered: it counts as "offline, retry".
     pub fn is_session_gone(&self) -> bool {
-        matches!(self, ApiFailure::Refused(e) if matches!(
-            e.code.as_str(),
-            "SESSION_EXPIRED" | "AUTH_REQUIRED" | "TOKEN_EXPIRED" | "BAD_REQUEST" | "VALIDATION_FAILED"
-        ))
+        match self {
+            ApiFailure::Refused(e) => match e.code.as_str() {
+                "SESSION_EXPIRED" | "AUTH_REQUIRED" | "TOKEN_EXPIRED" => true,
+                "VALIDATION_FAILED" => e.field.as_deref() == Some("refreshToken"),
+                _ => false,
+            },
+            _ => false,
+        }
     }
 
     pub fn is_account_disabled(&self) -> bool {
@@ -83,7 +118,7 @@ pub struct Account {
 #[serde(rename_all = "camelCase")]
 pub struct Tokens {
     pub access_token: AccessToken,
-    pub refresh_token: String,
+    pub refresh_token: Secret,
     pub account: Account,
 }
 
@@ -91,14 +126,14 @@ pub struct Tokens {
 #[serde(rename_all = "camelCase")]
 pub struct RefreshedTokens {
     pub access_token: AccessToken,
-    pub refresh_token: String,
+    pub refresh_token: Secret,
 }
 
 #[derive(Debug)]
 pub enum StudentLogin {
     Ok(Tokens),
     PasswordChangeRequired {
-        change_token: String,
+        change_token: Secret,
         expires_at: i64,
     },
 }
@@ -122,6 +157,15 @@ pub enum ResetOutcome {
 pub struct ResendInfo {
     pub next_resend_in_sec: Option<u64>,
     pub resends_left_this_hour: Option<u64>,
+}
+
+fn first_field(error: Option<&Value>, key: &str) -> Option<String> {
+    error
+        .and_then(|e| e.get("fields"))
+        .and_then(|f| f.get(0))
+        .and_then(|f| f.get(key))
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 pub struct ApiClient {
@@ -196,7 +240,7 @@ impl ApiClient {
             });
         };
         let details = error.and_then(|e| e.get("details"));
-        Err(ApiFailure::Refused(ApiError {
+        Err(ApiFailure::Refused(Box::new(ApiError {
             status: status.as_u16(),
             code: code.to_string(),
             retry_after_sec: error
@@ -210,13 +254,9 @@ impl ApiClient {
             attempts_left: details
                 .and_then(|d| d.get("attemptsLeft"))
                 .and_then(Value::as_u64),
-            rule: error
-                .and_then(|e| e.get("fields"))
-                .and_then(|f| f.get(0))
-                .and_then(|f| f.get("rule"))
-                .and_then(Value::as_str)
-                .map(str::to_string),
-        }))
+            rule: first_field(error, "rule"),
+            field: first_field(error, "field"),
+        })))
     }
 
     async fn post(&self, path: &str, body: Value) -> Result<Value, ApiFailure> {
@@ -254,8 +294,8 @@ impl ApiClient {
                 let change_token = data
                     .get("changeToken")
                     .and_then(Value::as_str)
-                    .ok_or(ApiFailure::Server { status: 200 })?
-                    .to_string();
+                    .map(|t| Secret::new(t.to_string()))
+                    .ok_or(ApiFailure::Server { status: 200 })?;
                 let expires_at = data.get("expiresAt").and_then(Value::as_i64).unwrap_or(0);
                 Ok(StudentLogin::PasswordChangeRequired {
                     change_token,

@@ -139,10 +139,12 @@ released independently; this shell pins to built artifacts.
   window cannot call them. Do not add them to `editor.json`.
 - Addresses are fixed at build time: `THINGEDU_API_BASE` (the service's **public door**, https) and
   `THINGEDU_WEB_BASE` (Thing Notebook, for "Tạo tài khoản" and "Vào lớp bằng mã lớp"). Unset means
-  the app runs as a guest. Debug builds also read both from the environment. In development with a
+  the app runs as a guest. A release build accepts https addresses only. Debug builds also read both
+  from the environment and accept http for this computer. In development with a
   local service, `THINGEDU_DEV_CLIENT_IP_HEADER="CF-Connecting-IP: 127.0.0.1"` makes the app send the
-  header that the real proxy would add; it is read in debug builds only and only for a service on
-  this computer (`dev_client_ip_header`). A real build must never send it.
+  header that the real proxy would add; it exists in debug builds only (compiled out with
+  `#[cfg(debug_assertions)]`) and only applies to a service on this computer. A release build
+  never sends it.
 - The home page carries a strict Content-Security-Policy as a `<meta>` tag (`shell-ui/index.html`);
   keep inline scripts and inline styles out of `shell-ui`.
 - Tests: `cargo test` (mock HTTP server, fake secret store). Against a real local service:

@@ -201,6 +201,17 @@ describe('B3 forgot password', () => {
     expect(screen.getByLabelText('Mật khẩu mới')).toHaveValue('mat-khau-moi');
   });
 
+  it('an email without @ is not sent and gets the plain message', async () => {
+    const user = await openLogin();
+    await user.click(screen.getAllByRole('button', { name: 'Quên mật khẩu?' })[0]);
+    await user.type(screen.getByLabelText('Email'), 'co.lan');
+    await user.click(screen.getByRole('button', { name: 'Gửi mã' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Email chưa đúng. Kiểm tra lại dấu @ và phần đuôi, ví dụ gmail.com.',
+    );
+    expect(called('identity_forgot')).toHaveLength(0);
+  });
+
   it('too many requests for a code says how long to wait', async () => {
     const user = await openLogin();
     await toForgot(user);

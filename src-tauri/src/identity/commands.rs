@@ -50,12 +50,23 @@ fn pick(built_in: Option<&str>, var: &str) -> Option<Url> {
         .and_then(parse_base)
 }
 
-/// `THINGEDU_DEV_CLIENT_IP_HEADER="CF-Connecting-IP: 127.0.0.1"`, read in debug builds only.
+/// `THINGEDU_DEV_CLIENT_IP_HEADER="CF-Connecting-IP: 127.0.0.1"`. Debug builds only: this code
+/// does not exist in a release build.
+#[cfg(debug_assertions)]
 fn dev_setting() -> Option<String> {
-    if cfg!(debug_assertions) {
-        std::env::var("THINGEDU_DEV_CLIENT_IP_HEADER").ok()
-    } else {
-        None
+    std::env::var("THINGEDU_DEV_CLIENT_IP_HEADER").ok()
+}
+
+/// Headers sent on every call: none in a release build.
+fn client_headers(base: &Url) -> reqwest::header::HeaderMap {
+    #[cfg(debug_assertions)]
+    {
+        dev_client_ip_header(base, dev_setting().as_deref())
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = base;
+        reqwest::header::HeaderMap::new()
     }
 }
 
@@ -65,6 +76,7 @@ fn dev_setting() -> Option<String> {
 /// the setting is read only in debug builds (`dev_setting`), it is honoured only when the service
 /// address is on this computer, and a real build never has a way to set it. In real use the app
 /// must NOT send it: the proxy adds it, and an app-supplied value would be ignored or refused.
+#[cfg(debug_assertions)]
 pub fn dev_client_ip_header(base: &Url, setting: Option<&str>) -> reqwest::header::HeaderMap {
     use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
     let mut headers = HeaderMap::new();
@@ -81,13 +93,18 @@ pub fn dev_client_ip_header(base: &Url, setting: Option<&str>) -> reqwest::heade
     headers
 }
 
-/// A base address must be https, or http on this computer (a local service while developing).
+/// A base address must be https. Plain http is accepted only in a debug build and only for this
+/// computer (a local service while developing); a release build refuses it.
 pub fn parse_base(value: &str) -> Option<Url> {
+    parse_base_with(value, cfg!(debug_assertions))
+}
+
+fn parse_base_with(value: &str, allow_local_http: bool) -> Option<Url> {
     let url = Url::parse(value.trim()).ok()?;
     let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     match url.scheme() {
         "https" => Some(url),
-        "http" if local => Some(url),
+        "http" if local && allow_local_http => Some(url),
         _ => None,
     }
 }
@@ -114,7 +131,7 @@ pub struct IdentityState {
 pub fn install(app: &AppHandle, data_dir: &Path) {
     let endpoints = Endpoints::from_build();
     let api = endpoints.api.map(|base| {
-        let headers = dev_client_ip_header(&base, dev_setting().as_deref());
+        let headers = client_headers(&base);
         ApiClient::with_headers(base, env!("CARGO_PKG_VERSION"), CALL_TIMEOUT, headers)
     });
     if api.is_none() {
@@ -263,15 +280,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_https_or_local_http_bases_are_accepted() {
-        assert!(parse_base("https://api.example.com").is_some());
-        assert!(parse_base("http://localhost:8141").is_some());
-        assert!(parse_base("http://127.0.0.1:8141").is_some());
-        assert!(parse_base("http://api.example.com").is_none());
-        assert!(parse_base("file:///etc").is_none());
-        assert!(parse_base("not a url").is_none());
+    fn a_release_build_accepts_https_only() {
+        let release = |v: &str| parse_base_with(v, false);
+        assert!(release("https://api.example.com").is_some());
+        assert!(release("http://localhost:8141").is_none());
+        assert!(release("http://127.0.0.1:8141").is_none());
+        assert!(release("http://api.example.com").is_none());
+        assert!(release("file:///etc").is_none());
+        assert!(release("not a url").is_none());
     }
 
+    #[test]
+    fn a_debug_build_also_accepts_http_on_this_computer() {
+        let debug = |v: &str| parse_base_with(v, true);
+        assert!(debug("http://localhost:8141").is_some());
+        assert!(debug("http://127.0.0.1:8141").is_some());
+        assert!(debug("http://api.example.com").is_none());
+        assert!(debug("https://api.example.com").is_some());
+    }
+
+    #[cfg(debug_assertions)]
     #[test]
     fn the_development_ip_header_is_sent_only_to_a_local_service() {
         let local = Url::parse("http://localhost:8142").unwrap();

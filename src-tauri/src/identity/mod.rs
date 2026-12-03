@@ -17,10 +17,9 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tokio::sync::Mutex;
-use zeroize::Zeroizing;
 
 use client::{
-    ApiClient, ApiError, ApiFailure, Kind, ResendInfo, ResetOutcome, StudentLogin, Tokens,
+    ApiClient, ApiError, ApiFailure, Kind, ResendInfo, ResetOutcome, Secret, StudentLogin, Tokens,
     VerifyOutcome,
 };
 use store::{Profile, ProfileFile, SecretStore};
@@ -116,14 +115,16 @@ impl IdentityError {
             ApiFailure::Network => Self::code("offline"),
             ApiFailure::Timeout => Self::code("timeout"),
             ApiFailure::Server { .. } => Self::code("busy"),
-            ApiFailure::Refused(ApiError {
-                status,
-                code,
-                retry_after_sec,
-                scope,
-                attempts_left,
-                rule,
-            }) => {
+            ApiFailure::Refused(refused) => {
+                let ApiError {
+                    status,
+                    code,
+                    retry_after_sec,
+                    scope,
+                    attempts_left,
+                    rule,
+                    field: _,
+                } = *refused;
                 let mapped = match code.as_str() {
                     "INVALID_CREDENTIALS" => "invalid_credentials",
                     "LOGIN_LOCKED" => "locked",
@@ -205,7 +206,7 @@ impl From<ResendInfo> for ResendResult {
 }
 
 struct PendingChange {
-    token: Zeroizing<String>,
+    token: Secret,
     expires_at_ms: i64,
 }
 
@@ -213,7 +214,7 @@ struct Session {
     phase: Phase,
     profile: Option<Profile>,
     access_expires_ms: i64,
-    refresh: Option<Zeroizing<String>>,
+    refresh: Option<Secret>,
     remembered: bool,
     reason: Option<&'static str>,
     offline_attempts: u32,
@@ -376,7 +377,7 @@ impl Identity {
                     expires_at,
                 } => {
                     *self.shared.pending_change.lock().await = Some(PendingChange {
-                        token: Zeroizing::new(change_token),
+                        token: change_token,
                         expires_at_ms: expires_at,
                     });
                     Ok(LoginOutcome::PasswordChange { expires_at })
@@ -397,7 +398,7 @@ impl Identity {
             return Err(IdentityError::code("change_expired"));
         };
         match api
-            .complete_password_change(&pending.token, new_password, remember)
+            .complete_password_change(pending.token.expose(), new_password, remember)
             .await
         {
             Ok(tokens) => self.establish(tokens, remember, epoch).await,
@@ -500,7 +501,7 @@ impl Identity {
         let this = self.clone();
         Some(tokio::spawn(async move {
             if let Some(api) = this.shared.api.as_ref() {
-                if let Err(e) = api.logout(&token).await {
+                if let Err(e) = api.logout(token.expose()).await {
                     log::warn!("sign-out was not confirmed by the account service: {e:?}");
                 }
             }
@@ -519,7 +520,7 @@ impl Identity {
             // The person cancelled while this was in flight: do not sign in, and do not leave
             // a live session at the service behind.
             if let Some(api) = self.shared.api.as_ref() {
-                let _ = api.logout(&tokens.refresh_token).await;
+                let _ = api.logout(tokens.refresh_token.expose()).await;
             }
             return Err(IdentityError::code("cancelled"));
         }
@@ -530,14 +531,14 @@ impl Identity {
         };
         // A new sign-in replaces whoever was remembered on this computer.
         self.forget_stored().await;
-        let remembered = remember && self.persist(&profile, &tokens.refresh_token).await;
+        let remembered = remember && self.persist(&profile, tokens.refresh_token.expose()).await;
         let state = {
             let mut session = self.shared.session.lock().await;
             *session = Session {
                 phase: Phase::SignedIn,
                 profile: Some(profile.clone()),
                 access_expires_ms: tokens.access_token.expires_at,
-                refresh: Some(Zeroizing::new(tokens.refresh_token)),
+                refresh: Some(tokens.refresh_token),
                 remembered,
                 reason: None,
                 offline_attempts: 0,
@@ -559,7 +560,7 @@ impl Identity {
     async fn persist(&self, profile: &Profile, refresh_token: &str) -> bool {
         let store = self.shared.store.clone();
         let account = profile.sub.clone();
-        let secret = refresh_token.to_string();
+        let secret = zeroize::Zeroizing::new(refresh_token.to_string());
         let saved = blocking(move || store.save(&account, &secret)).await;
         if let Err(e) = saved {
             log::warn!("the secret store refused the sign-in, not remembering: {e}");
@@ -623,7 +624,7 @@ impl Identity {
                 phase: Phase::Guest,
                 profile: Some(profile),
                 access_expires_ms: 0,
-                refresh: Some(Zeroizing::new(token)),
+                refresh: Some(Secret::new(token)),
                 remembered: true,
                 reason: None,
                 offline_attempts: 0,
@@ -655,7 +656,7 @@ impl Identity {
             }
             (token, session.generation)
         };
-        let result = api.refresh(&token).await;
+        let result = api.refresh(token.expose()).await;
         let mut session = self.shared.session.lock().await;
         if session.generation != generation {
             return;
@@ -666,11 +667,14 @@ impl Identity {
         match result {
             Ok(tokens) => {
                 if let (true, Some(profile)) = (session.remembered, session.profile.as_ref()) {
-                    save = Some((profile.sub.clone(), tokens.refresh_token.clone()));
+                    save = Some((
+                        profile.sub.clone(),
+                        tokens.refresh_token.expose().to_string(),
+                    ));
                 }
                 session.phase = Phase::SignedIn;
                 session.access_expires_ms = tokens.access_token.expires_at;
-                session.refresh = Some(Zeroizing::new(tokens.refresh_token));
+                session.refresh = Some(tokens.refresh_token);
                 session.offline_attempts = 0;
             }
             Err(f) if f.is_account_disabled() || f.is_session_gone() => {

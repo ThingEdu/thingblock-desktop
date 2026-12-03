@@ -71,7 +71,7 @@ export function codeError(e: IdentityError): string {
 export function forgotError(e: IdentityError): string {
   switch (e.code) {
     case 'validation':
-      return 'Email chưa đúng dạng. Ví dụ: ten@example.com.';
+      return 'Email chưa đúng. Kiểm tra lại dấu @ và phần đuôi, ví dụ gmail.com.';
     case 'rate_limited':
       return `Bạn đã xin mã nhiều lần. Thử lại sau ${minutes(e.retryAfterSec)} phút.`;
     case 'offline':

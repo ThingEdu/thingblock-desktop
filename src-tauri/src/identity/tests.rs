@@ -557,12 +557,12 @@ async fn forgot_then_reset_signs_in_or_asks_for_the_activation_code() {
 #[test]
 fn service_refusals_map_to_stable_codes() {
     let code = |status: u16, code: &str| {
-        IdentityError::from_api(ApiFailure::Refused(ApiError {
+        IdentityError::from_api(ApiFailure::Refused(Box::new(ApiError {
             status,
             code: code.into(),
             retry_after_sec: Some(900),
             ..Default::default()
-        }))
+        })))
     };
     assert_eq!(code(401, "INVALID_CREDENTIALS").code, "invalid_credentials");
     let locked = code(429, "LOGIN_LOCKED");
@@ -874,6 +874,83 @@ async fn losing_the_network_keeps_the_person_signed_in_and_retries_with_backoff(
     assert_eq!(phases, ["signed_in", "offline", "signed_in"]);
 }
 
+async fn refresh_answered(f: &Fixture, response: ResponseTemplate) -> PublicState {
+    signed_in_near_expiry(f, true).await;
+    mock(&f.server, "POST", "/v1/auth/refresh", response).await;
+    f.identity.tick().await;
+    f.identity.state().await
+}
+
+#[tokio::test]
+async fn a_proxy_or_misconfiguration_answer_never_signs_anyone_out() {
+    // 400 BAD_REQUEST (public door without its IP header), a bare 404, a 400 about another field,
+    // a 502 page: none of these says the session ended.
+    for response in [
+        refused(400, "BAD_REQUEST", json!({})),
+        ResponseTemplate::new(404),
+        refused(
+            400,
+            "VALIDATION_FAILED",
+            json!({"fields": [{"field": "email", "rule": "format"}]}),
+        ),
+        ResponseTemplate::new(502).set_body_string("<html>bad gateway</html>"),
+        refused(429, "RATE_LIMITED", json!({})),
+    ] {
+        let f = fixture().await;
+        let state = refresh_answered(&f, response).await;
+        assert_eq!(state.state, Phase::Offline, "still signed in");
+        assert_eq!(
+            f.store.get(SUB).as_deref(),
+            Some(REFRESH),
+            "Keychain item kept"
+        );
+        assert!(ProfileFile::in_dir(f.dir.path()).exists(), "profile kept");
+    }
+}
+
+#[tokio::test]
+async fn only_the_services_own_session_codes_end_the_session() {
+    for response in [
+        refused(401, "SESSION_EXPIRED", json!({})),
+        refused(401, "AUTH_REQUIRED", json!({})),
+        refused(401, "TOKEN_EXPIRED", json!({})),
+        refused(
+            400,
+            "VALIDATION_FAILED",
+            json!({"fields": [{"field": "refreshToken", "rule": "format"}]}),
+        ),
+    ] {
+        let f = fixture().await;
+        let state = refresh_answered(&f, response).await;
+        assert_eq!(state.state, Phase::Expired);
+        assert_eq!(f.store.len(), 0);
+    }
+}
+
+#[test]
+fn tokens_never_show_in_debug_output() {
+    let parsed: client::Tokens = serde_json::from_value(tokens("adult", 1000, REFRESH)).unwrap();
+    let refreshed: client::RefreshedTokens = serde_json::from_value(json!({
+        "accessToken": {"token": ACCESS, "expiresAt": 1},
+        "refreshToken": REFRESH
+    }))
+    .unwrap();
+    let ticket = client::StudentLogin::PasswordChangeRequired {
+        change_token: client::Secret::new("CHANGE-TICKET".into()),
+        expires_at: 1,
+    };
+    let text = format!(
+        "{parsed:?} {refreshed:?} {ticket:?} {:?}",
+        client::VerifyOutcome::SignedIn(
+            serde_json::from_value(tokens("adult", 1000, REFRESH)).unwrap()
+        )
+    );
+    for secret in [ACCESS, REFRESH, "CHANGE-TICKET"] {
+        assert!(!text.contains(secret), "{secret} printed: {text}");
+    }
+    assert!(text.contains("<redacted>"));
+}
+
 #[test]
 fn retry_delays_double_from_30_seconds_up_to_10_minutes() {
     let t = Timing::default();
@@ -1032,6 +1109,7 @@ async fn a_new_sign_in_replaces_whoever_was_remembered() {
 /// mailbox, which the public door does not serve, go to the main door. Not part of the normal run:
 /// `THINGEDU_LIVE_API=http://localhost:8142 THINGEDU_LIVE_MAIN=http://localhost:8141
 ///  THINGEDU_DEV_CLIENT_IP_HEADER="CF-Connecting-IP: 127.0.0.1" cargo test live_ -- --ignored --nocapture`.
+#[cfg(debug_assertions)]
 #[tokio::test]
 #[ignore = "needs a running account service"]
 async fn live_adult_flows_against_the_account_service() {
