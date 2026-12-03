@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use tauri::menu::{Menu, MenuItem, Submenu};
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 
@@ -54,8 +54,29 @@ pub struct CloseGuardState {
     pending: Mutex<Option<tauri::async_runtime::Sender<bool>>>,
 }
 
+/// Event the home window listens to: `true` while the editor window exists.
+pub const EDITOR_OPEN_EVENT: &str = "shell://editor-open";
+
 fn editor_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window(EDITOR)
+}
+
+/// Tell the home window whether the editor window exists.
+pub fn announce_editor_open(app: &AppHandle, open: bool) {
+    let _ = app.emit_to(HOME, EDITOR_OPEN_EVENT, open);
+}
+
+/// Whether the editor window exists (the sign-out flow asks before closing it).
+#[tauri::command]
+pub fn editor_is_open(app: AppHandle) -> bool {
+    editor_window(&app).is_some()
+}
+
+/// Close the editor window for a sign-out, asking about unsaved work first. False when the
+/// person chose to stay, in which case they stay signed in.
+#[tauri::command]
+pub async fn close_editor_for_sign_out(app: AppHandle) -> bool {
+    close_editor_with_guard(&app).await
 }
 
 /// Show the home window in front.
@@ -92,6 +113,7 @@ pub async fn open_editor(app: AppHandle) -> Result<(), String> {
     if let Some(home) = app.get_webview_window(HOME) {
         let _ = home.hide();
     }
+    announce_editor_open(&app, true);
     Ok(())
 }
 

@@ -126,6 +126,29 @@ released independently; this shell pins to built artifacts.
   the link's own `/resources` route, which works there because the dev origin
   (`http://localhost:8601`) is itself loopback.
 
+## Sign-in (home window only)
+
+- `src-tauri/src/identity/` holds the whole sign-in: `client` (the account service API), `store`
+  (Keychain / Credential Manager, service `vn.thingedu.thingblock`, account = `sub`, plus a profile
+  file with `{sub, kind, displayName}` while "Ghi nhớ tôi" is on), `commands` (the `identity_*`
+  webview commands and the `identity://changed` event) and `mod` (session, refresh, offline).
+  Tokens never reach the webview. The app is a **public client**: no secret, no
+  `Authorization: Client`, no `clientIp`; `client` is `thingblock-desktop/<version>`; every call is
+  made from Rust (the service's public door allows no browser origin).
+- `identity_*` commands are granted to the `home` window only (`capabilities/home.json`); the editor
+  window cannot call them. Do not add them to `editor.json`.
+- Addresses are fixed at build time: `THINGEDU_API_BASE` (the service's **public door**, https) and
+  `THINGEDU_WEB_BASE` (Thing Notebook, for "Tạo tài khoản" and "Vào lớp bằng mã lớp"). Unset means
+  the app runs as a guest. Debug builds also read both from the environment. In development with a
+  local service, `THINGEDU_DEV_CLIENT_IP_HEADER="CF-Connecting-IP: 127.0.0.1"` makes the app send the
+  header that the real proxy would add; it is read in debug builds only and only for a service on
+  this computer (`dev_client_ip_header`). A real build must never send it.
+- The home page carries a strict Content-Security-Policy as a `<meta>` tag (`shell-ui/index.html`);
+  keep inline scripts and inline styles out of `shell-ui`.
+- Tests: `cargo test` (mock HTTP server, fake secret store). Against a real local service:
+  `cargo test live_ -- --ignored` (see the test's doc comment). `cargo test real_keychain -- --ignored`
+  touches the real macOS login Keychain.
+
 ## Build, run, lint
 
 Standard Rust toolchain (edition 2024) for the shell; npm for the Tauri CLI and frontend glue.

@@ -1,0 +1,362 @@
+//! The account service API, as the desktop app uses it: public client, no secret, no
+//! `Authorization: Client`, no `clientIp`. Calls are made here in Rust, never from the webview
+//! (the public door allows no browser origin).
+
+use std::time::Duration;
+
+use reqwest::Url;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+/// How a call to the service failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApiFailure {
+    /// No connection (DNS, refused, reset).
+    Network,
+    /// The service did not answer within the call timeout.
+    Timeout,
+    /// An answer that is not the service's own envelope, or a 5xx without a code.
+    Server { status: u16 },
+    /// The service refused with its error envelope.
+    Refused(ApiError),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ApiError {
+    pub status: u16,
+    pub code: String,
+    pub retry_after_sec: Option<u64>,
+    /// `error.details.scope`: `email`, `network` or `global`.
+    pub scope: Option<String>,
+    pub attempts_left: Option<u64>,
+    /// First `error.fields[].rule`, e.g. `min_length`, `common`, `same_as_current`.
+    pub rule: Option<String>,
+}
+
+impl ApiFailure {
+    /// True when the service said this refresh token / session is no longer valid.
+    pub fn is_session_gone(&self) -> bool {
+        matches!(self, ApiFailure::Refused(e) if matches!(
+            e.code.as_str(),
+            "SESSION_EXPIRED" | "AUTH_REQUIRED" | "TOKEN_EXPIRED" | "BAD_REQUEST" | "VALIDATION_FAILED"
+        ))
+    }
+
+    pub fn is_account_disabled(&self) -> bool {
+        matches!(self, ApiFailure::Refused(e) if e.code == "ACCOUNT_DISABLED")
+    }
+
+    pub fn code(&self) -> Option<&str> {
+        match self {
+            ApiFailure::Refused(e) => Some(e.code.as_str()),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Adult,
+    Student,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessToken {
+    // The token itself is not read: nothing in this slice calls the service with it, so it is
+    // dropped on arrival. Only its expiry matters, to refresh in time.
+    /// Epoch milliseconds.
+    pub expires_at: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub sub: String,
+    pub kind: Kind,
+    pub display_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tokens {
+    pub access_token: AccessToken,
+    pub refresh_token: String,
+    pub account: Account,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefreshedTokens {
+    pub access_token: AccessToken,
+    pub refresh_token: String,
+}
+
+#[derive(Debug)]
+pub enum StudentLogin {
+    Ok(Tokens),
+    PasswordChangeRequired {
+        change_token: String,
+        expires_at: i64,
+    },
+}
+
+#[derive(Debug)]
+pub enum VerifyOutcome {
+    SignedIn(Tokens),
+    /// Code accepted, but no session: sign in with the password.
+    Verified,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ResetOutcome {
+    SignedIn,
+    /// The password changed and the account still needs the code from the mail.
+    VerifyEmail,
+    SignIn,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResendInfo {
+    pub next_resend_in_sec: Option<u64>,
+    pub resends_left_this_hour: Option<u64>,
+}
+
+pub struct ApiClient {
+    http: reqwest::Client,
+    base: Url,
+    label: String,
+}
+
+impl ApiClient {
+    #[cfg(test)]
+    pub fn new(base: Url, version: &str, timeout: Duration) -> Self {
+        Self::with_headers(base, version, timeout, reqwest::header::HeaderMap::new())
+    }
+
+    /// `headers` are sent on every call. Empty in a real build: the public door takes the
+    /// person's address from the header its own proxy adds, never from the app.
+    pub fn with_headers(
+        base: Url,
+        version: &str,
+        timeout: Duration,
+        headers: reqwest::header::HeaderMap,
+    ) -> Self {
+        let http = reqwest::Client::builder()
+            .default_headers(headers)
+            .timeout(timeout)
+            .user_agent(format!("thingblock-desktop/{version}"))
+            .build()
+            .expect("a client with a timeout and a user agent always builds");
+        Self {
+            http,
+            base,
+            label: format!("thingblock-desktop/{version}"),
+        }
+    }
+
+    fn url(&self, path: &str) -> Url {
+        let mut url = self.base.clone();
+        let joined = format!("{}{}", url.path().trim_end_matches('/'), path);
+        url.set_path(&joined);
+        url
+    }
+
+    async fn send(&self, request: reqwest::RequestBuilder) -> Result<Value, ApiFailure> {
+        let response = request.send().await.map_err(|e| {
+            if e.is_timeout() {
+                ApiFailure::Timeout
+            } else {
+                ApiFailure::Network
+            }
+        })?;
+        let status = response.status();
+        let retry_header = response
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok());
+        let bytes = response.bytes().await.map_err(|e| {
+            if e.is_timeout() {
+                ApiFailure::Timeout
+            } else {
+                ApiFailure::Network
+            }
+        })?;
+        let body: Option<Value> = serde_json::from_slice(&bytes).ok();
+        if status.is_success() {
+            return Ok(body.unwrap_or(Value::Null));
+        }
+        let error = body.as_ref().and_then(|b| b.get("error"));
+        let Some(code) = error.and_then(|e| e.get("code")).and_then(Value::as_str) else {
+            return Err(ApiFailure::Server {
+                status: status.as_u16(),
+            });
+        };
+        let details = error.and_then(|e| e.get("details"));
+        Err(ApiFailure::Refused(ApiError {
+            status: status.as_u16(),
+            code: code.to_string(),
+            retry_after_sec: error
+                .and_then(|e| e.get("retryAfterSec"))
+                .and_then(Value::as_u64)
+                .or(retry_header),
+            scope: details
+                .and_then(|d| d.get("scope"))
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            attempts_left: details
+                .and_then(|d| d.get("attemptsLeft"))
+                .and_then(Value::as_u64),
+            rule: error
+                .and_then(|e| e.get("fields"))
+                .and_then(|f| f.get(0))
+                .and_then(|f| f.get("rule"))
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        }))
+    }
+
+    async fn post(&self, path: &str, body: Value) -> Result<Value, ApiFailure> {
+        self.send(self.http.post(self.url(path)).json(&body)).await
+    }
+
+    fn data<T: DeserializeOwned>(value: Value) -> Result<T, ApiFailure> {
+        let data = value.get("data").cloned().unwrap_or(Value::Null);
+        serde_json::from_value(data).map_err(|_| ApiFailure::Server { status: 200 })
+    }
+
+    pub async fn adult_login(
+        &self,
+        email: &str,
+        password: &str,
+        persist: bool,
+    ) -> Result<Tokens, ApiFailure> {
+        let body =
+            json!({"email": email, "password": password, "client": self.label, "persist": persist});
+        Self::data(self.post("/v1/auth/adult/login", body).await?)
+    }
+
+    pub async fn student_login(
+        &self,
+        login: &str,
+        password: &str,
+        persist: bool,
+    ) -> Result<StudentLogin, ApiFailure> {
+        let body =
+            json!({"login": login, "password": password, "client": self.label, "persist": persist});
+        let value = self.post("/v1/auth/student/login", body).await?;
+        let data = value.get("data").cloned().unwrap_or(Value::Null);
+        match data.get("status").and_then(Value::as_str) {
+            Some("password_change_required") => {
+                let change_token = data
+                    .get("changeToken")
+                    .and_then(Value::as_str)
+                    .ok_or(ApiFailure::Server { status: 200 })?
+                    .to_string();
+                let expires_at = data.get("expiresAt").and_then(Value::as_i64).unwrap_or(0);
+                Ok(StudentLogin::PasswordChangeRequired {
+                    change_token,
+                    expires_at,
+                })
+            }
+            _ => serde_json::from_value(data)
+                .map(StudentLogin::Ok)
+                .map_err(|_| ApiFailure::Server { status: 200 }),
+        }
+    }
+
+    pub async fn complete_password_change(
+        &self,
+        change_token: &str,
+        new_password: &str,
+        persist: bool,
+    ) -> Result<Tokens, ApiFailure> {
+        let body =
+            json!({"changeToken": change_token, "newPassword": new_password, "persist": persist});
+        Self::data(
+            self.post("/v1/auth/student/password/complete-change", body)
+                .await?,
+        )
+    }
+
+    pub async fn verify_email(
+        &self,
+        email: &str,
+        code: &str,
+        persist: bool,
+    ) -> Result<VerifyOutcome, ApiFailure> {
+        let body = json!({"email": email, "code": code, "client": self.label, "persist": persist});
+        let value = self.post("/v1/auth/adult/verify-email", body).await?;
+        let data = value.get("data").cloned().unwrap_or(Value::Null);
+        match data.get("status").and_then(Value::as_str) {
+            Some("signed_in") => serde_json::from_value(data)
+                .map(VerifyOutcome::SignedIn)
+                .map_err(|_| ApiFailure::Server { status: 200 }),
+            _ => Ok(VerifyOutcome::Verified),
+        }
+    }
+
+    pub async fn resend_code(&self, email: &str) -> Result<ResendInfo, ApiFailure> {
+        let value = self
+            .post(
+                "/v1/auth/adult/verify-email/resend",
+                json!({"email": email}),
+            )
+            .await?;
+        let data = value.get("data");
+        Ok(ResendInfo {
+            next_resend_in_sec: data
+                .and_then(|d| d.get("nextResendInSec"))
+                .and_then(Value::as_u64),
+            resends_left_this_hour: data
+                .and_then(|d| d.get("resendsLeftThisHour"))
+                .and_then(Value::as_u64),
+        })
+    }
+
+    pub async fn forgot(&self, email: &str) -> Result<(), ApiFailure> {
+        self.post("/v1/auth/adult/password/forgot", json!({"email": email}))
+            .await
+            .map(|_| ())
+    }
+
+    /// A10 with `client`: returns the session when the service signed the person in.
+    pub async fn reset(
+        &self,
+        email: &str,
+        code: &str,
+        new_password: &str,
+        persist: bool,
+    ) -> Result<(ResetOutcome, Option<Tokens>), ApiFailure> {
+        let body = json!({"email": email, "code": code, "newPassword": new_password, "client": self.label, "persist": persist});
+        let value = self.post("/v1/auth/adult/password/reset", body).await?;
+        let data = value.get("data").cloned().unwrap_or(Value::Null);
+        match data.get("status").and_then(Value::as_str) {
+            Some("signed_in") => {
+                let tokens: Tokens =
+                    serde_json::from_value(data).map_err(|_| ApiFailure::Server { status: 200 })?;
+                Ok((ResetOutcome::SignedIn, Some(tokens)))
+            }
+            _ => match data.get("next").and_then(Value::as_str) {
+                Some("verify_email") => Ok((ResetOutcome::VerifyEmail, None)),
+                _ => Ok((ResetOutcome::SignIn, None)),
+            },
+        }
+    }
+
+    pub async fn refresh(&self, refresh_token: &str) -> Result<RefreshedTokens, ApiFailure> {
+        Self::data(
+            self.post("/v1/auth/refresh", json!({"refreshToken": refresh_token}))
+                .await?,
+        )
+    }
+
+    pub async fn logout(&self, refresh_token: &str) -> Result<(), ApiFailure> {
+        self.post("/v1/auth/logout", json!({"refreshToken": refresh_token}))
+            .await
+            .map(|_| ())
+    }
+}

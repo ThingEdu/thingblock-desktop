@@ -1,0 +1,74 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+
+/** Everything the home screen may know about the session. Never a token. */
+export interface IdentityState {
+  state: 'guest' | 'signed_in' | 'offline' | 'expired';
+  sub?: string | null;
+  kind?: 'adult' | 'student' | null;
+  displayName?: string | null;
+  remembered: boolean;
+  /** `disabled` when the account was switched off while signed in. */
+  reason?: string | null;
+}
+
+export const GUEST: IdentityState = { state: 'guest', remembered: false };
+
+export interface IdentityError {
+  code: string;
+  retryAfterSec?: number | null;
+  scope?: string | null;
+  attemptsLeft?: number | null;
+  rule?: string | null;
+}
+
+export type LoginOutcome =
+  | { next: 'signed_in' }
+  | { next: 'need_code'; email: string }
+  | { next: 'password_change'; expiresAt: number };
+
+export type VerifyResult = { next: 'signed_in' } | { next: 'sign_in' };
+export type ResetResult = { next: 'signed_in' } | { next: 'verify_email' } | { next: 'sign_in' };
+export interface ResendResult {
+  nextResendInSec?: number | null;
+  resendsLeftThisHour?: number | null;
+}
+export interface OpenedWeb {
+  url: string;
+  opened: boolean;
+}
+
+/** What a failed command rejects with, as a plain error object. */
+export function toIdentityError(e: unknown): IdentityError {
+  if (e && typeof e === 'object' && typeof (e as IdentityError).code === 'string') {
+    return e as IdentityError;
+  }
+  return { code: 'unknown' };
+}
+
+export const identity = {
+  state: () => invoke<IdentityState>('identity_state'),
+  login: (login: string, password: string, remember: boolean) =>
+    invoke<LoginOutcome>('identity_login', { login, password, remember }),
+  verifyEmail: (email: string, code: string, remember: boolean) =>
+    invoke<VerifyResult>('identity_verify_email', { email, code, remember }),
+  resendCode: (email: string) => invoke<ResendResult>('identity_resend_code', { email }),
+  forgot: (email: string) => invoke<void>('identity_forgot', { email }),
+  reset: (email: string, code: string, newPassword: string, remember: boolean) =>
+    invoke<ResetResult>('identity_reset', { email, code, newPassword, remember }),
+  completePasswordChange: (newPassword: string, remember: boolean) =>
+    invoke<void>('identity_complete_password_change', { newPassword, remember }),
+  logout: () => invoke<void>('identity_logout'),
+  cancel: () => invoke<void>('identity_cancel'),
+  openWeb: (page: 'register' | 'join') => invoke<OpenedWeb>('identity_open_web', { page }),
+  editorIsOpen: () => invoke<boolean>('editor_is_open'),
+  closeEditorForSignOut: () => invoke<boolean>('close_editor_for_sign_out'),
+};
+
+export function onIdentityChanged(handler: (state: IdentityState) => void): Promise<UnlistenFn> {
+  return listen<IdentityState>('identity://changed', (event) => handler(event.payload));
+}
+
+export function onEditorOpen(handler: (open: boolean) => void): Promise<UnlistenFn> {
+  return listen<boolean>('shell://editor-open', (event) => handler(event.payload));
+}
