@@ -9,6 +9,7 @@ use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
 mod confirm_dialog;
+mod identity;
 mod navigation;
 mod project_file;
 mod windows;
@@ -57,7 +58,19 @@ pub fn run() {
             project_file::set_window_title,
             confirm_dialog::confirm_dialog,
             windows::open_editor,
-            windows::editor_close_answer
+            windows::editor_close_answer,
+            windows::editor_is_open,
+            windows::close_editor_for_sign_out,
+            identity::commands::identity_state,
+            identity::commands::identity_login,
+            identity::commands::identity_verify_email,
+            identity::commands::identity_resend_code,
+            identity::commands::identity_forgot,
+            identity::commands::identity_reset,
+            identity::commands::identity_complete_password_change,
+            identity::commands::identity_logout,
+            identity::commands::identity_cancel,
+            identity::commands::identity_open_web
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {
@@ -78,6 +91,7 @@ pub fn run() {
                 }
             }
             windows::install_menu(app.handle())?;
+            identity::commands::install(app.handle(), &app.path().app_data_dir()?);
             spawn_link_sidecar(app.handle())?;
             Ok(())
         })
@@ -93,6 +107,7 @@ pub fn run() {
                     });
                 }
                 (windows::EDITOR, WindowEvent::Destroyed) => {
+                    windows::announce_editor_open(app, false);
                     if !app
                         .state::<LinkSidecarState>()
                         .quitting
