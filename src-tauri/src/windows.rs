@@ -48,6 +48,23 @@ const ASK_GUARD_SCRIPT: &str = r#"
 })();
 "#;
 
+const UNSAVED_QUESTION: &str =
+    "Dự án có thay đổi chưa lưu. Chọn \"Ở lại\", rồi lưu bằng menu Tệp. Hoặc đóng và bỏ các thay đổi.";
+const STAY_LABEL: &str = "Ở lại";
+const DISCARD_LABEL: &str = "Đóng, không lưu";
+
+/// The question has two buttons and the dialog reports whether the FIRST one ("Ở lại") was
+/// pressed. Only the second one lets the window go.
+fn leaves_after_question(stay_pressed: bool) -> bool {
+    !stay_pressed
+}
+
+/// Whether to ask at all: only when the editor says there is unsaved work, or did not answer in
+/// time (then the project is assumed to be at risk).
+fn needs_question(answer: Option<bool>) -> bool {
+    answer.unwrap_or(true)
+}
+
 /// Receives the editor page's answer to `ASK_GUARD_SCRIPT` while a close is being decided.
 #[derive(Default)]
 pub struct CloseGuardState {
@@ -208,30 +225,31 @@ pub async fn close_editor_with_guard(app: &AppHandle) -> bool {
         state.pending.lock().unwrap().take();
         return false;
     }
-    let dirty = match tokio::time::timeout(GUARD_ANSWER_TIMEOUT, rx.recv()).await {
-        Ok(Some(dirty)) => dirty,
-        // The page did not answer (still loading, crashed): do not risk the project.
-        _ => {
+    let answer = match tokio::time::timeout(GUARD_ANSWER_TIMEOUT, rx.recv()).await {
+        Ok(answer) => answer,
+        Err(_) => {
             state.pending.lock().unwrap().take();
-            true
+            None
         }
     };
-    if dirty {
+    if needs_question(answer) {
         let app = app.clone();
-        let leave = tauri::async_runtime::spawn_blocking(move || {
+        // "Ở lại" is the first (default) button, so Enter keeps the project; discarding takes a
+        // deliberate click on the second one. A dialog that could not be shown counts as "Ở lại".
+        let stay_pressed = tauri::async_runtime::spawn_blocking(move || {
             app.dialog()
-                .message("Dự án có thay đổi chưa lưu. Đóng cửa sổ và bỏ các thay đổi?")
+                .message(UNSAVED_QUESTION)
                 .title("ThingBlock")
                 .kind(MessageDialogKind::Warning)
                 .buttons(MessageDialogButtons::OkCancelCustom(
-                    "Đóng, không lưu".into(),
-                    "Ở lại".into(),
+                    STAY_LABEL.into(),
+                    DISCARD_LABEL.into(),
                 ))
                 .blocking_show()
         })
         .await
-        .unwrap_or(false);
-        if !leave {
+        .unwrap_or(true);
+        if !leaves_after_question(stay_pressed) {
             return false;
         }
     }
@@ -260,4 +278,29 @@ pub fn install_menu(app: &AppHandle) -> tauri::Result<()> {
         }
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_second_button_lets_the_window_go() {
+        // Enter and Esc both mean the first button, "Ở lại".
+        assert!(!leaves_after_question(true));
+        assert!(leaves_after_question(false));
+    }
+
+    #[test]
+    fn a_missing_answer_is_treated_as_unsaved_work() {
+        assert!(needs_question(Some(true)));
+        assert!(!needs_question(Some(false)));
+        assert!(needs_question(None));
+    }
+
+    #[test]
+    fn the_question_points_to_the_file_menu_and_stay_is_listed_first() {
+        assert!(UNSAVED_QUESTION.contains("menu Tệp"));
+        assert_eq!((STAY_LABEL, DISCARD_LABEL), ("Ở lại", "Đóng, không lưu"));
+    }
 }
