@@ -1054,6 +1054,11 @@ async fn start_up_when_the_secret_store_is_denied_is_a_plain_guest() {
     let state = restarted.state().await;
     assert_eq!((state.state, state.sub), (Phase::Guest, None));
     assert!(f.server.received_requests().await.unwrap().is_empty());
+    // A person who refused access is not "remembered": no profile is left behind to ask again.
+    assert!(
+        !ProfileFile::in_dir(f.dir.path()).exists(),
+        "no profile after a refusal"
+    );
 }
 
 #[tokio::test]

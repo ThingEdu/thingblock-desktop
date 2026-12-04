@@ -139,7 +139,7 @@ describe('B3 forgot password', () => {
     await toForgot(user);
     expect(screen.getByRole('dialog', { name: 'Quên mật khẩu?' })).toBeInTheDocument();
     expect(screen.getByLabelText('Email')).toHaveValue('co.lan@example.com');
-    expect(screen.getByText('Học sinh: nhờ thầy cô đặt lại mật khẩu.')).toBeInTheDocument();
+    expect(screen.getByText('Học sinh: nhờ mentor đặt lại mật khẩu.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Gửi mã' }));
     expect(called('identity_forgot')[0].args).toEqual({ email: 'co.lan@example.com' });
 
@@ -236,7 +236,7 @@ describe('B4 temporary student password', () => {
     const user = await openLogin();
     await toChange(user);
     expect(
-      screen.getByText('Mật khẩu hiện tại là mật khẩu tạm do thầy cô cấp. Em đặt mật khẩu mới của riêng em.'),
+      screen.getByText('Mật khẩu hiện tại là mật khẩu tạm do mentor cấp. Em đặt mật khẩu mới của riêng em.'),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Ghi nhớ/)).toBeNull();
     handlers.set('identity_complete_password_change', () => undefined);

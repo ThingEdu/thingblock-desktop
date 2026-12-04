@@ -1,6 +1,6 @@
 import type { IdentityError } from './identity';
 
-/** Vocabulary follows the Thing Notebook v2 glossary: "thầy cô", "mã trong email", "mã 6 ký tự". */
+/** Vocabulary follows the Thing Notebook v2 glossary: "mentor", "mã trong email", "mã 6 ký tự". */
 export const SUPPORT = 'email hỗ trợ ThingEdu hoặc quản trị trung tâm của bạn';
 
 export const minutes = (seconds?: number | null) => Math.max(1, Math.ceil((seconds ?? 0) / 60));
@@ -39,7 +39,7 @@ export function loginError(e: IdentityError, hasAt: boolean): string {
       return hasAt ? 'Email hoặc mật khẩu chưa đúng.' : 'Tên đăng nhập hoặc mật khẩu chưa đúng.';
     case 'locked':
       return `Đăng nhập bị tạm khoá vì nhập sai nhiều lần. Thử lại sau ${minutes(e.retryAfterSec)} phút${
-        hasAt ? '' : ', hoặc nhờ thầy cô mở khoá'
+        hasAt ? '' : ', hoặc nhờ mentor mở khoá'
       }.`;
     case 'rate_limited':
       return `Bạn đã thử nhiều lần. Hãy chờ ${minutes(e.retryAfterSec)} phút rồi thử lại.`;

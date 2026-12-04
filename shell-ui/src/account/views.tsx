@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import {
   identity,
@@ -38,12 +38,22 @@ export function LoginView(props: LoginProps) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<IdentityError | null>(null);
   const [joinProblem, setJoinProblem] = useState<string | null>(null);
+  const [missing, setMissing] = useState<'login' | 'password' | null>(null);
+  const passwordBox = useRef<HTMLInputElement>(null);
   const call = useCall();
   const hasAt = login.includes('@');
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (call.busy || !login.trim() || !password) return;
+    if (call.busy) return;
+    if (!login.trim() || !password) {
+      // Say which box is empty and put the cursor there.
+      const which = login.trim() ? 'password' : 'login';
+      setMissing(which);
+      (which === 'login' ? document.getElementById('login-id') : passwordBox.current)?.focus();
+      return;
+    }
+    setMissing(null);
     setError(null);
     const sent = password;
     // The password leaves the screen's state as soon as it is sent.
@@ -83,21 +93,31 @@ export function LoginView(props: LoginProps) {
           autoCorrect="off"
           spellCheck={false}
           aria-describedby="login-id-hint"
-          onChange={(e) => setLogin(e.target.value)}
+          aria-invalid={missing === 'login'}
+          onChange={(e) => {
+            setLogin(e.target.value);
+            setMissing(null);
+          }}
         />
         <p id="login-id-hint" className="hint">
           Học sinh gõ mã của em, ví dụ tb100001.
         </p>
+        <ErrorLine>{missing === 'login' && 'Nhập email hoặc tên đăng nhập.'}</ErrorLine>
         {login.trim() !== '' && !hasAt && (
-          <p className="hint">Em quên mật khẩu? Nhờ thầy cô đặt lại cho em.</p>
+          <p className="hint">Em quên mật khẩu? Nhờ mentor đặt lại cho em.</p>
         )}
       </div>
       <PasswordField
         label="Mật khẩu"
         value={password}
-        onChange={setPassword}
+        onChange={(value) => {
+          setPassword(value);
+          setMissing(null);
+        }}
         autoComplete="current-password"
         autoFocus={props.initialLogin !== ''}
+        inputRef={passwordBox}
+        error={missing === 'password' ? 'Nhập mật khẩu.' : undefined}
       />
       <div className="check">
         <input
@@ -315,7 +335,7 @@ export function ForgotView(props: { initialEmail: string; onSent: (email: string
       </div>
       <ErrorLine>{error && forgotError(error)}</ErrorLine>
       <SubmitRow label="Gửi mã" busyLabel="Đang gửi…" busy={call.busy} slow={call.slow} onCancel={call.cancel} />
-      <p className="hint">Học sinh: nhờ thầy cô đặt lại mật khẩu.</p>
+      <p className="hint">Học sinh: nhờ mentor đặt lại mật khẩu.</p>
       <p className="links">
         <button type="button" className="link-button" onClick={props.onBack}>
           Quay lại đăng nhập
@@ -453,7 +473,7 @@ export function ChangePasswordView(
 
   return (
     <form onSubmit={submit} noValidate>
-      <p>Mật khẩu hiện tại là mật khẩu tạm do thầy cô cấp. Em đặt mật khẩu mới của riêng em.</p>
+      <p>Mật khẩu hiện tại là mật khẩu tạm do mentor cấp. Em đặt mật khẩu mới của riêng em.</p>
       <PasswordField label="Mật khẩu mới" value={password} onChange={setPassword} autoComplete="new-password" />
       <PasswordField label="Nhập lại mật khẩu mới" value={again} onChange={setAgain} autoComplete="new-password" />
       <ErrorLine>{mismatch ? 'Hai mật khẩu chưa giống nhau.' : error && changeError(error)}</ErrorLine>

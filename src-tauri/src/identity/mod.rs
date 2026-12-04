@@ -613,8 +613,10 @@ impl Identity {
                 return;
             }
             Err(e) => {
-                // Locked or denied: carry on as a guest, the person can sign in again.
+                // Locked or denied: carry on as a guest, the person can sign in again. The profile
+                // goes too, so a refusal is not remembered and the person is not asked at every start.
                 log::warn!("the secret store would not give the remembered sign-in: {e}");
+                self.shared.profile_file.remove();
                 return;
             }
         };

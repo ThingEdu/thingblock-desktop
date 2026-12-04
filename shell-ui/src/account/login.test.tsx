@@ -50,6 +50,22 @@ describe('B1 sign-in', () => {
     await act(async () => release({ next: 'signed_in' }));
   });
 
+  it('says which box is empty instead of doing nothing, and sends nothing', async () => {
+    const user = await openLogin();
+    await user.click(screen.getByRole('button', { name: 'Đăng nhập' }));
+    expect(screen.getByText('Nhập email hoặc tên đăng nhập.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Email hoặc tên đăng nhập')).toHaveFocus();
+
+    await user.type(screen.getByLabelText('Email hoặc tên đăng nhập'), 'tb100001');
+    await user.click(screen.getByRole('button', { name: 'Đăng nhập' }));
+    expect(screen.getByText('Nhập mật khẩu.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Mật khẩu')).toHaveFocus();
+    expect(called('identity_login')).toHaveLength(0);
+
+    await user.type(screen.getByLabelText('Mật khẩu'), 'x');
+    expect(screen.queryByText('Nhập mật khẩu.')).toBeNull();
+  });
+
   it('closes the dialog when signed in', async () => {
     handlers.set('identity_login', () => ({ next: 'signed_in' }));
     const user = await openLogin();
@@ -60,16 +76,16 @@ describe('B1 sign-in', () => {
 
   it('shows the student hint only for text without an @', async () => {
     const user = await openLogin();
-    expect(screen.queryByText('Em quên mật khẩu? Nhờ thầy cô đặt lại cho em.')).toBeNull();
+    expect(screen.queryByText('Em quên mật khẩu? Nhờ mentor đặt lại cho em.')).toBeNull();
     await user.type(screen.getByLabelText('Email hoặc tên đăng nhập'), 'tb100001');
-    expect(screen.getByText('Em quên mật khẩu? Nhờ thầy cô đặt lại cho em.')).toBeInTheDocument();
+    expect(screen.getByText('Em quên mật khẩu? Nhờ mentor đặt lại cho em.')).toBeInTheDocument();
   });
 
   it.each([
     ['invalid_credentials', 'co.lan@example.com', 'Email hoặc mật khẩu chưa đúng.'],
     ['invalid_credentials', 'tb100001', 'Tên đăng nhập hoặc mật khẩu chưa đúng.'],
     ['locked', 'co.lan@example.com', 'Đăng nhập bị tạm khoá vì nhập sai nhiều lần. Thử lại sau 15 phút.'],
-    ['locked', 'tb100001', 'Đăng nhập bị tạm khoá vì nhập sai nhiều lần. Thử lại sau 15 phút, hoặc nhờ thầy cô mở khoá.'],
+    ['locked', 'tb100001', 'Đăng nhập bị tạm khoá vì nhập sai nhiều lần. Thử lại sau 15 phút, hoặc nhờ mentor mở khoá.'],
     ['account_disabled', 'co.lan@example.com', 'Tài khoản này đang bị khoá. Liên hệ email hỗ trợ ThingEdu hoặc quản trị trung tâm của bạn.'],
     ['account_support', 'co.lan@example.com', 'Tài khoản này cần được hỗ trợ trước khi dùng. Liên hệ email hỗ trợ ThingEdu hoặc quản trị trung tâm của bạn.'],
     ['offline', 'co.lan@example.com', 'Chưa có mạng. ThingBlock vẫn dùng được; đăng nhập khi có mạng.'],
