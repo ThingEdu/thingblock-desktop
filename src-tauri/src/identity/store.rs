@@ -197,4 +197,19 @@ mod keychain_tests {
         assert!(!find(account));
         assert_eq!(store.load(account).unwrap(), None);
     }
+
+    /// Saving twice for the same account leaves one item holding the second secret.
+    #[test]
+    #[ignore = "uses the real login Keychain (macOS)"]
+    fn real_keychain_save_over_an_existing_item_replaces_it() {
+        let store = KeyringStore;
+        let account = "tu_00000000-0000-0000-0000-overwritetest";
+        assert!(!find(account), "left over from an earlier run");
+        store.save(account, "first").expect("first save");
+        store.save(account, "second").expect("second save");
+        let loaded = store.load(account).unwrap();
+        store.delete(account).expect("delete");
+        assert_eq!(loaded.as_deref(), Some("second"));
+        assert!(!find(account), "a duplicate item was left behind");
+    }
 }

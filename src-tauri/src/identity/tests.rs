@@ -234,6 +234,36 @@ async fn a_secret_store_that_refuses_means_not_remembered_and_still_signed_in() 
 }
 
 #[tokio::test]
+async fn remembering_again_overwrites_an_item_left_by_a_refused_keychain() {
+    // After "Deny" the profile is gone but the old Keychain item stays (the app may not delete
+    // an item another identity created). The next remembered sign-in must replace its secret.
+    let f = fixture().await;
+    f.store.save(SUB, "stale-refresh-token").unwrap();
+    assert!(!ProfileFile::in_dir(f.dir.path()).exists());
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/adult/login",
+        ok(tokens("adult", 900_000, REFRESH)),
+    )
+    .await;
+
+    f.identity
+        .login("co.lan@example.com", PASSWORD, true)
+        .await
+        .unwrap();
+
+    assert!(f.identity.state().await.remembered);
+    assert_eq!(
+        f.store.get(SUB).as_deref(),
+        Some(REFRESH),
+        "secret replaced"
+    );
+    assert_eq!(f.store.len(), 1, "one item per account, not two");
+    assert!(ProfileFile::in_dir(f.dir.path()).exists());
+}
+
+#[tokio::test]
 async fn text_without_at_signs_in_as_a_student() {
     let f = fixture().await;
     Mock::given(method("POST"))

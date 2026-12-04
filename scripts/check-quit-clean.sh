@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# macOS only. Launches the packaged app, quits it one of four ways and checks that nothing it
+# macOS only. Launches the packaged app, quits it one of five ways and checks that nothing it
 # started is left behind: no thingblock-link, arduino-cli, discovery tools, nothing on port 3030.
 # Then the next launch must show a window again (a leftover helper makes macOS think the app is
 # still running, and "open" then shows nothing).
 #
 #   scripts/check-quit-clean.sh /path/to/ThingBlock.app [rounds] [modes]
 #
-# modes: space separated, from cmdq menu button term (default: all four).
+# modes: space separated, from cmdq menu button dock term (default: all five).
+# Every launch also checks that thingblock-link is not a regular app (no second Dock icon).
 # LAUNCH=exec starts the executable directly instead of through "open" (use it when the app sits
 # on an external drive: "open" makes the app itself the one macOS asks "access files on a
 # removable volume?", and the helper then waits on that question).
@@ -16,7 +17,7 @@ set -uo pipefail
 
 APP="${1:?usage: check-quit-clean.sh /path/to/ThingBlock.app [rounds] [modes]}"
 ROUNDS="${2:-5}"
-MODES="${3:-cmdq menu button term}"
+MODES="${3:-cmdq menu button dock term}"
 NAME="$(basename "$APP" .app)"
 EXE="$APP/Contents/MacOS"
 
@@ -37,6 +38,14 @@ wait_for() { # <seconds> <command...>
     return 1
 }
 
+# The helper sits in the app bundle; as a regular app it would get its own Dock icon and focus.
+link_is_foreground_app() {
+    local pid asn
+    pid="$(pgrep -f "$EXE/thingblock-link" | head -1)"
+    [ -n "$pid" ] || return 1
+    asn="$(lsappinfo find "pid=$pid" | head -1 | sed 's/-".*//')"
+    [ -n "$asn" ] && lsappinfo info -only ApplicationType "$asn" | grep -q 'type="Foreground"'
+}
 link_up() { lsof -nP -iTCP:3030 -sTCP:LISTEN >/dev/null 2>&1; }
 all_gone() { [ -z "$(leftovers)" ]; }
 windows() {
@@ -65,6 +74,10 @@ for mode in $MODES; do
             echo "FAIL $mode #$round: no window after launch"
             failures=$((failures + 1))
         fi
+        if link_is_foreground_app; then
+            echo "FAIL $mode #$round: thingblock-link registered as a regular (Foreground) app"
+            failures=$((failures + 1))
+        fi
         pid="$(app_pid)"
         case "$mode" in
             cmdq)
@@ -75,6 +88,11 @@ for mode in $MODES; do
                 osascript -e "tell application \"System Events\" to tell process \"$NAME\" to click menu item \"Quit $NAME\" of menu 1 of menu bar item 2 of menu bar 1" >/dev/null ;;
             button)
                 osascript -e "tell application \"System Events\" to tell process \"$NAME\" to click (first button of window 1 whose subrole is \"AXCloseButton\")" >/dev/null ;;
+            dock)
+                osascript -e 'tell application "System Events" to tell process "Dock" to set theItem to UI element "'"$NAME"'" of list 1' \
+                    -e 'tell application "System Events" to tell process "Dock" to perform action "AXShowMenu" of (UI element "'"$NAME"'" of list 1)' \
+                    -e 'delay 0.6' \
+                    -e 'tell application "System Events" to tell process "Dock" to click menu item "Quit" of menu 1 of (UI element "'"$NAME"'" of list 1)' >/dev/null ;;
             term) kill -TERM "$pid" ;;
         esac
         if wait_for 12 all_gone; then

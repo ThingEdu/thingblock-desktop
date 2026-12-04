@@ -12,6 +12,8 @@ mod confirm_dialog;
 mod identity;
 mod navigation;
 mod project_file;
+#[cfg(target_os = "macos")]
+mod terminate_guard;
 mod windows;
 
 /// WS port the bundled `thingblock-link` sidecar listens on. Contract with the
@@ -91,6 +93,8 @@ pub fn run() {
                 }
             }
             windows::install_menu(app.handle())?;
+            #[cfg(target_os = "macos")]
+            terminate_guard::install(app.handle());
             identity::commands::install(app.handle(), &app.path().app_data_dir()?);
             spawn_link_sidecar(app.handle())?;
             Ok(())
@@ -155,18 +159,27 @@ pub fn run() {
 pub(crate) fn request_quit(app: &tauri::AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let state = app.state::<LinkSidecarState>();
-        state.quitting.store(true, Ordering::SeqCst);
-        if !windows::close_editor_with_guard(&app).await {
-            state.quitting.store(false, Ordering::SeqCst);
-            return;
+        if quit_sequence(&app).await {
+            app.exit(0);
         }
-        if state.closing.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        stop_link_sidecar(&state).await;
-        app.exit(0);
     });
+}
+
+/// The steps shared by every way of quitting: let the editor ask about unsaved work, then stop
+/// the sidecar. `false` means the user chose to stay (or a quit is already under way); the app
+/// then keeps running and nothing has been stopped.
+pub(crate) async fn quit_sequence(app: &tauri::AppHandle) -> bool {
+    let state = app.state::<LinkSidecarState>();
+    state.quitting.store(true, Ordering::SeqCst);
+    if !windows::close_editor_with_guard(app).await {
+        state.quitting.store(false, Ordering::SeqCst);
+        return false;
+    }
+    if state.closing.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    stop_link_sidecar(&state).await;
+    true
 }
 
 /// Request the sidecar to shut down gracefully (see `watch_stdin_for_shutdown` on

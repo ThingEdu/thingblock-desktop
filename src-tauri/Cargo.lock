@@ -92,6 +92,8 @@ version = "0.8.0-preview-20261112"
 dependencies = [
  "keyring",
  "log",
+ "objc2",
+ "objc2-app-kit",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
