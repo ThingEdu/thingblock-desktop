@@ -90,6 +90,13 @@ released independently; this shell pins to built artifacts.
   copy and sidecar spawn run on a background task so first launch doesn't block window creation.
 - The link owns its own tray icon and event loop as a standalone helper. When run as a sidecar it
   is a separate process from the Tauri window; that is expected.
+- On macOS the sidecar is started through a symlink under `local_data_dir()/ThingBlock/` that
+  points at the bundled binary (`link_launcher.rs`), not from `Contents/MacOS/` directly.
+  LaunchServices files a process started from inside the bundle under the app's bundle id, and
+  then `tell application id "com.thingblock.desktop" to quit` (what log out / shut down send) can
+  reach the helper instead of the app. `scripts/check-quit-clean.sh` fails when more than one
+  app is registered under the bundle id. If the sidecar dies while the app runs it is restarted
+  once; a second death in a row (within 60 s of running) shows an error box instead of looping.
 - On window close, the shell requests a graceful sidecar shutdown by writing to its stdin (content
   is irrelevant — any stdin activity is the signal) and waits briefly for it to exit before falling
   back to a hard kill. This rides stdin rather than the WS server so it keeps working even if the

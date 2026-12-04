@@ -4,6 +4,7 @@
 //! window, so the editor sees the same host (`__TAURI_INTERNALS__`) it saw when it was the only
 //! window. While the editor is open the home window is hidden; closing the editor shows it again.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -70,6 +71,25 @@ fn needs_question(answer: Option<bool>) -> bool {
 #[derive(Default)]
 pub struct CloseGuardState {
     pending: Mutex<Option<tauri::async_runtime::Sender<bool>>>,
+    /// Held from asking the editor until the user has answered the unsaved-work dialog, so a
+    /// second close request (a repeated Cmd+Q, an Apple event quit) cannot open a second dialog.
+    asking: AtomicBool,
+}
+
+/// The right to ask the unsaved-work question; released when dropped, on every way out.
+struct QuestionTicket<'a>(&'a AtomicBool);
+
+impl CloseGuardState {
+    /// `None` while another close is already being decided.
+    fn begin_question(&self) -> Option<QuestionTicket<'_>> {
+        (!self.asking.swap(true, Ordering::SeqCst)).then_some(QuestionTicket(&self.asking))
+    }
+}
+
+impl Drop for QuestionTicket<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 /// Event the home window listens to: `true` while the editor window exists.
@@ -214,14 +234,11 @@ pub async fn close_editor_with_guard(app: &AppHandle) -> bool {
     };
     let state = app.state::<CloseGuardState>();
     let (tx, mut rx) = tauri::async_runtime::channel::<bool>(1);
-    {
-        let mut pending = state.pending.lock().unwrap();
-        if pending.is_some() {
-            // A close is already being decided; don't stack a second question.
-            return false;
-        }
-        *pending = Some(tx);
-    }
+    // A close is already being decided (the question may be on screen): do not stack another.
+    let Some(_ticket) = state.begin_question() else {
+        return false;
+    };
+    *state.pending.lock().unwrap() = Some(tx);
     if editor.eval(ASK_GUARD_SCRIPT).is_err() {
         state.pending.lock().unwrap().take();
         return false;
@@ -321,6 +338,22 @@ pub fn install_menu(app: &AppHandle) -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_one_unsaved_work_question_is_open_at_a_time() {
+        let state = CloseGuardState::default();
+        let first = state.begin_question();
+        assert!(first.is_some());
+        assert!(
+            state.begin_question().is_none(),
+            "a second dialog must not open"
+        );
+        drop(first);
+        assert!(
+            state.begin_question().is_some(),
+            "the next close can ask again once the first is decided"
+        );
+    }
 
     #[test]
     fn only_the_second_button_lets_the_window_go() {

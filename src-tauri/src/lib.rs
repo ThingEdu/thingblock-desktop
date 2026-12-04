@@ -1,15 +1,17 @@
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::path::BaseDirectory;
 use tauri::{Manager, WindowEvent};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
 mod confirm_dialog;
 mod identity;
+mod link_launcher;
 mod navigation;
 mod project_file;
 #[cfg(target_os = "macos")]
@@ -36,7 +38,19 @@ struct LinkSidecarState {
     /// Set while a quit is being decided (the editor may still ask about unsaved work), so the
     /// editor window going away does not bring the home window back for a moment.
     quitting: AtomicBool,
+    /// Automatic restarts of the sidecar since it last ran healthily (see `link_launcher`).
+    restarts_in_a_row: AtomicU32,
 }
+
+/// Everything needed to start the sidecar, kept so it can be started again if it dies.
+#[derive(Clone)]
+struct LinkLaunch {
+    resource_root: PathBuf,
+    arduino_cli: PathBuf,
+    config_dir: PathBuf,
+}
+
+const LINK_STOPPED_MESSAGE: &str = "Bộ nạp robot của ThingBlock đã dừng và không khởi động lại được. Bạn vẫn dùng được trình kéo thả, nhưng chưa nạp được cho robot. Hãy đóng ThingBlock rồi mở lại.";
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -289,7 +303,12 @@ fn spawn_link_sidecar(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::
         {
             return;
         }
-        if let Err(e) = start_link_sidecar(&app, &resource_root, &arduino_cli, &config_dir) {
+        let launch = LinkLaunch {
+            resource_root,
+            arduino_cli,
+            config_dir,
+        };
+        if let Err(e) = start_link_sidecar(&app, &launch) {
             log::error!("failed to start thingblock-link: {e}");
         }
     });
@@ -300,24 +319,21 @@ fn spawn_link_sidecar(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::
 /// Spawn the sidecar process and wire its lifecycle into `LinkSidecarState`.
 fn start_link_sidecar(
     app: &tauri::AppHandle,
-    resource_root: &Path,
-    arduino_cli: &Path,
-    config_dir: &Path,
+    launch: &LinkLaunch,
 ) -> Result<(), tauri_plugin_shell::Error> {
-    let (mut rx, child) = app
-        .shell()
-        .sidecar("thingblock-link")?
+    let (mut rx, child) = link_command(app, &launch.config_dir)?
         .args([
             "--port",
             &LINK_WS_PORT.to_string(),
             "--resource-root",
-            &resource_root.to_string_lossy(),
+            &launch.resource_root.to_string_lossy(),
             "--arduino-cli",
-            &arduino_cli.to_string_lossy(),
+            &launch.arduino_cli.to_string_lossy(),
             "--config-dir",
-            &config_dir.to_string_lossy(),
+            &launch.config_dir.to_string_lossy(),
         ])
         .spawn()?;
+    let started = Instant::now();
 
     let (exited_tx, exited_rx) = tauri::async_runtime::channel::<()>(1);
     let state = app.state::<LinkSidecarState>();
@@ -325,6 +341,7 @@ fn start_link_sidecar(
     state.exited_rx.lock().unwrap().replace(exited_rx);
 
     let app = app.clone();
+    let launch = launch.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(event) = rx.recv().await {
             match event {
@@ -342,6 +359,9 @@ fn start_link_sidecar(
                         log::error!("[thingblock-link] exited unexpectedly: {payload:?}");
                     }
                     let _ = exited_tx.send(()).await;
+                    if !state.closing.load(Ordering::SeqCst) {
+                        recover_link(&app, &launch, started.elapsed());
+                    }
                     break;
                 }
                 _ => {}
@@ -350,6 +370,59 @@ fn start_link_sidecar(
     });
 
     Ok(())
+}
+
+/// The command that starts the sidecar. On macOS it goes through a symlink outside the app
+/// bundle so LaunchServices does not take the helper for a second copy of the app (see
+/// `link_launcher`); if that link cannot be made the bundled binary is used as it is.
+fn link_command(
+    app: &tauri::AppHandle,
+    config_dir: &Path,
+) -> Result<tauri_plugin_shell::process::Command, tauri_plugin_shell::Error> {
+    #[cfg(target_os = "macos")]
+    {
+        let real = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|dir| dir.join("thingblock-link")));
+        if let Some(real) = real {
+            match link_launcher::outside_bundle(&real, config_dir) {
+                Ok(path) => return Ok(app.shell().command(path)),
+                Err(e) => {
+                    log::warn!("could not start thingblock-link from outside the bundle: {e}")
+                }
+            }
+        }
+    }
+    let _ = config_dir;
+    app.shell().sidecar("thingblock-link")
+}
+
+/// The sidecar died while the app is running. Start it once more; if it keeps dying, say so
+/// rather than leave a window that looks fine but cannot flash anything.
+fn recover_link(app: &tauri::AppHandle, launch: &LinkLaunch, ran_for: Duration) {
+    let state = app.state::<LinkSidecarState>();
+    if ran_for >= link_launcher::HEALTHY_RUN {
+        state.restarts_in_a_row.store(0, Ordering::SeqCst);
+    }
+    let before = state.restarts_in_a_row.fetch_add(1, Ordering::SeqCst);
+    match link_launcher::recovery(before) {
+        link_launcher::Recovery::Restart => {
+            log::warn!("restarting thingblock-link");
+            if let Err(e) = start_link_sidecar(app, launch) {
+                log::error!("failed to restart thingblock-link: {e}");
+                tell_user_link_stopped(app);
+            }
+        }
+        link_launcher::Recovery::TellUser => tell_user_link_stopped(app),
+    }
+}
+
+fn tell_user_link_stopped(app: &tauri::AppHandle) {
+    app.dialog()
+        .message(LINK_STOPPED_MESSAGE)
+        .title("ThingBlock")
+        .kind(MessageDialogKind::Error)
+        .show(|_| {});
 }
 
 /// Materialize the writable arduino config dir from the bundled seed. The yaml
