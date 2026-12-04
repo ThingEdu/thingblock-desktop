@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# macOS only. Launches the packaged app, quits it one of four ways and checks that nothing it
+# started is left behind: no thingblock-link, arduino-cli, discovery tools, nothing on port 3030.
+# Then the next launch must show a window again (a leftover helper makes macOS think the app is
+# still running, and "open" then shows nothing).
+#
+#   scripts/check-quit-clean.sh /path/to/ThingBlock.app [rounds] [modes]
+#
+# modes: space separated, from cmdq menu button term (default: all four).
+# LAUNCH=exec starts the executable directly instead of through "open" (use it when the app sits
+# on an external drive: "open" makes the app itself the one macOS asks "access files on a
+# removable volume?", and the helper then waits on that question).
+# It opens the real app window for a few seconds per round: do not run it while someone is
+# working on this computer's screen. Needs Accessibility permission for System Events.
+set -uo pipefail
+
+APP="${1:?usage: check-quit-clean.sh /path/to/ThingBlock.app [rounds] [modes]}"
+ROUNDS="${2:-5}"
+MODES="${3:-cmdq menu button term}"
+NAME="$(basename "$APP" .app)"
+EXE="$APP/Contents/MacOS"
+
+leftovers() {
+    pgrep -fl "$EXE|thingblock-link|arduino-cli|serial-discovery|mdns-discovery" | grep -v "pgrep\|check-quit-clean"
+    lsof -nP -iTCP:3030 -sTCP:LISTEN 2>/dev/null | tail -n +2
+}
+
+app_pid() { pgrep -f "$EXE/$NAME\$" | head -1; }
+
+wait_for() { # <seconds> <command...>
+    local n=$1
+    shift
+    for _ in $(seq "$n"); do
+        "$@" && return 0
+        sleep 1
+    done
+    return 1
+}
+
+link_up() { lsof -nP -iTCP:3030 -sTCP:LISTEN >/dev/null 2>&1; }
+all_gone() { [ -z "$(leftovers)" ]; }
+windows() {
+    osascript -e "tell application \"System Events\" to tell process \"$NAME\" to count windows" 2>/dev/null
+}
+
+failures=0
+for mode in $MODES; do
+    for round in $(seq "$ROUNDS"); do
+        if ! all_gone; then
+            echo "FAIL $mode #$round: leftovers before launch"
+            leftovers
+            failures=$((failures + 1))
+            continue
+        fi
+        if [ "${LAUNCH:-open}" = exec ]; then
+            (cd / && nohup "$EXE/$NAME" >/dev/null 2>&1 &)
+        else
+            open -n "$APP"
+        fi
+        if ! wait_for 60 link_up; then
+            echo "FAIL $mode #$round: link never listened on 3030"
+            failures=$((failures + 1))
+        fi
+        if ! wait_for 15 test "$(windows)" -ge 1; then
+            echo "FAIL $mode #$round: no window after launch"
+            failures=$((failures + 1))
+        fi
+        pid="$(app_pid)"
+        case "$mode" in
+            cmdq)
+                osascript -e "tell application \"System Events\" to tell process \"$NAME\" to set frontmost to true" \
+                    -e 'delay 0.5' \
+                    -e 'tell application "System Events" to keystroke "q" using command down' ;;
+            menu)
+                osascript -e "tell application \"System Events\" to tell process \"$NAME\" to click menu item \"Quit $NAME\" of menu 1 of menu bar item 2 of menu bar 1" >/dev/null ;;
+            button)
+                osascript -e "tell application \"System Events\" to tell process \"$NAME\" to click (first button of window 1 whose subrole is \"AXCloseButton\")" >/dev/null ;;
+            term) kill -TERM "$pid" ;;
+        esac
+        if wait_for 12 all_gone; then
+            echo "PASS $mode #$round"
+        else
+            echo "FAIL $mode #$round: still running 12 s after quit:"
+            leftovers
+            failures=$((failures + 1))
+            pkill -f "$EXE"
+            pkill -f arduino-cli
+            sleep 1
+        fi
+    done
+done
+
+echo "failures: $failures"
+exit $((failures > 0))

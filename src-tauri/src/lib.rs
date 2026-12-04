@@ -138,6 +138,13 @@ pub fn run() {
                     request_quit(app);
                 }
             }
+            // Whatever ended the app without going through `request_quit` (Dock > Quit, log out,
+            // restart): the sidecar must not outlive it.
+            tauri::RunEvent::Exit => {
+                let state = app.state::<LinkSidecarState>();
+                state.closing.store(true, Ordering::SeqCst);
+                tauri::async_runtime::block_on(stop_link_sidecar(&state));
+            }
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { .. } => windows::bring_forward(app),
             _ => {}
@@ -145,7 +152,7 @@ pub fn run() {
 }
 
 /// Quit the app: let the editor ask about unsaved work, then stop the sidecar and exit.
-fn request_quit(app: &tauri::AppHandle) {
+pub(crate) fn request_quit(app: &tauri::AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let state = app.state::<LinkSidecarState>();

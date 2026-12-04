@@ -19,6 +19,7 @@ pub const HOME: &str = "home";
 pub const EDITOR: &str = "editor";
 
 const GO_HOME_MENU_ID: &str = "go-home";
+const QUIT_MENU_ID: &str = "quit";
 const EDITOR_PAGE: &str = "editor/index.html";
 /// Where `tauri dev` serves the editor (its own dev server, see `npm run dev:ui`).
 const EDITOR_DEV_URL: &str = "http://localhost:8601";
@@ -49,7 +50,7 @@ const ASK_GUARD_SCRIPT: &str = r#"
 "#;
 
 const UNSAVED_QUESTION: &str =
-    "Dự án có thay đổi chưa lưu. Chọn \"Ở lại\", rồi lưu bằng menu Tệp. Hoặc đóng và bỏ các thay đổi.";
+    "Dự án có thay đổi chưa lưu. Chọn \"Ở lại\", rồi lưu bằng menu File. Hoặc đóng và bỏ các thay đổi.";
 const STAY_LABEL: &str = "Ở lại";
 const DISCARD_LABEL: &str = "Đóng, không lưu";
 
@@ -258,10 +259,47 @@ pub async fn close_editor_with_guard(app: &AppHandle) -> bool {
     true
 }
 
+/// Whether a menu entry's label is the standard Quit one ("Quit ThingBlock" on macOS, "Quit" in
+/// the Windows/Linux File menu).
+fn is_quit_label(label: &str) -> bool {
+    label.starts_with("Quit")
+}
+
+/// Swap the standard Quit entry for one of ours. The standard one ends the app straight from the
+/// system (macOS `terminate:`, which tao turns into a plain exit): `ExitRequested` is never raised,
+/// so unsaved work is not asked about and the sidecar is not stopped. Ours goes through
+/// `request_quit`, the same path as closing the home window.
+fn replace_quit_entry(app: &AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Result<()> {
+    for item in menu.items()? {
+        let Some(submenu) = item.as_submenu() else {
+            continue;
+        };
+        for (index, entry) in submenu.items()?.into_iter().enumerate() {
+            if entry
+                .as_predefined_menuitem()
+                .is_some_and(|p| p.text().is_ok_and(|t| is_quit_label(&t)))
+            {
+                let label = entry.as_predefined_menuitem().and_then(|p| p.text().ok());
+                submenu.remove(&entry)?;
+                let ours = MenuItem::with_id(
+                    app,
+                    QUIT_MENU_ID,
+                    label.unwrap_or_else(|| "Quit".into()),
+                    true,
+                    Some("CmdOrCtrl+Q"),
+                )?;
+                submenu.insert(&ours, index)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// App menu: the standard one plus "Màn chính", the way back to the home screen when the
 /// editor is in front.
 pub fn install_menu(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::default(app)?;
+    replace_quit_entry(app, &menu)?;
     let go_home = MenuItem::with_id(
         app,
         GO_HOME_MENU_ID,
@@ -272,10 +310,10 @@ pub fn install_menu(app: &AppHandle) -> tauri::Result<()> {
     let submenu = Submenu::with_items(app, "Màn chính", true, &[&go_home])?;
     menu.append(&submenu)?;
     app.set_menu(menu)?;
-    app.on_menu_event(|app, event| {
-        if event.id().as_ref() == GO_HOME_MENU_ID {
-            show_home(app);
-        }
+    app.on_menu_event(|app, event| match event.id().as_ref() {
+        GO_HOME_MENU_ID => show_home(app),
+        QUIT_MENU_ID => crate::request_quit(app),
+        _ => {}
     });
     Ok(())
 }
@@ -292,6 +330,14 @@ mod tests {
     }
 
     #[test]
+    fn the_quit_entry_is_found_by_its_label() {
+        assert!(is_quit_label("Quit ThingBlock"));
+        assert!(is_quit_label("Quit"));
+        assert!(!is_quit_label("Hide ThingBlock"));
+        assert!(!is_quit_label("Close Window"));
+    }
+
+    #[test]
     fn a_missing_answer_is_treated_as_unsaved_work() {
         assert!(needs_question(Some(true)));
         assert!(!needs_question(Some(false)));
@@ -299,8 +345,10 @@ mod tests {
     }
 
     #[test]
-    fn the_question_points_to_the_file_menu_and_stay_is_listed_first() {
-        assert!(UNSAVED_QUESTION.contains("menu Tệp"));
+    fn the_question_names_the_editor_file_menu_and_stay_is_listed_first() {
+        // The editor's own menu is called "File"; the question must use the name on screen.
+        assert!(UNSAVED_QUESTION.contains("menu File"));
+        assert!(!UNSAVED_QUESTION.contains("Tệp"));
         assert_eq!((STAY_LABEL, DISCARD_LABEL), ("Ở lại", "Đóng, không lưu"));
     }
 }

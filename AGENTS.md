@@ -109,6 +109,14 @@ released independently; this shell pins to built artifacts.
   returns when it closes; closing home ends the app. Every webview command is listed in
   `build.rs` and granted per window in `capabilities/home.json` / `capabilities/editor.json` —
   a new command must be added to both places, and home must never get file or dialog access.
+- Quitting: the standard Quit menu entry (Cmd+Q) ends a macOS app straight from the system (tao
+  only implements `applicationWillTerminate`), so `ExitRequested` never fires and cannot be
+  prevented. `windows::install_menu` therefore swaps it for our own Quit entry that goes through
+  `request_quit` (unsaved-work question, then sidecar stop), the same path as closing the home
+  window. `RunEvent::Exit` stops the sidecar as well, for exits we cannot intercept (Dock > Quit,
+  log out). The link quits when its stdin closes, so it also goes when the shell is killed.
+  `scripts/check-quit-clean.sh <ThingBlock.app>` quits the packaged app four ways, five times each,
+  and checks nothing is left (macOS, opens real windows).
 - A native window close never runs the editor's `onbeforeunload` guard, so on a close request the
   shell runs that guard itself (`windows::close_editor_with_guard`) and asks before dropping
   unsaved work. Links that leave the app origin open in the system browser
@@ -183,7 +191,10 @@ CI: `.github/workflows/release.yml` builds macOS (`aarch64-apple-darwin`), Windo
 (`x86_64-pc-windows-msvc`), and Linux (`x86_64-unknown-linux-gnu` → deb, rpm) on a version
 tag (`v*`) and drafts a GitHub Release with the installers (`workflow_dispatch` builds without
 releasing and uploads them as artifacts). The Linux job apt-installs webkit2gtk/GTK.
-Artifacts are currently **unsigned** (Gatekeeper/SmartScreen warnings expected).
+macOS bundles are signed ad-hoc (`signingIdentity: "-"`, no hardened runtime) so the signature seals the
+resources and passes `codesign --verify --deep --strict`; without it Gatekeeper reports "is damaged".
+There is no Developer ID or notarization yet (Gatekeeper/SmartScreen warnings expected; open with
+right-click > Open). `Info.plist` carries the camera, local-network and Bluetooth usage texts.
 
 ## Agent defaults
 
