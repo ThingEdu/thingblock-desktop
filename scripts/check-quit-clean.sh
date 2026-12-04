@@ -44,7 +44,7 @@ wait_for() { # <seconds> <command...>
 
 # The helper runs from the app bundle's binary folder; registered as an app (of any kind) under the
 # app's bundle id, it would be what `tell application id` talks to. Only the app itself may be.
-apps_with_bundle_id() { lsappinfo find "bundleid=$BUNDLE_ID" | grep -c 'ASN:'; }
+apps_with_bundle_id() { lsappinfo list | grep -c "bundleID=\"$BUNDLE_ID\""; }
 link_up() { lsof -nP -iTCP:3030 -sTCP:LISTEN >/dev/null 2>&1; }
 all_gone() { [ -z "$(leftovers)" ]; }
 windows() {
