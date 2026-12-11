@@ -317,3 +317,23 @@ mod tests {
         assert_eq!(web_page(None, "register"), None);
     }
 }
+
+/// What this build can do, for the home screen: which tiles may exist.
+#[derive(Debug, Serialize)]
+pub struct Capabilities {
+    /// The device service is bundled and wired (not yet in this build).
+    pub devices: bool,
+    /// Notebook needs both addresses of the build's server pair.
+    pub notebook: bool,
+    /// `test`, `release`, `local`, or none for a guest-only build.
+    pub pair: Option<&'static str>,
+}
+
+#[tauri::command]
+pub fn shell_capabilities(state: State<'_, IdentityState>) -> Capabilities {
+    Capabilities {
+        devices: false, // T-380
+        notebook: state.web.is_some() && state.identity.client().is_some(),
+        pair: option_env!("THINGEDU_PAIR"),
+    }
+}

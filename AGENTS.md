@@ -153,14 +153,23 @@ programming tile and of the editor window. Deliberately unchanged: the bundle id
 ## Sign-in (home window only)
 
 - `src-tauri/src/identity/` holds the whole sign-in: `client` (the account service API), `store`
-  (Keychain / Credential Manager, service `vn.thingedu.thingblock`, account = `sub`, plus a profile
-  file with `{sub, kind, displayName}` while "Ghi nhớ tôi" is on), `commands` (the `identity_*`
+  (Keychain / Credential Manager, service `vn.thingedu.thingblock`, account = `sub`; the item is one
+  JSON blob: refresh token, `refreshRetryWindowSec`, first-send time of an unanswered refresh; plus a
+  profile file with `{sub, kind, displayName}`. The session is always kept; no "Ghi nhớ tôi"), `commands` (the `identity_*`
   webview commands and the `identity://changed` event) and `mod` (session, refresh, offline).
   Tokens never reach the webview. The app is a **public client**: no secret, no
   `Authorization: Client`, no `clientIp`; `client` is `thingblock-desktop/<version>`; every call is
   made from Rust (the service's public door allows no browser origin).
 - `identity_*` commands are granted to the `home` window only (`capabilities/home.json`); the editor
   window cannot call them. Do not add them to `editor.json`.
+- A refresh whose answer may have been lost is sent again with the SAME token at 2, 8, 30, 75 s after
+  the first send (`identity/refresh.rs`), never at or after first send + window - 5 s; then the session
+  is dropped (`refresh_uncertain`). Only a 503 with the service's `UNAVAILABLE` envelope counts as
+  "not rotated". Do not add any HTTP-level retry of a POST (`ApiClient` keeps no idle connections).
+- Server pair: `THINGEDU_PROFILE=test|release` (or both `THINGEDU_API_BASE` and `THINGEDU_WEB_BASE`)
+  at build time. `src/pair.rs` is shared with `build.rs`, which fails the build for a mixed pair
+  (test API + real Notebook or the reverse). test = `tn-api-test.bapbean.com` + `tn-test.bapbean.com`;
+  release = `id.thing.ai.vn` + `notebook.thing.ai.vn`. Never mix them. `capabilities.pair` reports it.
 - Addresses are fixed at build time: `THINGEDU_API_BASE` (the service's **public door**, https) and
   `THINGEDU_WEB_BASE` (Thing Notebook, for "Tạo tài khoản" and "Vào lớp bằng mã lớp"). Unset means
   the app runs as a guest. A release build accepts https addresses only. Debug builds also read both

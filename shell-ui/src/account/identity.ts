@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { Capabilities } from '../tiles';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
 /** Everything the home screen may know about the session. Never a token. */
@@ -65,6 +66,7 @@ export const identity = {
     invoke<void>('identity_complete_password_change', { newPassword }),
   logout: () => invoke<void>('identity_logout'),
   cancel: () => invoke<void>('identity_cancel'),
+  capabilities: () => invoke<Capabilities>('shell_capabilities'),
   openNotebook: () => invoke<NotebookResult>('notebook_open'),
   openWeb: (page: 'register' | 'join') => invoke<OpenedWeb>('identity_open_web', { page }),
   editorIsOpen: () => invoke<boolean>('editor_is_open'),

@@ -14,6 +14,7 @@ mod identity;
 mod link_launcher;
 mod navigation;
 mod notebook;
+mod pair;
 mod project_file;
 #[cfg(target_os = "macos")]
 mod terminate_guard;
@@ -88,7 +89,8 @@ pub fn run() {
             identity::commands::identity_logout,
             identity::commands::identity_cancel,
             identity::commands::identity_open_web,
-            notebook::notebook_open
+            notebook::notebook_open,
+            identity::commands::shell_capabilities
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {

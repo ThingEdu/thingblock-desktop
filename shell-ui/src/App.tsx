@@ -7,6 +7,7 @@ import { useEditorOpen, useIdentity } from './account/useIdentity';
 import { LoginView } from './account/views';
 import { setLang, t, useLang, type Lang } from './i18n';
 import { openEditor } from './host';
+import { visibleTiles, type Capabilities } from './tiles';
 
 type Dest = 'notebook';
 
@@ -35,6 +36,15 @@ export function App() {
   const [signedOut, setSignedOut] = useState(false);
   const [hint, setHint] = useState(false);
   const [busyNotebook, setBusyNotebook] = useState(false);
+  // Until the shell answers, only the tile that always works.
+  const [caps, setCaps] = useState<Capabilities>({ devices: false, notebook: false });
+  useEffect(() => {
+    identity
+      .capabilities()
+      .then((c) => c && setCaps(c))
+      .catch(() => undefined);
+  }, []);
+  const tiles = visibleTiles(caps, identityState);
   const [notice, setNotice] = useState<string | null>(null);
   // A tile pressed as a guest runs once, right after the sign-in.
   const pending = useRef<Dest | null>(null);
@@ -143,6 +153,7 @@ export function App() {
                   <span className="tile-label">{t('home.tile.thingblock')}</span>
                 </button>
               </li>
+              {tiles.includes('notebook') && (
               <li>
                 <button
                   type="button"
@@ -159,6 +170,7 @@ export function App() {
                   </span>
                 </button>
               </li>
+              )}
             </ul>
             {notice && (
               <p className="toast" role="status">

@@ -34,6 +34,7 @@ export function reset() {
   listenMock.mockClear();
   handlers.set('identity_state', () => ({ state: 'guest', remembered: false }));
   handlers.set('editor_is_open', () => false);
+  handlers.set('shell_capabilities', () => ({ devices: false, notebook: true, pair: 'test' }));
 }
 
 export const called = (cmd: string) => calls.filter((c) => c.cmd === cmd);

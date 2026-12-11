@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
@@ -8,11 +8,20 @@ import { called, emit, handlers } from './test/tauriMock';
 const adult = { state: 'signed_in', kind: 'adult', displayName: 'Cô Lan', remembered: false };
 
 describe('home screen', () => {
+  it('hides the Notebook tile when the build has no server pair, and shows no Devices tile without the service', async () => {
+    handlers.set('shell_capabilities', () => ({ devices: false, notebook: false, pair: null }));
+    render(<App />);
+    expect(await screen.findByRole('button', { name: 'ThingBlock' })).toBeInTheDocument();
+    await waitFor(() => expect(called('shell_capabilities')).toHaveLength(1));
+    expect(screen.queryByRole('button', { name: /Sổ tay/ })).toBeNull();
+    expect(screen.queryByText('Thiết bị')).toBeNull();
+  });
+
   it('shows exactly two tiles, no device tile, and the sign-in box for a guest', async () => {
     render(<App />);
     const names = screen.getAllByRole('button').map((b) => b.textContent);
     expect(screen.getByRole('button', { name: 'ThingBlock' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: /Sổ tay/ })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: /Sổ tay/ })).toBeEnabled();
     expect(screen.queryByText('Thiết bị')).toBeNull();
     expect(screen.queryByText('Sắp có')).toBeNull();
     expect(screen.queryByText('Khách')).toBeNull();
@@ -40,7 +49,7 @@ describe('home screen', () => {
   it('a guest pressing Sổ tay is sent to the email box, then the tile runs once after sign-in', async () => {
     handlers.set('notebook_open', () => ({ opened: 'handoff' }));
     render(<App />);
-    await userEvent.click(screen.getByRole('button', { name: /Sổ tay/ }));
+    await userEvent.click(await screen.findByRole('button', { name: /Sổ tay/ }));
     expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveFocus();
     expect(screen.getByText('Đăng nhập để dùng')).toBeInTheDocument();
     expect(called('notebook_open')).toHaveLength(0);
