@@ -4,7 +4,7 @@
 # Then the next launch must show a window again (a leftover helper makes macOS think the app is
 # still running, and "open" then shows nothing).
 #
-#   scripts/check-quit-clean.sh /path/to/ThingBlock.app [rounds] [modes]
+#   scripts/check-quit-clean.sh /path/to/ThingEdu.app [rounds] [modes]
 #
 # modes: space separated, from cmdq menu button dock term appleevent (default: all six).
 # appleevent = `tell application id "<bundle id>" to quit`, the request log out and shut down send.
@@ -18,10 +18,13 @@
 # working on this computer's screen. Needs Accessibility permission for System Events.
 set -uo pipefail
 
-APP="${1:?usage: check-quit-clean.sh /path/to/ThingBlock.app [rounds] [modes]}"
+APP="${1:?usage: check-quit-clean.sh /path/to/ThingEdu.app [rounds] [modes]}"
 ROUNDS="${2:-5}"
 MODES="${3:-cmdq menu button dock term appleevent}"
+# NAME is what people see (the bundle name: Dock item, "Quit <name>" menu entry); PROC is the
+# executable and process name, which can differ (ThingEdu.app runs a binary called ThingBlock).
 NAME="$(basename "$APP" .app)"
+PROC="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
 EXE="$APP/Contents/MacOS"
 BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")"
 
@@ -30,7 +33,7 @@ leftovers() {
     lsof -nP -iTCP:3030 -sTCP:LISTEN 2>/dev/null | tail -n +2
 }
 
-app_pid() { pgrep -f "$EXE/$NAME\$" | head -1; }
+app_pid() { pgrep -f "$EXE/$PROC\$" | head -1; }
 
 wait_for() { # <seconds> <command...>
     local n=$1
@@ -48,7 +51,7 @@ apps_with_bundle_id() { lsappinfo list | grep -c "bundleID=\"$BUNDLE_ID\""; }
 link_up() { lsof -nP -iTCP:3030 -sTCP:LISTEN >/dev/null 2>&1; }
 all_gone() { [ -z "$(leftovers)" ]; }
 windows() {
-    osascript -e "tell application \"System Events\" to tell process \"$NAME\" to count windows" 2>/dev/null
+    osascript -e "tell application \"System Events\" to tell process \"$PROC\" to count windows" 2>/dev/null
 }
 
 failures=0
@@ -61,7 +64,7 @@ for mode in $MODES; do
             continue
         fi
         if [ "${LAUNCH:-open}" = exec ]; then
-            (cd / && nohup "$EXE/$NAME" >/dev/null 2>&1 &)
+            (cd / && nohup "$EXE/$PROC" >/dev/null 2>&1 &)
         else
             open -n "$APP"
         fi
@@ -82,13 +85,13 @@ for mode in $MODES; do
         pid="$(app_pid)"
         case "$mode" in
             cmdq)
-                osascript -e "tell application \"System Events\" to tell process \"$NAME\" to set frontmost to true" \
+                osascript -e "tell application \"System Events\" to tell process \"$PROC\" to set frontmost to true" \
                     -e 'delay 0.5' \
                     -e 'tell application "System Events" to keystroke "q" using command down' ;;
             menu)
-                osascript -e "tell application \"System Events\" to tell process \"$NAME\" to click menu item \"Quit $NAME\" of menu 1 of menu bar item 2 of menu bar 1" >/dev/null ;;
+                osascript -e "tell application \"System Events\" to tell process \"$PROC\" to click menu item \"Quit $NAME\" of menu 1 of menu bar item 2 of menu bar 1" >/dev/null ;;
             button)
-                osascript -e "tell application \"System Events\" to tell process \"$NAME\" to click (first button of window 1 whose subrole is \"AXCloseButton\")" >/dev/null ;;
+                osascript -e "tell application \"System Events\" to tell process \"$PROC\" to click (first button of window 1 whose subrole is \"AXCloseButton\")" >/dev/null ;;
             dock)
                 osascript -e 'tell application "System Events" to tell process "Dock" to set theItem to UI element "'"$NAME"'" of list 1' \
                     -e 'tell application "System Events" to tell process "Dock" to perform action "AXShowMenu" of (UI element "'"$NAME"'" of list 1)' \
