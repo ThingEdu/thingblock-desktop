@@ -1,5 +1,6 @@
 import { useId, useState, type Ref } from 'react';
 
+import { t, useLang } from '../i18n';
 import { ErrorLine } from './parts';
 
 interface Props {
@@ -16,6 +17,7 @@ interface Props {
 
 /** A password box with the "Hiện / Ẩn" button. */
 export function PasswordField({ label, value, onChange, autoComplete, autoFocus, describedBy, inputRef, error }: Props) {
+  useLang();
   const id = useId();
   const [shown, setShown] = useState(false);
   return (
@@ -37,7 +39,7 @@ export function PasswordField({ label, value, onChange, autoComplete, autoFocus,
           onChange={(e) => onChange(e.target.value)}
         />
         <button type="button" className="link-button" aria-pressed={shown} onClick={() => setShown((s) => !s)}>
-          {shown ? 'Ẩn' : 'Hiện'}
+          {shown ? t('login.hide') : t('login.show')}
         </button>
       </div>
       <ErrorLine>{error}</ErrorLine>

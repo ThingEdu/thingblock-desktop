@@ -5,6 +5,7 @@ import { AuthDialog } from './account/AuthDialog';
 import { identity, type NotebookResult } from './account/identity';
 import { useEditorOpen, useIdentity } from './account/useIdentity';
 import { LoginView } from './account/views';
+import { setLang, t, useLang, type Lang } from './i18n';
 import { openEditor } from './host';
 
 type Dest = 'notebook';
@@ -14,16 +15,17 @@ function notebookNotice(result: NotebookResult): string | null {
   if (result.opened !== 'none') {
     const tail =
       result.notice === 'rate_limited'
-        ? ` Thử lại sau ${Math.max(1, result.retryAfterSec ?? 60)} giây.`
+        ? ` ${t('home.notebook.retryAfter', { n: Math.max(1, result.retryAfterSec ?? 60) })}`
         : '';
-    return `Đã mở trình duyệt. Làm xong thì quay lại đây.${tail}`;
+    return `${t('home.notebook.opened')}${tail}`;
   }
-  if (result.notice === 'browser') return 'Không mở được trình duyệt.';
-  if (result.notice === 'not_configured') return 'Chưa kết nối được Sổ tay.';
+  if (result.notice === 'browser') return t('home.notebook.noBrowser');
+  if (result.notice === 'not_configured') return t('home.notebook.notConfigured');
   return null;
 }
 
 export function App() {
+  const lang = useLang();
   const [error, setError] = useState<string | null>(null);
   const identityState = useIdentity();
   const editorOpen = useEditorOpen();
@@ -47,7 +49,7 @@ export function App() {
     try {
       setNotice(notebookNotice(await identity.openNotebook()));
     } catch {
-      setNotice('Không mở được Sổ tay. Hãy thử lại.');
+      setNotice(t('home.notebook.failed'));
     } finally {
       // The server allows 10 hand-offs per 15 minutes: no double presses.
       setTimeout(() => setBusyNotebook(false), 3000);
@@ -78,7 +80,7 @@ export function App() {
     try {
       await openEditor();
     } catch {
-      setError('Không mở được cửa sổ lập trình. Hãy thử lại.');
+      setError(t('home.editorFailed'));
     }
   };
 
@@ -98,6 +100,19 @@ export function App() {
   return (
     <div className="home">
       <div className="home-body" {...background}>
+        <div className="lang-bar">
+          <label className="visually-hidden" htmlFor="lang-select">
+            {t('home.lang.label')}
+          </label>
+          <select
+            id="lang-select"
+            value={lang}
+            onChange={(e) => setLang(e.target.value as Lang)}
+          >
+            <option value="vi">Tiếng Việt</option>
+            <option value="en">English</option>
+          </select>
+        </div>
         {showStrip && (
           <SessionStrip
             state={identityState}
@@ -107,12 +122,12 @@ export function App() {
         )}
         {identityState.state === 'offline' && (
           <p className="strip" role="status">
-            Ngoại tuyến
+            {t('home.strip.offline')}
           </p>
         )}
         {signedOut && (
           <p className="toast" role="status">
-            Đã đăng xuất khỏi ThingEdu trên máy này.
+            {t('home.signedOut')}
           </p>
         )}
         <main className="home-main two-col">
@@ -125,7 +140,7 @@ export function App() {
             <ul className="tiles">
               <li>
                 <button type="button" className="tile" onClick={openThingBlock}>
-                  <span className="tile-label">ThingBlock</span>
+                  <span className="tile-label">{t('home.tile.thingblock')}</span>
                 </button>
               </li>
               <li>
@@ -133,11 +148,11 @@ export function App() {
                   type="button"
                   className="tile"
                   disabled={busyNotebook}
-                  aria-label={signedIn ? undefined : 'Sổ tay, cần đăng nhập'}
+                  aria-label={signedIn ? undefined : `${t('home.tile.notebook')}, ${t('home.tile.lock')}`}
                   onClick={pressNotebook}
                 >
                   <span className="tile-label">
-                    Sổ tay
+                    {t('home.tile.notebook')}
                     {!signedIn && (
                       <span aria-hidden="true"> 🔒</span>
                     )}
@@ -167,7 +182,7 @@ export function App() {
               <>
                 {hint && (
                   <p className="hint" role="status">
-                    Đăng nhập để dùng
+                    {t('login.hint')}
                   </p>
                 )}
                 <LoginView

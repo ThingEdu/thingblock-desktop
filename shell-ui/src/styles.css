@@ -493,3 +493,27 @@ button {
     grid-template-columns: 1fr;
   }
 }
+
+.lang-bar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px 32px 0;
+}
+
+.lang-bar select {
+  font: inherit;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

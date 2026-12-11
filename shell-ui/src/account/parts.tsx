@@ -1,5 +1,6 @@
 import { useId } from 'react';
 
+import { t, useLang } from '../i18n';
 import { SUPPORT } from './strings';
 
 export function ErrorLine({ id, children }: { id?: string; children?: React.ReactNode }) {
@@ -32,6 +33,7 @@ interface SubmitProps {
 
 /** The main button of a screen: "Đang …" while sending, and "Huỷ" after five seconds. */
 export function SubmitRow({ label, busyLabel, busy, slow, onCancel, disabled }: SubmitProps) {
+  useLang();
   return (
     <div className="submit-row">
       <button type="submit" className="primary" disabled={busy || disabled}>
@@ -39,7 +41,7 @@ export function SubmitRow({ label, busyLabel, busy, slow, onCancel, disabled }: 
       </button>
       {busy && slow && (
         <button type="button" className="secondary" onClick={onCancel}>
-          Huỷ
+          {t('login.cancel')}
         </button>
       )}
     </div>

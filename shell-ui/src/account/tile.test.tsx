@@ -33,6 +33,17 @@ describe('account box of the home screen', () => {
     expect(screen.queryByLabelText('Mật khẩu')).toBeNull();
   });
 
+  it('says, quietly, that the sign-in is not kept when the Keychain refused', async () => {
+    handlers.set('identity_state', () => signedIn({ remembered: false }));
+    const { unmount } = render(<App />);
+    expect(await screen.findByText('Lần sau sẽ cần đăng nhập lại.')).toBeInTheDocument();
+    unmount();
+    handlers.set('identity_state', () => signedIn({ remembered: true }));
+    render(<App />);
+    await screen.findByRole('group', { name: 'Tài khoản' });
+    expect(screen.queryByText('Lần sau sẽ cần đăng nhập lại.')).toBeNull();
+  });
+
   it('offline: the name stays with "· Ngoại tuyến" and the person stays signed in', async () => {
     handlers.set('identity_state', () => signedIn({ state: 'offline' }));
     render(<App />);
@@ -56,17 +67,17 @@ describe('session ran out', () => {
   it('shows the strip, sends the cursor to the sign-in box from it, and the × hides it', async () => {
     handlers.set('identity_state', () => ({ state: 'expired', remembered: false }));
     render(<App />);
-    expect(await screen.findByText('Phiên đăng nhập đã hết. Dự án của bạn vẫn an toàn.')).toBeInTheDocument();
+    expect(await screen.findByText('Phiên đã hết, đăng nhập lại')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Đăng nhập lại' }));
     expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveFocus();
     await userEvent.click(screen.getByRole('button', { name: 'Đóng' }));
-    expect(screen.queryByText(/Phiên đăng nhập đã hết/)).toBeNull();
+    expect(screen.queryByText(/Phiên đã hết/)).toBeNull();
   });
 
   it('never blocks the home screen: the tiles still work', async () => {
     handlers.set('identity_state', () => ({ state: 'expired', remembered: false }));
     render(<App />);
-    await screen.findByText(/Phiên đăng nhập đã hết/);
+    await screen.findByText(/Phiên đã hết/);
     await userEvent.click(screen.getByRole('button', { name: 'ThingBlock' }));
     expect(called('open_editor')).toHaveLength(1);
   });
@@ -86,7 +97,7 @@ describe('session ran out', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Đóng' }));
     await act(async () => emit('identity://changed', signedIn()));
     await act(async () => emit('identity://changed', { state: 'expired', remembered: false }));
-    expect(screen.getByText(/Phiên đăng nhập đã hết/)).toBeInTheDocument();
+    expect(screen.getByText(/Phiên đã hết/)).toBeInTheDocument();
   });
 });
 

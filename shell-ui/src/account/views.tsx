@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 
+import { t, useLang } from '../i18n';
 import {
   identity,
   type IdentityError,
@@ -31,6 +32,7 @@ export interface LoginProps {
 }
 
 export function LoginView(props: LoginProps) {
+  useLang();
   const ownId = useId();
   const loginId = props.inputId ?? ownId;
   const [login, setLogin] = useState(props.initialLogin);
@@ -71,7 +73,7 @@ export function LoginView(props: LoginProps) {
     <form onSubmit={submit} noValidate>
       {props.notice && <Notice>{props.notice}</Notice>}
       <div className="field">
-        <label htmlFor={loginId}>Email hoặc mã học sinh</label>
+        <label htmlFor={loginId}>{t('login.email')}</label>
         <input
           id={loginId}
           value={login}
@@ -87,10 +89,10 @@ export function LoginView(props: LoginProps) {
             setMissing(null);
           }}
         />
-        <ErrorLine>{missing === 'login' && 'Nhập email hoặc tên đăng nhập.'}</ErrorLine>
+        <ErrorLine>{missing === 'login' && t('login.missingEmail')}</ErrorLine>
       </div>
       <PasswordField
-        label="Mật khẩu"
+        label={t('login.password')}
         value={password}
         onChange={(value) => {
           setPassword(value);
@@ -99,30 +101,30 @@ export function LoginView(props: LoginProps) {
         autoComplete="current-password"
         autoFocus={props.initialLogin !== ''}
         inputRef={passwordBox}
-        error={missing === 'password' ? 'Nhập mật khẩu.' : undefined}
+        error={missing === 'password' ? t('login.missingPassword') : undefined}
       />
       <ErrorLine>{error && loginError(error, hasAt)}</ErrorLine>
       {error?.code === 'invalid_credentials' && hasAt && (
         <p>
           <button type="button" className="link-button" onClick={() => props.onForgot(login)}>
-            Quên mật khẩu?
+            {t('login.forgot')}
           </button>
         </p>
       )}
       <SubmitRow
-        label="Đăng nhập"
-        busyLabel="Đang đăng nhập…"
+        label={t('login.submit')}
+        busyLabel={t('login.submitting')}
         busy={call.busy}
         slow={call.slow}
         onCancel={call.cancel}
       />
       <div className="links">
         <button type="button" className="link-button" onClick={() => props.onForgot(login)}>
-          Quên mật khẩu?
+          {t('login.forgot')}
         </button>
-        <span>Chưa có tài khoản?</span>
+        <span>{t('login.noaccount')}</span>
         <button type="button" className="link-button" onClick={props.onCreate}>
-          Tạo tài khoản ↗
+          {t('login.create')}
         </button>
       </div>
     </form>

@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type { IdentityError } from './identity';
 
 /** Vocabulary follows the Thing Notebook v2 glossary: "mentor", "mã trong email", "mã 6 ký tự". */
@@ -5,6 +6,7 @@ export const SUPPORT = 'email hỗ trợ ThingEdu hoặc quản trị trung tâm
 
 export const minutes = (seconds?: number | null) => Math.max(1, Math.ceil((seconds ?? 0) / 60));
 
+/** The other sign-in screens are Vietnamese only; the home box uses `t()`. */
 export const NETWORK_DOWN = 'Chưa có mạng. ThingBlock vẫn dùng được; đăng nhập khi có mạng.';
 export const SERVICE_BUSY =
   'Máy chủ tài khoản đang bận. Thử lại sau ít phút. ThingBlock vẫn dùng được.';
@@ -12,21 +14,21 @@ export const NOT_CONFIGURED =
   'Chưa kết nối được máy chủ tài khoản. ThingBlock vẫn dùng được như khách.';
 export const TIMED_OUT = 'Chưa kết nối được máy chủ tài khoản. ThingBlock vẫn dùng được.';
 
-/** Failures that mean the same on every screen. */
+/** Failures that mean the same on every screen (the home box, in the chosen language). */
 function common(e: IdentityError): string | null {
   switch (e.code) {
     case 'offline':
-      return NETWORK_DOWN;
+      return t('login.err.offline');
     case 'timeout':
-      return TIMED_OUT;
+      return t('login.err.timeout');
     case 'not_configured':
-      return NOT_CONFIGURED;
+      return t('login.err.notConfigured');
     case 'busy':
-      return SERVICE_BUSY;
+      return t('login.err.busy');
     case 'account_disabled':
-      return `Tài khoản này đang bị khoá. Liên hệ ${SUPPORT}.`;
+      return t('login.err.disabled');
     case 'account_support':
-      return `Tài khoản này cần được hỗ trợ trước khi dùng. Liên hệ ${SUPPORT}.`;
+      return t('login.err.support');
     default:
       return null;
   }
@@ -36,17 +38,13 @@ function common(e: IdentityError): string | null {
 export function loginError(e: IdentityError, hasAt: boolean): string {
   switch (e.code) {
     case 'invalid_credentials':
-      return hasAt ? 'Email hoặc mật khẩu chưa đúng.' : 'Mã học sinh hoặc mật khẩu chưa đúng.';
+      return hasAt ? t('login.err.wrongEmail') : t('login.err.wrongId');
     case 'locked':
-      return `Đăng nhập bị tạm khoá vì nhập sai nhiều lần. Thử lại sau ${minutes(e.retryAfterSec)} phút${
-        hasAt ? '' : ', hoặc nhờ mentor mở khoá'
-      }.`;
+      return t(hasAt ? 'login.err.locked' : 'login.err.lockedStudent', { n: minutes(e.retryAfterSec) });
     case 'rate_limited':
-      return `Bạn đã thử nhiều lần. Hãy chờ ${minutes(e.retryAfterSec)} phút rồi thử lại.`;
-    case 'offline':
-      return 'Chưa có mạng. Đăng nhập khi có mạng.';
+      return t('login.err.rateLimited', { n: minutes(e.retryAfterSec) });
     default:
-      return common(e) ?? SERVICE_BUSY;
+      return common(e) ?? t('login.err.busy');
   }
 }
 

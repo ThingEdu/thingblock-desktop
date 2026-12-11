@@ -1,8 +1,8 @@
 import { useState } from 'react';
 
+import { t, useLang } from '../i18n';
 import { Dialog } from './Dialog';
 import { identity, type IdentityState } from './identity';
-import { DISABLED_STRIP, EXPIRED_STRIP } from './strings';
 import { useCall } from './useCall';
 
 interface Props {
@@ -15,10 +15,11 @@ interface Props {
 
 /** The account corner of the home screen: who is using ThingBlock, and the one place to sign in or out. */
 export function AccountTile({ state, editorOpen, onSignIn, onSignedOut }: Props) {
+  useLang();
   const [confirming, setConfirming] = useState(false);
   const call = useCall();
   const named = state.state === 'signed_in' || state.state === 'offline';
-  const name = state.displayName?.trim() || (state.kind === 'student' ? 'Học sinh' : 'Bạn');
+  const name = state.displayName?.trim() || (state.kind === 'student' ? t('account.student') : t('account.you'));
 
   const signOut = async () => {
     if (editorOpen) {
@@ -41,10 +42,9 @@ export function AccountTile({ state, editorOpen, onSignIn, onSignedOut }: Props)
 
   if (!named) {
     return (
-      <div className="account" role="group" aria-label="Tài khoản">
-        <span className="account-name">Khách</span>
+      <div className="account" role="group" aria-label={t('account.label')}>
         <button type="button" className="primary compact" onClick={onSignIn}>
-          Đăng nhập
+          {t('login.submit')}
         </button>
       </div>
     );
@@ -52,26 +52,29 @@ export function AccountTile({ state, editorOpen, onSignIn, onSignedOut }: Props)
 
   const offline = state.state === 'offline';
   return (
-    <div className="account signed" role="group" aria-label="Tài khoản">
+    <div className="account signed" role="group" aria-label={t('account.label')}>
       <span className="avatar" aria-hidden="true">
         {Array.from(name)[0]?.toUpperCase()}
       </span>
       <span className="account-name">
         {name}
-        {offline && ' · Ngoại tuyến'}
+        {offline && ` · ${t('home.strip.offline')}`}
       </span>
       <button type="button" className="secondary" onClick={signOut}>
-        Đăng xuất
+        {t('account.logout')}
       </button>
+      {!state.remembered && state.state === 'signed_in' && (
+        <p className="hint">{t('account.keychainDenied')}</p>
+      )}
       {confirming && (
-        <Dialog title="Đăng xuất?" onClose={() => setConfirming(false)}>
-          <p>Cửa sổ lập trình sẽ đóng. Bạn sẽ được hỏi có lưu dự án không.</p>
+        <Dialog title={t('account.logoutConfirm.title')} onClose={() => setConfirming(false)}>
+          <p>{t('account.logoutConfirm.body')}</p>
           <div className="submit-row">
             <button type="button" className="primary" autoFocus disabled={call.busy} onClick={confirmSignOut}>
-              Đăng xuất
+              {t('account.logout')}
             </button>
             <button type="button" className="secondary" onClick={() => setConfirming(false)}>
-              Huỷ
+              {t('login.cancel')}
             </button>
           </div>
         </Dialog>
@@ -90,16 +93,17 @@ export function SessionStrip({
   onSignIn: () => void;
   onDismiss: () => void;
 }) {
+  useLang();
   const disabled = state.reason === 'disabled';
   return (
     <div className="strip" role="status">
-      <span>{disabled ? DISABLED_STRIP : EXPIRED_STRIP}</span>
+      <span>{disabled ? t('home.strip.disabled') : t('home.strip.expired')}</span>
       {!disabled && (
         <button type="button" className="primary compact" onClick={onSignIn}>
-          Đăng nhập lại
+          {t('home.strip.signIn')}
         </button>
       )}
-      <button type="button" className="close" aria-label="Đóng" onClick={onDismiss}>
+      <button type="button" className="close" aria-label={t('common.close')} onClick={onDismiss}>
         ×
       </button>
     </div>
