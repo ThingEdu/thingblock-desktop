@@ -90,6 +90,26 @@ pub fn resolve_pair(
     ))
 }
 
+/// The profile written into a staged device service's `MANIFEST.sha256` (`# profile: test`).
+pub fn staged_profile(manifest: &str) -> Option<&str> {
+    manifest
+        .lines()
+        .find_map(|l| l.strip_prefix("# profile:"))
+        .map(str::trim)
+}
+
+/// A staged package must belong to the pair the build points at: never the TEST package in a
+/// release build, nor the release package in a test build. `local` builds take either.
+pub fn check_staged(pair: Option<&str>, manifest: &str) -> Result<(), String> {
+    let staged = staged_profile(manifest).ok_or("the staged device service has no profile line")?;
+    match pair {
+        Some(pair @ ("test" | "release")) if pair != staged => Err(format!(
+            "the staged device service is the {staged} package but this build is the {pair} pair"
+        )),
+        _ => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,6 +182,19 @@ mod tests {
         assert!(pair(None, Some("https://tn-api-test.bapbean.com"), None).is_err());
         assert!(pair(None, None, Some("https://tn-test.bapbean.com")).is_err());
         assert!(pair(Some("staging"), None, None).is_err());
+    }
+
+    #[test]
+    fn a_staged_package_must_match_the_pair() {
+        let test = "# profile: test\n# source-commit: x\n";
+        let release = "# profile: release\n";
+        assert_eq!(check_staged(Some("test"), test), Ok(()));
+        assert_eq!(check_staged(Some("release"), release), Ok(()));
+        assert!(check_staged(Some("release"), test).is_err());
+        assert!(check_staged(Some("test"), release).is_err());
+        assert_eq!(check_staged(Some("local"), test), Ok(()));
+        assert_eq!(check_staged(None, release), Ok(()));
+        assert!(check_staged(Some("test"), "no profile here").is_err());
     }
 
     #[test]

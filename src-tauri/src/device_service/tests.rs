@@ -104,6 +104,7 @@ fn fixture(mode: &str, profile: &str, expected: &'static str) -> Fixture {
     let recorder = Arc::new(Recorder::default());
     let service = DeviceService::new(recorder.clone(), fast());
     let config = Config {
+        package_dir: dir.path().to_path_buf(),
         executable: exe,
         data_dir: data,
         expected_profile: expected,
@@ -425,6 +426,7 @@ fn real_dir() -> Option<PathBuf> {
 
 fn real_config(dir: &Path, data: &Path, demo: bool, keys: Option<Keys>) -> Config {
     Config {
+        package_dir: dir.to_path_buf(),
         executable: executable_in(dir).expect("package has bin/thingedges-device-service"),
         data_dir: data.to_path_buf(),
         expected_profile: "test",

@@ -47,6 +47,14 @@ fn main() {
             if let Some(pair) = pair {
                 println!("cargo:rustc-env=THINGEDU_PAIR={pair}");
             }
+            // A device service staged into the resources must belong to this pair.
+            let staged = std::path::Path::new("resources/device-service/MANIFEST.sha256");
+            println!("cargo:rerun-if-changed={}", staged.display());
+            if let Ok(text) = std::fs::read_to_string(staged) {
+                if let Err(message) = pair::check_staged(pair, &text) {
+                    panic!("{message}");
+                }
+            }
         }
         Err(message) => panic!("{message}"),
     }

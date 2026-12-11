@@ -19,6 +19,7 @@ tauri-build = { version = "2.6.3", features = [] }
 
 [dependencies]
 serde_json = "1.0"
+sha2 = "0.10"
 serde = { version = "1.0", features = ["derive"] }
 keyring = "4"
 log = "0.4"

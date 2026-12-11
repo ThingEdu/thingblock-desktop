@@ -65,7 +65,35 @@ pub fn install(app: &AppHandle, data_dir: &Path, api_base: Option<&str>) {
     let data_dir = data_dir.to_path_buf();
     let api_base = api_base.map(str::to_string);
     tauri::async_runtime::spawn(async move {
-        match prepare(&app, &data_dir, api_base.as_deref()) {
+        let prepared = prepare(&app, &data_dir, api_base.as_deref());
+        // Hash the whole package (45 MB) off the async threads before it is ever started.
+        let prepared = match prepared {
+            // A debug build pointed at a raw package by THINGEDU_DEVICE_SERVICE_DIR has no manifest.
+            Ok(config)
+                if cfg!(debug_assertions)
+                    && std::env::var_os("THINGEDU_DEVICE_SERVICE_DIR").is_some() =>
+            {
+                Ok(config)
+            }
+            Ok(config) => {
+                let dir = config.package_dir.clone();
+                let profile = config.expected_profile;
+                match tauri::async_runtime::spawn_blocking(move || {
+                    super::manifest::verify(&dir, profile)
+                })
+                .await
+                {
+                    Ok(Ok(())) => Ok(config),
+                    Ok(Err(e)) => {
+                        log::error!("device service package refused: {e:?}");
+                        Err("manifest_mismatch")
+                    }
+                    Err(_) => Err("manifest_mismatch"),
+                }
+            }
+            Err(reason) => Err(reason),
+        };
+        match prepared {
             Ok(config) => {
                 if let Err(e) = service.start(config).await {
                     log::warn!("could not start the device service: {e}");
@@ -102,6 +130,7 @@ fn prepare(
         return Err("no_keys");
     }
     Ok(Config {
+        package_dir: dir,
         executable,
         data_dir: data_dir.join("device-service"),
         expected_profile,

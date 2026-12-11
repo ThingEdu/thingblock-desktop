@@ -13,6 +13,7 @@
 //! - no raw stdin or stdout line is ever logged.
 
 pub mod commands;
+pub mod manifest;
 pub mod protocol;
 
 use std::collections::HashMap;
@@ -110,6 +111,8 @@ impl Keys {
 
 #[derive(Debug, Clone)]
 pub struct Config {
+    /// The package folder (the one holding `MANIFEST.sha256`).
+    pub package_dir: PathBuf,
     pub executable: PathBuf,
     pub data_dir: PathBuf,
     /// The profile this build must be paired with: `test` or `release`.
