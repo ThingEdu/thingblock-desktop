@@ -148,6 +148,8 @@ impl ProfileFile {
             std::fs::create_dir_all(parent)?;
         }
         let tmp = self.path.with_extension("json.tmp");
+        // A leftover from an earlier run keeps its old mode otherwise.
+        let _ = std::fs::remove_file(&tmp);
         // Owner only: it names who signed in on this computer.
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);

@@ -1125,10 +1125,10 @@ async fn a_new_sign_in_replaces_whoever_was_remembered() {
     )
     .await;
 
-    f.identity
-        .login("khac@example.com", PASSWORD)
-        .await
-        .unwrap();
+    // A later run of the app that did not restore (it was not asked to): its sign-in replaces
+    // whatever was kept.
+    let later = new_identity(&f.server, &f.store, &f.events, &f.dir);
+    later.login("khac@example.com", PASSWORD).await.unwrap();
 
     assert_eq!(f.store.len(), 1, "only the new person is remembered");
     assert_eq!(refresh_of(&f.store, SUB).as_deref(), Some(REFRESH));
@@ -1943,4 +1943,117 @@ async fn the_profile_file_is_owner_only() {
         .permissions()
         .mode();
     assert_eq!(mode & 0o777, 0o600);
+}
+
+// ---- review F13 -----------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn signing_in_while_a_session_exists_is_refused_before_anything_is_sent() {
+    let f = fixture().await;
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/adult/login",
+        ok(tokens("adult", 900_000, REFRESH)),
+    )
+    .await;
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/student/login",
+        ok(tokens("student", 900_000, "STUDENT-REFRESH")),
+    )
+    .await;
+    f.identity
+        .login("co.lan@example.com", PASSWORD)
+        .await
+        .unwrap();
+    let before = f.identity.state().await;
+
+    // A student (or anybody) over the adult: refused at the Rust layer, whatever the screen does.
+    for who in ["tb100001", "other@example.com"] {
+        let error = f.identity.login(who, "pw").await.unwrap_err();
+        assert_eq!(error.code, "already_signed_in");
+    }
+    assert_eq!(
+        f.identity
+            .complete_password_change("x")
+            .await
+            .unwrap_err()
+            .code,
+        "already_signed_in"
+    );
+    assert_eq!(
+        f.identity
+            .verify_email("a@b.co", "ABC123")
+            .await
+            .unwrap_err()
+            .code,
+        "already_signed_in"
+    );
+    assert_eq!(
+        f.identity
+            .reset("a@b.co", "ABC123", "newpass")
+            .await
+            .unwrap_err()
+            .code,
+        "already_signed_in"
+    );
+
+    assert_eq!(
+        f.identity.state().await,
+        before,
+        "still the adult, nothing replaced"
+    );
+    let requests = f.server.received_requests().await.unwrap();
+    assert_eq!(
+        count(&requests, "/v1/auth/student/login"),
+        0,
+        "nothing reached the service"
+    );
+    assert_eq!(count(&requests, "/v1/auth/adult/login"), 1);
+    assert_eq!(
+        refresh_of(&f.store, SUB).as_deref(),
+        Some(REFRESH),
+        "the adult's kept session is untouched"
+    );
+
+    // After signing out a student can sign in.
+    f.identity.logout().await;
+    f.identity.login("tb100001", "pw").await.unwrap();
+    assert_eq!(f.identity.state().await.kind, Some(Kind::Student));
+}
+
+#[tokio::test]
+async fn two_sign_ins_racing_keep_the_first_and_close_the_second() {
+    let f = fixture().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/auth/adult/login"))
+        .respond_with(ok(tokens("adult", 900_000, REFRESH)).set_delay(Duration::from_millis(200)))
+        .mount(&f.server)
+        .await;
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/logout",
+        ResponseTemplate::new(204),
+    )
+    .await;
+    let a = f.identity.clone();
+    let b = f.identity.clone();
+    let (x, y) = tokio::join!(
+        a.login("co.lan@example.com", "p"),
+        b.login("co.lan@example.com", "p")
+    );
+    assert_eq!(
+        [x.is_ok(), y.is_ok()].iter().filter(|ok| **ok).count(),
+        1,
+        "exactly one signed in"
+    );
+    let requests = f.server.received_requests().await.unwrap();
+    assert_eq!(
+        count(&requests, "/v1/auth/logout"),
+        1,
+        "the loser's session was closed at the service"
+    );
 }

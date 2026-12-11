@@ -35,8 +35,40 @@ pub struct DeviceState {
     reconciling: AtomicBool,
 }
 
-/// The shell has no session (signed out, expired, disabled, never signed in): the device service
-/// must not stay signed in as anyone. Called on every change of either side.
+/// The marker file of the account the service is signed in as.
+pub const ACCOUNT_MARKER: &str = "device-service-account";
+
+/// Must the service be signed out? Yes when it holds an account (`signed_in` or a ThingEdu
+/// state) that is not the shell's own: the shell has no session, or its `sub` differs from the
+/// marker, or there is no marker at all. Also while it is still starting (the debt is recorded).
+pub fn needs_sign_out(
+    service: &PublicState,
+    shell_sub: Option<&str>,
+    marker: Option<&str>,
+) -> bool {
+    if service.state == "starting" {
+        return true;
+    }
+    if service.state != "ready" {
+        return false;
+    }
+    let holds_account = service.signed_in || service.thingedu_state != "none";
+    match shell_sub {
+        None => holds_account,
+        Some(sub) => service.signed_in && marker != Some(sub),
+    }
+}
+
+/// The device list is for an adult whose `sub` is the one the service is signed in as.
+pub fn may_list(shell: &crate::identity::PublicState, marker: Option<&str>) -> bool {
+    matches!(shell.state, Phase::SignedIn | Phase::Offline)
+        && shell.kind == Some(crate::identity::client::Kind::Adult)
+        && shell.sub.as_deref().is_some_and(|sub| marker == Some(sub))
+}
+
+/// The shell has no session (signed out, expired, disabled, never signed in), or a different one
+/// than the service's account: the service must not stay signed in as somebody else. Called on
+/// every change of either side.
 pub fn reconcile(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -51,12 +83,15 @@ pub fn reconcile(app: &AppHandle) {
             return;
         }
         let shell = identity.identity.state().await;
-        if matches!(shell.state, Phase::SignedIn | Phase::Offline) {
-            return;
-        }
-        let service = devices.service.state();
-        let holds_account = service.signed_in || service.thingedu_state != "none";
-        let needs = (service.state == "ready" && holds_account) || service.state == "starting";
+        let shell_sub = matches!(shell.state, Phase::SignedIn | Phase::Offline)
+            .then(|| shell.sub.clone())
+            .flatten();
+        let marker = devices.service.account_marker();
+        let needs = needs_sign_out(
+            &devices.service.state(),
+            shell_sub.as_deref(),
+            marker.as_deref(),
+        );
         if needs && !devices.reconciling.swap(true, Ordering::SeqCst) {
             devices.service.sign_out_or_owe().await;
             devices.reconciling.store(false, Ordering::SeqCst);
@@ -165,6 +200,7 @@ fn prepare(
         return Err("no_keys");
     }
     Ok(Config {
+        account_marker: Some(data_dir.join(ACCOUNT_MARKER)),
         package_dir: dir,
         executable,
         data_dir: data_dir.join("device-service"),
@@ -184,8 +220,19 @@ pub struct DevicesList {
 
 /// `Err` carries a stable code the screen maps to a message: `not_ready`, `not_signed_in`, `unavailable`.
 #[tauri::command]
-pub async fn devices_list(state: State<'_, DeviceState>) -> Result<DevicesList, &'static str> {
+pub async fn devices_list(
+    state: State<'_, DeviceState>,
+    identity: State<'_, IdentityState>,
+) -> Result<DevicesList, &'static str> {
     use super::BridgeError::*;
+    // Only for the adult the service is signed in as: never for a guest, a student or somebody
+    // else's leftover account.
+    if !may_list(
+        &identity.identity.state().await,
+        state.service.account_marker().as_deref(),
+    ) {
+        return Err("not_signed_in");
+    }
     state
         .service
         .list_devices()
@@ -213,6 +260,109 @@ pub fn stop_blocking(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identity::client::Kind;
+
+    fn service(state: &'static str, signed_in: bool, thingedu: &str) -> PublicState {
+        PublicState {
+            state,
+            reason: None,
+            signed_in,
+            thingedu_state: thingedu.into(),
+            profile: Some("test".into()),
+        }
+    }
+
+    #[test]
+    fn the_service_is_signed_out_unless_it_holds_exactly_the_shells_account() {
+        let ready_in = service("ready", true, "active");
+        // No shell session: any account in the service goes.
+        assert!(needs_sign_out(&ready_in, None, Some("tu_a")));
+        assert!(needs_sign_out(
+            &service("ready", false, "active"),
+            None,
+            None
+        ));
+        assert!(!needs_sign_out(
+            &service("ready", false, "none"),
+            None,
+            None
+        ));
+        // A shell session: only the matching marker keeps the service's account.
+        assert!(!needs_sign_out(&ready_in, Some("tu_a"), Some("tu_a")));
+        assert!(
+            needs_sign_out(&ready_in, Some("tu_a"), Some("tu_b")),
+            "another person's marker"
+        );
+        assert!(
+            needs_sign_out(&ready_in, Some("tu_a"), None),
+            "no marker at all"
+        );
+        assert!(
+            !needs_sign_out(&service("ready", false, "none"), Some("tu_a"), None),
+            "nobody in the service: nothing to do"
+        );
+        // While it is starting the debt is recorded; in every other state there is no process to ask.
+        assert!(needs_sign_out(
+            &service("starting", false, "none"),
+            Some("tu_a"),
+            Some("tu_a")
+        ));
+        for state in ["absent", "failed", "stopped", "mismatch"] {
+            assert!(
+                !needs_sign_out(&service(state, true, "active"), None, None),
+                "{state}"
+            );
+        }
+    }
+
+    fn shell(
+        state: crate::identity::Phase,
+        kind: Option<Kind>,
+        sub: Option<&str>,
+    ) -> crate::identity::PublicState {
+        crate::identity::PublicState {
+            state,
+            sub: sub.map(str::to_string),
+            kind,
+            display_name: None,
+            remembered: true,
+            reason: None,
+        }
+    }
+
+    #[test]
+    fn the_list_is_only_for_the_adult_whose_account_the_service_holds() {
+        use crate::identity::Phase::*;
+        let adult = shell(SignedIn, Some(Kind::Adult), Some("tu_a"));
+        assert!(may_list(&adult, Some("tu_a")));
+        assert!(may_list(
+            &shell(Offline, Some(Kind::Adult), Some("tu_a")),
+            Some("tu_a")
+        ));
+        assert!(
+            !may_list(&adult, Some("tu_b")),
+            "the service holds somebody else"
+        );
+        assert!(!may_list(&adult, None), "no marker");
+        assert!(
+            !may_list(
+                &shell(SignedIn, Some(Kind::Student), Some("tu_a")),
+                Some("tu_a")
+            ),
+            "a student"
+        );
+        assert!(
+            !may_list(&shell(Guest, None, None), Some("tu_a")),
+            "a guest"
+        );
+        assert!(
+            !may_list(
+                &shell(Expired, Some(Kind::Adult), Some("tu_a")),
+                Some("tu_a")
+            ),
+            "an ended session"
+        );
+    }
 
     #[test]
     fn each_pair_expects_its_own_profile_and_only_the_test_pair_passes_a_url() {

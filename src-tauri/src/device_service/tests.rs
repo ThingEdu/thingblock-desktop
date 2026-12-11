@@ -174,6 +174,7 @@ fn fixture(mode: &str, profile: &str, expected: &'static str) -> Fixture {
     let recorder = Arc::new(Recorder::default());
     let service = DeviceService::new(recorder.clone(), fast());
     let config = Config {
+        account_marker: Some(dir.path().join("account-marker")),
         package_dir: dir.path().to_path_buf(),
         executable: exe,
         data_dir: data,
@@ -454,8 +455,17 @@ async fn a_holder_that_the_shell_told_to_stop_and_that_does_not_end_is_killed_at
 }
 
 #[tokio::test]
-async fn exit_11_with_a_foreign_pid_or_twice_does_not_loop_and_kills_nothing() {
-    // A pid that is not this shell's child: no restart, the pid is shown, the process lives on.
+async fn exit_11_with_a_foreign_pid_waits_for_it_without_killing_and_never_loops() {
+    // An orphan of an earlier run that is shutting itself down: wait for it, start once.
+    let h = fixture("exit11_pid", "test", "test");
+    let orphan = dummy_holder(0.2);
+    std::fs::write(h.config.data_dir.join("holder.pid"), orphan.to_string()).unwrap();
+    h.service.start(h.config.clone()).await.unwrap();
+    until("the second start", || h.service.state().state == "ready").await;
+    assert_eq!(starts(&h.config), 2);
+    h.service.stop().await;
+
+    // A pid that does not go away: not killed, one wait, the pid shown, no second start.
     let f = fixture("exit11_pid", "test", "test");
     let stranger = dummy_holder(5.0);
     std::fs::write(f.config.data_dir.join("holder.pid"), stranger.to_string()).unwrap();
@@ -509,7 +519,7 @@ async fn a_service_still_signed_in_as_somebody_else_is_signed_out_and_signed_in_
     );
     let reply = f
         .service
-        .sign_in_as("new.person@example.com", "pw")
+        .sign_in_as("new.person@example.com", "pw", "tu_a")
         .await
         .unwrap();
     assert_eq!(reply["ok"], true);
@@ -699,6 +709,7 @@ fn real_dir() -> Option<PathBuf> {
 
 fn real_config(dir: &Path, data: &Path, demo: bool, keys: Option<Keys>) -> Config {
     Config {
+        account_marker: None,
         package_dir: dir.to_path_buf(),
         executable: executable_in(dir).expect("package has bin/thingedges-device-service"),
         data_dir: data.to_path_buf(),
@@ -843,7 +854,7 @@ async fn after_every_sign_in_a_new_local_token_is_asked_with_replace_and_the_lis
         BridgeError::NotSignedIn
     );
     f.service
-        .sign_in_as("co.lan@example.com", "pw")
+        .sign_in_as("co.lan@example.com", "pw", "tu_a")
         .await
         .unwrap();
     let list = f.service.list_devices().await.unwrap();
@@ -858,7 +869,7 @@ async fn after_every_sign_in_a_new_local_token_is_asked_with_replace_and_the_lis
     );
     // A second sign-in asks for a token again (the first one is replaced).
     f.service
-        .sign_in_as("co.lan@example.com", "pw")
+        .sign_in_as("co.lan@example.com", "pw", "tu_a")
         .await
         .unwrap();
     assert_eq!(f.service.list_devices().await.unwrap().len(), 3);
@@ -877,7 +888,7 @@ async fn the_token_is_in_memory_only_never_in_state_debug_or_the_webview_types()
     f.service.start(f.config.clone()).await.unwrap();
     until("ready", || f.service.state().state == "ready").await;
     f.service
-        .sign_in_as("co.lan@example.com", "pw")
+        .sign_in_as("co.lan@example.com", "pw", "tu_a")
         .await
         .unwrap();
     f.service.list_devices().await.unwrap();
@@ -900,13 +911,137 @@ async fn the_token_is_in_memory_only_never_in_state_debug_or_the_webview_types()
 }
 
 #[tokio::test]
-async fn a_service_that_is_still_signed_in_after_a_restart_gives_the_shell_a_token_when_asked() {
-    // `ready.signed_in` is true, the shell never signed in during this run: no token yet.
+async fn a_service_restored_by_its_own_keychain_serves_the_list_only_for_the_marked_account() {
+    // `ready.signed_in` is true, the shell never signed in during this run.
     let f = fixture("other_account", "test", "test");
     f.service.start(f.config.clone()).await.unwrap();
     until("ready", || f.service.state().state == "ready").await;
+    // The marker says it is the shell's own account: the token is asked for when needed.
+    std::fs::write(f.config.account_marker.as_ref().unwrap(), "tu_a").unwrap();
+    assert_eq!(f.service.account_marker().as_deref(), Some("tu_a"));
+    assert!(!commands::needs_sign_out(
+        &f.service.state(),
+        Some("tu_a"),
+        f.service.account_marker().as_deref()
+    ));
     assert_eq!(f.service.list_devices().await.unwrap().len(), 3);
     f.service.stop().await;
+}
+
+#[tokio::test]
+async fn the_next_person_never_sees_the_previous_persons_devices() {
+    // B signed out while the service was down (nothing could be signed out, the marker stays B),
+    // A signed in (the password could not be handed over), the app is launched again: the shell
+    // restores A, the service comes back still signed in as B.
+    let f = fixture("other_account", "test", "test");
+    std::fs::write(f.config.account_marker.as_ref().unwrap(), "tu_b").unwrap();
+    f.service.start(f.config.clone()).await.unwrap();
+    until("ready", || f.service.state().state == "ready").await;
+    let marker = f.service.account_marker();
+    assert_eq!(marker.as_deref(), Some("tu_b"));
+    let a = crate::identity::PublicState {
+        state: crate::identity::Phase::SignedIn,
+        sub: Some("tu_a".into()),
+        kind: Some(crate::identity::client::Kind::Adult),
+        display_name: None,
+        remembered: true,
+        reason: None,
+    };
+    // The Devices screen refuses A's request while the service holds B ...
+    assert!(!commands::may_list(&a, marker.as_deref()));
+    // ... and the reconcile rule signs the service out.
+    assert!(commands::needs_sign_out(
+        &f.service.state(),
+        Some("tu_a"),
+        marker.as_deref()
+    ));
+    f.service.sign_out_or_owe().await;
+    assert_eq!(
+        f.service.account_marker(),
+        None,
+        "the marker goes with the confirmed sign-out"
+    );
+    assert!(!f.service.state().signed_in);
+    assert_eq!(
+        f.service.list_devices().await.unwrap_err(),
+        BridgeError::NotSignedIn,
+        "B's devices are gone"
+    );
+    // A types the password: the service is A's and the list is served.
+    f.service
+        .sign_in_as("a@example.com", "pw", "tu_a")
+        .await
+        .unwrap();
+    assert_eq!(f.service.account_marker().as_deref(), Some("tu_a"));
+    assert!(commands::may_list(
+        &a,
+        f.service.account_marker().as_deref()
+    ));
+    assert_eq!(f.service.list_devices().await.unwrap().len(), 3);
+    f.service.stop().await;
+}
+
+#[tokio::test]
+async fn the_marker_is_private_and_a_sign_out_owed_in_any_state_but_ready_is_remembered() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("ok", "test", "test");
+    f.service.start(f.config.clone()).await.unwrap();
+    until("ready", || f.service.state().state == "ready").await;
+    f.service
+        .sign_in_as("a@example.com", "pw", "tu_a")
+        .await
+        .unwrap();
+    let marker = f.config.account_marker.clone().unwrap();
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "tu_a");
+    assert_eq!(
+        std::fs::metadata(&marker).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    f.service.stop().await;
+    // Stopped: nothing to ask, but the debt is written down.
+    f.service.sign_out_or_owe().await;
+    assert!(f.service.inner.owed_signout.load(Ordering::SeqCst));
+    assert_eq!(
+        f.service.account_marker().as_deref(),
+        Some("tu_a"),
+        "the service may still hold A"
+    );
+    // A service that was never there owes nothing.
+    let none = DeviceService::new(Arc::new(Recorder::default()), fast());
+    none.mark_absent("no_package");
+    none.sign_out_or_owe().await;
+    assert!(!none.inner.owed_signout.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn two_callers_that_need_a_token_at_once_share_one_request() {
+    let f = fixture("other_account", "test", "test");
+    f.service.start(f.config.clone()).await.unwrap();
+    until("ready", || f.service.state().state == "ready").await;
+    let (a, b) = tokio::join!(f.service.list_devices(), f.service.list_devices());
+    assert_eq!((a.unwrap().len(), b.unwrap().len()), (3, 3));
+    let log = std::fs::read_to_string(f.config.data_dir.join("stdin.log")).unwrap();
+    assert_eq!(
+        log.lines().filter(|l| *l == "local_token").count(),
+        1,
+        "{log}"
+    );
+    f.service.stop().await;
+}
+
+#[tokio::test]
+async fn a_reaped_child_is_forgotten_so_a_reused_pid_is_never_taken_for_ours() {
+    let f = fixture("ok", "test", "test");
+    f.service.start(f.config.clone()).await.unwrap();
+    until("ready", || f.service.state().state == "ready").await;
+    let pid = seen(&f.config)["pid"].as_u64().unwrap() as u32;
+    assert!(f.service.inner.children.lock().unwrap().contains(&pid));
+    f.service.stop().await;
+    until("the child to be forgotten", || {
+        !f.service.inner.children.lock().unwrap().contains(&pid)
+    })
+    .await;
+    assert!(!f.service.inner.told_to_stop.lock().unwrap().contains(&pid));
 }
 
 #[tokio::test]
@@ -915,7 +1050,7 @@ async fn sign_out_revokes_the_shells_token_before_signing_out_and_the_list_then_
     f.service.start(f.config.clone()).await.unwrap();
     until("ready", || f.service.state().state == "ready").await;
     f.service
-        .sign_in_as("co.lan@example.com", "pw")
+        .sign_in_as("co.lan@example.com", "pw", "tu_a")
         .await
         .unwrap();
     f.service.list_devices().await.unwrap();

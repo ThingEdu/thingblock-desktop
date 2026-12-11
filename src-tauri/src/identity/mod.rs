@@ -294,6 +294,8 @@ pub fn normalize_code(raw: &str) -> Option<String> {
 
 struct Shared {
     restored: AtomicBool,
+    /// One `establish` at a time, so the "is there a session" check and the write are one step.
+    establish_gate: Mutex<()>,
     /// Set once the secret store has refused: it is not asked again during this run.
     store_refused: AtomicBool,
     api: Option<ApiClient>,
@@ -333,6 +335,7 @@ impl Identity {
         Self {
             shared: Arc::new(Shared {
                 restored: AtomicBool::new(false),
+                establish_gate: Mutex::new(()),
                 store_refused: AtomicBool::new(false),
                 api,
                 store,
@@ -356,6 +359,16 @@ impl Identity {
         self.shared.api.as_ref()
     }
 
+    /// A sign-in is refused while a session exists (or is being restored): signing in over it
+    /// would leave the old refresh token open at the service and everything tied to the earlier
+    /// person (the device service, a Notebook hand-off) in place. Sign out first.
+    async fn api_for_sign_in(&self) -> Outcome<&ApiClient> {
+        if self.shared.session.lock().await.refresh.is_some() {
+            return Err(IdentityError::code("already_signed_in"));
+        }
+        self.api()
+    }
+
     fn api(&self) -> Outcome<&ApiClient> {
         self.shared
             .api
@@ -371,7 +384,7 @@ impl Identity {
 
     /// One box for everyone: text with `@` is an adult's email, anything else a student's login.
     pub async fn login(&self, login: &str, password: &str) -> Outcome<LoginOutcome> {
-        let api = self.api()?;
+        let api = self.api_for_sign_in().await?;
         let epoch = self.shared.epoch.load(Ordering::SeqCst);
         let login = login.trim();
         if login.contains('@') {
@@ -410,7 +423,7 @@ impl Identity {
     }
 
     pub async fn complete_password_change(&self, new_password: &str) -> Outcome<()> {
-        let api = self.api()?;
+        let api = self.api_for_sign_in().await?;
         let epoch = self.shared.epoch.load(Ordering::SeqCst);
         let pending = self.shared.pending_change.lock().await.take();
         let Some(pending) = pending.filter(|p| p.expires_at_ms > now_ms()) else {
@@ -437,7 +450,7 @@ impl Identity {
     }
 
     pub async fn verify_email(&self, email: &str, code: &str) -> Outcome<VerifyResult> {
-        let api = self.api()?;
+        let api = self.api_for_sign_in().await?;
         let epoch = self.shared.epoch.load(Ordering::SeqCst);
         let code = normalize_code(code).ok_or_else(|| IdentityError::code("code_invalid"))?;
         match api
@@ -469,7 +482,7 @@ impl Identity {
     }
 
     pub async fn reset(&self, email: &str, code: &str, new_password: &str) -> Outcome<ResetResult> {
-        let api = self.api()?;
+        let api = self.api_for_sign_in().await?;
         let epoch = self.shared.epoch.load(Ordering::SeqCst);
         let code = normalize_code(code).ok_or_else(|| IdentityError::code("code_invalid"))?;
         let (outcome, tokens) = api
@@ -536,6 +549,7 @@ impl Identity {
 
     /// Install a new session from the service's answer.
     async fn establish(&self, tokens: Tokens, epoch: u64) -> Outcome<()> {
+        let _one_at_a_time = self.shared.establish_gate.lock().await;
         if self.shared.epoch.load(Ordering::SeqCst) != epoch {
             // The person cancelled while this was in flight: do not sign in, and do not leave
             // a live session at the service behind.
@@ -543,6 +557,13 @@ impl Identity {
                 let _ = api.logout(tokens.refresh_token.expose()).await;
             }
             return Err(IdentityError::code("cancelled"));
+        }
+        // Another sign-in finished while this one was in flight: keep the first, close this one.
+        if self.shared.session.lock().await.refresh.is_some() {
+            if let Some(api) = self.shared.api.as_ref() {
+                let _ = api.logout(tokens.refresh_token.expose()).await;
+            }
+            return Err(IdentityError::code("already_signed_in"));
         }
         let profile = Profile {
             sub: tokens.account.sub.clone(),
@@ -770,6 +791,11 @@ impl Identity {
                 first_send_ms: Some(mark),
             };
             self.store_save(sub, &marked).await;
+            // Signed out between the check above and the write: take back what was just written.
+            if superseded() && self.shared.session.lock().await.profile.is_none() {
+                self.forget_stored().await;
+                return;
+            }
         }
         let schedule = refresh::Schedule { unit, window_sec };
         let outcome =

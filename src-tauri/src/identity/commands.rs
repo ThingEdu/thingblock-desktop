@@ -186,8 +186,9 @@ pub async fn identity_login(
         let service = devices.service.clone();
         if service.state().tile_visible() {
             let email = login.trim().to_string();
+            let sub = state.identity.state().await.sub.unwrap_or_default();
             tauri::async_runtime::spawn(async move {
-                match service.sign_in_as(&email, &password).await {
+                match service.sign_in_as(&email, &password, &sub).await {
                     Ok(reply) => log::info!(
                         "device service sign-in answered ok={}",
                         reply

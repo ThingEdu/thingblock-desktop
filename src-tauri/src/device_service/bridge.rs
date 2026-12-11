@@ -9,7 +9,8 @@ use serde_json::Value;
 
 /// The name the shell's token carries in the service's pairing list.
 pub const APP_NAME: &str = "ThingEdu Desktop";
-/// Every entry of this app starts like this (the service refuses any pairing request that does).
+/// Entries of this app start like this; the shell revokes them at sign-out. The shell never
+/// approves a pairing request of this name (it never pairs over HTTP).
 pub const APP_PREFIX: &str = "ThingEdu Desktop";
 
 /// What the home screen may show of one device. No ids that matter outside, no token.

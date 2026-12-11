@@ -43,9 +43,21 @@ while read -r hash path; do
     n=$((n + 1))
 done < "$DIST/FILES.sha256"
 [ "$n" -ge 60 ] || { echo "stage-device-service: only $n files listed for $SUB" >&2; exit 1; }
-# And nothing in the folder that the list does not know.
+# And nothing in the folder that the list does not know: every non-directory entry is either a
+# listed regular file or a symlink that resolves to a listed regular file inside this folder.
 extra="$(cd "$DIST" && find "$SUB" -type f | sort | comm -23 - <(grep " $SUB/" FILES.sha256 | sed 's/^[0-9a-f]*  //' | sort))"
 [ -z "$extra" ] || { echo "stage-device-service: files not in FILES.sha256: $extra" >&2; exit 1; }
+while read -r link; do
+    [ -n "$link" ] || continue
+    target="$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$DIST/$link")"
+    case "$target" in
+        "$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$DIST/$SUB")"/*) ;;
+        *) echo "stage-device-service: symlink $link leaves the package" >&2; exit 1 ;;
+    esac
+    [ -f "$target" ] || { echo "stage-device-service: symlink $link does not point at a file" >&2; exit 1; }
+    rel="${target#"$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$DIST")/"}"
+    grep -q "  $rel\$" "$DIST/FILES.sha256" || { echo "stage-device-service: symlink $link points at $rel, which FILES.sha256 does not list" >&2; exit 1; }
+done < <(cd "$DIST" && find "$SUB" -type l)
 
 # The profile must be the one asked for.
 if ls "$SRC_DIR"/lib/profile-test-*.jar >/dev/null 2>&1; then
