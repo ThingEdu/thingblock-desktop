@@ -33,6 +33,11 @@ export interface ResendResult {
   nextResendInSec?: number | null;
   resendsLeftThisHour?: number | null;
 }
+export interface NotebookResult {
+  opened: 'handoff' | 'login' | 'none';
+  notice?: 'rate_limited' | 'try_later' | 'signed_out' | 'not_configured' | 'browser' | null;
+  retryAfterSec?: number | null;
+}
 export interface OpenedWeb {
   url: string;
   opened: boolean;
@@ -48,18 +53,19 @@ export function toIdentityError(e: unknown): IdentityError {
 
 export const identity = {
   state: () => invoke<IdentityState>('identity_state'),
-  login: (login: string, password: string, remember: boolean) =>
-    invoke<LoginOutcome>('identity_login', { login, password, remember }),
-  verifyEmail: (email: string, code: string, remember: boolean) =>
-    invoke<VerifyResult>('identity_verify_email', { email, code, remember }),
+  login: (login: string, password: string) =>
+    invoke<LoginOutcome>('identity_login', { login, password }),
+  verifyEmail: (email: string, code: string) =>
+    invoke<VerifyResult>('identity_verify_email', { email, code }),
   resendCode: (email: string) => invoke<ResendResult>('identity_resend_code', { email }),
   forgot: (email: string) => invoke<void>('identity_forgot', { email }),
-  reset: (email: string, code: string, newPassword: string, remember: boolean) =>
-    invoke<ResetResult>('identity_reset', { email, code, newPassword, remember }),
-  completePasswordChange: (newPassword: string, remember: boolean) =>
-    invoke<void>('identity_complete_password_change', { newPassword, remember }),
+  reset: (email: string, code: string, newPassword: string) =>
+    invoke<ResetResult>('identity_reset', { email, code, newPassword }),
+  completePasswordChange: (newPassword: string) =>
+    invoke<void>('identity_complete_password_change', { newPassword }),
   logout: () => invoke<void>('identity_logout'),
   cancel: () => invoke<void>('identity_cancel'),
+  openNotebook: () => invoke<NotebookResult>('notebook_open'),
   openWeb: (page: 'register' | 'join') => invoke<OpenedWeb>('identity_open_web', { page }),
   editorIsOpen: () => invoke<boolean>('editor_is_open'),
   closeEditorForSignOut: () => invoke<boolean>('close_editor_for_sign_out'),

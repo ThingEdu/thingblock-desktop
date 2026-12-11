@@ -16,14 +16,9 @@ import {
 } from './strings';
 import { clock, useCall, useCountdown } from './useCall';
 
-export interface Remember {
-  remember: boolean;
-  setRemember: (value: boolean) => void;
-}
-
 // ---- B1 ---------------------------------------------------------------------------------------
 
-export interface LoginProps extends Remember {
+export interface LoginProps {
   initialLogin: string;
   notice?: string;
   onSignedIn: (login: string) => void;
@@ -37,7 +32,6 @@ export function LoginView(props: LoginProps) {
   const [login, setLogin] = useState(props.initialLogin);
   const [password, setPassword] = useState('');
   const [error, setError] = useState<IdentityError | null>(null);
-  const [joinProblem, setJoinProblem] = useState<string | null>(null);
   const [missing, setMissing] = useState<'login' | 'password' | null>(null);
   const passwordBox = useRef<HTMLInputElement>(null);
   const call = useCall();
@@ -58,7 +52,7 @@ export function LoginView(props: LoginProps) {
     const sent = password;
     // The password leaves the screen's state as soon as it is sent.
     setPassword('');
-    const result = await call.run(() => identity.login(login, sent, props.remember));
+    const result = await call.run(() => identity.login(login, sent));
     if (result.status === 'error') {
       setError(result.error);
     } else if (result.status === 'ok') {
@@ -69,21 +63,11 @@ export function LoginView(props: LoginProps) {
     }
   };
 
-  const openJoin = async () => {
-    setJoinProblem(null);
-    try {
-      const opened = await identity.openWeb('join');
-      if (!opened.opened) setJoinProblem(opened.url);
-    } catch {
-      setJoinProblem('');
-    }
-  };
-
   return (
     <form onSubmit={submit} noValidate>
       {props.notice && <Notice>{props.notice}</Notice>}
       <div className="field">
-        <label htmlFor="login-id">Email hoặc tên đăng nhập</label>
+        <label htmlFor="login-id">Email hoặc mã học sinh</label>
         <input
           id="login-id"
           value={login}
@@ -92,20 +76,14 @@ export function LoginView(props: LoginProps) {
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
-          aria-describedby="login-id-hint"
+          placeholder="tb100001"
           aria-invalid={missing === 'login'}
           onChange={(e) => {
             setLogin(e.target.value);
             setMissing(null);
           }}
         />
-        <p id="login-id-hint" className="hint">
-          Học sinh gõ mã của em, ví dụ tb100001.
-        </p>
         <ErrorLine>{missing === 'login' && 'Nhập email hoặc tên đăng nhập.'}</ErrorLine>
-        {login.trim() !== '' && !hasAt && (
-          <p className="hint">Em quên mật khẩu? Nhờ mentor đặt lại cho em.</p>
-        )}
       </div>
       <PasswordField
         label="Mật khẩu"
@@ -119,16 +97,6 @@ export function LoginView(props: LoginProps) {
         inputRef={passwordBox}
         error={missing === 'password' ? 'Nhập mật khẩu.' : undefined}
       />
-      <div className="check">
-        <input
-          id="remember"
-          type="checkbox"
-          checked={props.remember}
-          onChange={(e) => props.setRemember(e.target.checked)}
-        />
-        <label htmlFor="remember">Ghi nhớ tôi trên máy này</label>
-        <p className="hint">Chỉ bật trên máy của riêng bạn.</p>
-      </div>
       <ErrorLine>{error && loginError(error, hasAt)}</ErrorLine>
       {error?.code === 'invalid_credentials' && hasAt && (
         <p>
@@ -148,18 +116,11 @@ export function LoginView(props: LoginProps) {
         <button type="button" className="link-button" onClick={() => props.onForgot(login)}>
           Quên mật khẩu?
         </button>
+        <span>Chưa có tài khoản?</span>
         <button type="button" className="link-button" onClick={props.onCreate}>
-          Tạo tài khoản <small>(mở trình duyệt)</small>
+          Tạo tài khoản ↗
         </button>
       </div>
-      <hr />
-      <p className="join">
-        Chưa có mã học sinh?{' '}
-        <button type="button" className="link-button" onClick={openJoin}>
-          Vào lớp bằng mã lớp
-        </button>
-      </p>
-      {joinProblem !== null && <AddressFallback address={joinProblem} />}
     </form>
   );
 }
@@ -192,7 +153,7 @@ export function AddressFallback({ address }: { address: string }) {
 
 // ---- B2 ---------------------------------------------------------------------------------------
 
-export interface CodeProps extends Remember {
+export interface CodeProps {
   email: string;
   notice?: string;
   /** Seconds before "Gửi mã mới" may be used, when a code was sent a moment ago. */
@@ -222,7 +183,7 @@ export function CodeView(props: CodeProps) {
     }
     setError(null);
     setSent(false);
-    const result = await call.run(() => identity.verifyEmail(props.email, code, props.remember));
+    const result = await call.run(() => identity.verifyEmail(props.email, code));
     if (result.status === 'error') setError(result.error);
     else if (result.status === 'ok') props.onDone(result.value.next);
   };
@@ -345,7 +306,7 @@ export function ForgotView(props: { initialEmail: string; onSent: (email: string
   );
 }
 
-export interface ResetProps extends Remember {
+export interface ResetProps {
   email: string;
   onDone: (outcome: 'signed_in' | 'verify_email' | 'sign_in') => void;
   onEditEmail: () => void;
@@ -376,7 +337,7 @@ export function ResetView(props: ResetProps) {
     setError(null);
     setResent(false);
     // On an error the new password stays in the box, so a mistyped code does not cost it.
-    const result = await call.run(() => identity.reset(props.email, code, password, props.remember));
+    const result = await call.run(() => identity.reset(props.email, code, password));
     if (result.status === 'error') {
       setError(result.error);
     } else if (result.status === 'ok') {
@@ -439,7 +400,7 @@ export function ResetView(props: ResetProps) {
 // ---- B4 ---------------------------------------------------------------------------------------
 
 export function ChangePasswordView(
-  props: Remember & { onDone: () => void; onExpired: () => void; onCancel: () => void },
+  props: { onDone: () => void; onExpired: () => void; onCancel: () => void },
 ) {
   const [password, setPassword] = useState('');
   const [again, setAgain] = useState('');
@@ -460,7 +421,7 @@ export function ChangePasswordView(
       setError({ code: 'weak_password', rule: 'min_length' });
       return;
     }
-    const result = await call.run(() => identity.completePasswordChange(password, props.remember));
+    const result = await call.run(() => identity.completePasswordChange(password));
     if (result.status === 'error') {
       if (result.error.code === 'change_expired') props.onExpired();
       else setError(result.error);

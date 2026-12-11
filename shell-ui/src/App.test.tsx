@@ -1,27 +1,31 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import { App } from './App';
-import { called, handlers } from './test/tauriMock';
+import { called, emit, handlers } from './test/tauriMock';
+
+const adult = { state: 'signed_in', kind: 'adult', displayName: 'Cô Lan', remembered: false };
 
 describe('home screen', () => {
-  it('shows the four tiles and the guest account', async () => {
+  it('shows exactly two tiles, no device tile, and the sign-in box for a guest', async () => {
     render(<App />);
-    expect(screen.getByRole('button', { name: 'Lập trình tự do' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Nạp robot thật' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: /Học từ đầu/ })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /Luyện thi FanRoc/ })).toBeDisabled();
-    expect(screen.getAllByText('Sắp có')).toHaveLength(2);
-    expect(screen.getByText('Khách')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Đăng nhập' })).toBeInTheDocument();
+    const names = screen.getAllByRole('button').map((b) => b.textContent);
+    expect(screen.getByRole('button', { name: 'ThingBlock' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Sổ tay/ })).toBeEnabled();
+    expect(screen.queryByText('Thiết bị')).toBeNull();
+    expect(screen.queryByText('Sắp có')).toBeNull();
+    expect(screen.queryByText('Khách')).toBeNull();
+    expect(screen.getByLabelText('Email hoặc mã học sinh')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Ghi nhớ/)).toBeNull();
+    expect(names.join(' ')).not.toMatch(/Ghi nhớ/);
   });
 
-  it('opens the programming window from the first two tiles', async () => {
+  it('opens the programming window without signing in', async () => {
     render(<App />);
-    await userEvent.click(screen.getByRole('button', { name: 'Lập trình tự do' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Nạp robot thật' }));
-    expect(called('open_editor')).toHaveLength(2);
+    await userEvent.click(screen.getByRole('button', { name: 'ThingBlock' }));
+    expect(called('open_editor')).toHaveLength(1);
+    expect(called('notebook_open')).toHaveLength(0);
   });
 
   it('says so when the programming window cannot be opened', async () => {
@@ -29,7 +33,41 @@ describe('home screen', () => {
       throw new Error('boom');
     });
     render(<App />);
-    await userEvent.click(screen.getByRole('button', { name: 'Lập trình tự do' }));
+    await userEvent.click(screen.getByRole('button', { name: 'ThingBlock' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Không mở được cửa sổ lập trình');
+  });
+
+  it('a guest pressing Sổ tay is sent to the email box, then the tile runs once after sign-in', async () => {
+    handlers.set('notebook_open', () => ({ opened: 'handoff' }));
+    render(<App />);
+    await userEvent.click(screen.getByRole('button', { name: /Sổ tay/ }));
+    expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveFocus();
+    expect(screen.getByText('Đăng nhập để dùng')).toBeInTheDocument();
+    expect(called('notebook_open')).toHaveLength(0);
+
+    await act(async () => emit('identity://changed', adult));
+    expect(called('notebook_open')).toHaveLength(1);
+    expect(await screen.findByText(/Đã mở trình duyệt. Làm xong thì quay lại đây./)).toBeInTheDocument();
+    // Signing in again later does not open it a second time.
+    await act(async () => emit('identity://changed', { ...adult, displayName: 'Cô Lan 2' }));
+    expect(called('notebook_open')).toHaveLength(1);
+  });
+
+  it('a signed-in adult opens Sổ tay at once and sees the name and a sign-out button', async () => {
+    handlers.set('identity_state', () => adult);
+    handlers.set('notebook_open', () => ({ opened: 'handoff' }));
+    render(<App />);
+    expect(await screen.findByText('Cô Lan')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Đăng xuất' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Email hoặc mã học sinh')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /Sổ tay/ }));
+    expect(called('notebook_open')).toHaveLength(1);
+  });
+
+  it('the visible sign-in box has at most 22 words', async () => {
+    render(<App />);
+    const box = document.querySelector('.signin-box') as HTMLElement;
+    const words = (box.innerText ?? box.textContent ?? '').split(/\s+/).filter((w) => /[\p{L}]/u.test(w));
+    expect(words.length).toBeLessThanOrEqual(22);
   });
 });

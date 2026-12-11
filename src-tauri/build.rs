@@ -15,6 +15,7 @@ const COMMANDS: &[&str] = &[
     "identity_reset",
     "identity_state",
     "identity_verify_email",
+    "notebook_open",
     "open_editor",
     "pick_open_path",
     "pick_save_path",

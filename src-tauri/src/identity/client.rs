@@ -39,10 +39,12 @@ impl<'de> Deserialize<'de> for Secret {
 /// How a call to the service failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApiFailure {
-    /// No connection (DNS, refused, reset).
+    /// The request provably never left this computer (DNS, connect refused, TLS).
     Network,
-    /// The service did not answer within the call timeout.
+    /// The service did not answer within the call timeout: it may have received the request.
     Timeout,
+    /// The connection broke after the request may have been written, or the answer was cut off.
+    Lost,
     /// An answer that is not the service's own envelope, or a 5xx without a code.
     Server { status: u16 },
     /// The service refused with its error envelope.
@@ -78,6 +80,22 @@ impl ApiFailure {
         }
     }
 
+    /// True when the service may have acted on the request although the answer is missing or
+    /// unusable: a timeout, a connection lost after sending, any 5xx (except a `503` that is the
+    /// service's own `UNAVAILABLE` envelope, answered before anything was rotated), or a 2xx
+    /// that cannot be read. For a refresh this decides whether the same token is sent again.
+    #[allow(dead_code)] // used by the refresh schedule (T-379, later)
+    pub fn maybe_received(&self) -> bool {
+        match self {
+            ApiFailure::Network => false,
+            ApiFailure::Timeout | ApiFailure::Lost => true,
+            ApiFailure::Server { status } => *status >= 500 || (200..300).contains(status),
+            ApiFailure::Refused(e) => {
+                e.status >= 500 && !(e.status == 503 && e.code == "UNAVAILABLE")
+            }
+        }
+    }
+
     pub fn is_account_disabled(&self) -> bool {
         matches!(self, ApiFailure::Refused(e) if e.code == "ACCOUNT_DISABLED")
     }
@@ -100,10 +118,34 @@ pub enum Kind {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccessToken {
-    // The token itself is not read: nothing in this slice calls the service with it, so it is
-    // dropped on arrival. Only its expiry matters, to refresh in time.
+    /// Kept in memory only: used for the hand-off to Thing Notebook, never shown or stored.
+    pub token: Secret,
     /// Epoch milliseconds.
     pub expires_at: i64,
+}
+
+/// `refreshRetryWindowSec`: an integer 0..=600. Anything else (absent, `20.5`, `"20"`, `1e2`,
+/// `null`, `true`, an array, negative, above 600) counts as absent: 20.
+pub const DEFAULT_RETRY_WINDOW_SEC: u32 = 20;
+
+fn lenient_window<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let value = Value::deserialize(d)?;
+    Ok(window_from(&value))
+}
+
+#[allow(dead_code)] // used by the refresh schedule (T-379, later)
+pub fn window_from(value: &Value) -> u32 {
+    match value {
+        Value::Number(n) => n
+            .as_u64()
+            .filter(|n| *n <= 600)
+            .map_or(DEFAULT_RETRY_WINDOW_SEC, |n| n as u32),
+        _ => DEFAULT_RETRY_WINDOW_SEC,
+    }
+}
+
+fn default_window() -> u32 {
+    DEFAULT_RETRY_WINDOW_SEC
 }
 
 #[derive(Debug, Deserialize)]
@@ -120,6 +162,10 @@ pub struct Tokens {
     pub access_token: AccessToken,
     pub refresh_token: Secret,
     pub account: Account,
+    /// Kept for the retry schedule (T-379, later): read, validated, not yet used.
+    #[allow(dead_code)]
+    #[serde(default = "default_window", deserialize_with = "lenient_window")]
+    pub refresh_retry_window_sec: u32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -127,6 +173,21 @@ pub struct Tokens {
 pub struct RefreshedTokens {
     pub access_token: AccessToken,
     pub refresh_token: Secret,
+    /// Kept for the retry schedule (T-379, later): read, validated, not yet used.
+    #[allow(dead_code)]
+    #[serde(default = "default_window", deserialize_with = "lenient_window")]
+    pub refresh_retry_window_sec: u32,
+}
+
+/// How long the hand-off call may take.
+pub const HANDOFF_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HandoffCode {
+    pub code: Secret,
+    #[allow(dead_code)]
+    pub expires_in: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -191,6 +252,10 @@ impl ApiClient {
         let http = reqwest::Client::builder()
             .default_headers(headers)
             .timeout(timeout)
+            // A refresh token may be sent again only on purpose (see `refresh`): never let the
+            // HTTP layer re-send a POST on a pooled connection the server has closed.
+            .pool_max_idle_per_host(0)
+            .connect_timeout(timeout.min(Duration::from_secs(10)))
             .user_agent(format!("thingblock-desktop/{version}"))
             .build()
             .expect("a client with a timeout and a user agent always builds");
@@ -210,10 +275,13 @@ impl ApiClient {
 
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<Value, ApiFailure> {
         let response = request.send().await.map_err(|e| {
-            if e.is_timeout() {
+            if e.is_connect() && !e.is_timeout() {
+                // Never got a connection: nothing was sent.
+                ApiFailure::Network
+            } else if e.is_timeout() {
                 ApiFailure::Timeout
             } else {
-                ApiFailure::Network
+                ApiFailure::Lost
             }
         })?;
         let status = response.status();
@@ -226,14 +294,21 @@ impl ApiClient {
             if e.is_timeout() {
                 ApiFailure::Timeout
             } else {
-                ApiFailure::Network
+                ApiFailure::Lost
             }
         })?;
         let body: Option<Value> = serde_json::from_slice(&bytes).ok();
         if status.is_success() {
             return Ok(body.unwrap_or(Value::Null));
         }
-        let error = body.as_ref().and_then(|b| b.get("error"));
+        // The service's own envelope says `ok:false`; a 503 without it is a proxy or edge page.
+        let enveloped = body
+            .as_ref()
+            .is_some_and(|b| b.get("ok").and_then(Value::as_bool) == Some(false));
+        let error = body
+            .as_ref()
+            .filter(|_| enveloped || status.as_u16() != 503)
+            .and_then(|b| b.get("error"));
         let Some(code) = error.and_then(|e| e.get("code")).and_then(Value::as_str) else {
             return Err(ApiFailure::Server {
                 status: status.as_u16(),
@@ -268,14 +343,9 @@ impl ApiClient {
         serde_json::from_value(data).map_err(|_| ApiFailure::Server { status: 200 })
     }
 
-    pub async fn adult_login(
-        &self,
-        email: &str,
-        password: &str,
-        persist: bool,
-    ) -> Result<Tokens, ApiFailure> {
+    pub async fn adult_login(&self, email: &str, password: &str) -> Result<Tokens, ApiFailure> {
         let body =
-            json!({"email": email, "password": password, "client": self.label, "persist": persist});
+            json!({"email": email, "password": password, "client": self.label, "persist": true});
         Self::data(self.post("/v1/auth/adult/login", body).await?)
     }
 
@@ -283,10 +353,9 @@ impl ApiClient {
         &self,
         login: &str,
         password: &str,
-        persist: bool,
     ) -> Result<StudentLogin, ApiFailure> {
         let body =
-            json!({"login": login, "password": password, "client": self.label, "persist": persist});
+            json!({"login": login, "password": password, "client": self.label, "persist": true});
         let value = self.post("/v1/auth/student/login", body).await?;
         let data = value.get("data").cloned().unwrap_or(Value::Null);
         match data.get("status").and_then(Value::as_str) {
@@ -312,23 +381,17 @@ impl ApiClient {
         &self,
         change_token: &str,
         new_password: &str,
-        persist: bool,
     ) -> Result<Tokens, ApiFailure> {
         let body =
-            json!({"changeToken": change_token, "newPassword": new_password, "persist": persist});
+            json!({"changeToken": change_token, "newPassword": new_password, "persist": true});
         Self::data(
             self.post("/v1/auth/student/password/complete-change", body)
                 .await?,
         )
     }
 
-    pub async fn verify_email(
-        &self,
-        email: &str,
-        code: &str,
-        persist: bool,
-    ) -> Result<VerifyOutcome, ApiFailure> {
-        let body = json!({"email": email, "code": code, "client": self.label, "persist": persist});
+    pub async fn verify_email(&self, email: &str, code: &str) -> Result<VerifyOutcome, ApiFailure> {
+        let body = json!({"email": email, "code": code, "client": self.label, "persist": true});
         let value = self.post("/v1/auth/adult/verify-email", body).await?;
         let data = value.get("data").cloned().unwrap_or(Value::Null);
         match data.get("status").and_then(Value::as_str) {
@@ -369,9 +432,8 @@ impl ApiClient {
         email: &str,
         code: &str,
         new_password: &str,
-        persist: bool,
     ) -> Result<(ResetOutcome, Option<Tokens>), ApiFailure> {
-        let body = json!({"email": email, "code": code, "newPassword": new_password, "client": self.label, "persist": persist});
+        let body = json!({"email": email, "code": code, "newPassword": new_password, "client": self.label, "persist": true});
         let value = self.post("/v1/auth/adult/password/reset", body).await?;
         let data = value.get("data").cloned().unwrap_or(Value::Null);
         match data.get("status").and_then(Value::as_str) {
@@ -392,6 +454,18 @@ impl ApiClient {
             self.post("/v1/auth/refresh", json!({"refreshToken": refresh_token}))
                 .await?,
         )
+    }
+
+    /// H1 (ADR-08): one attempt, Bearer access token, waits at most `HANDOFF_TIMEOUT`. The code is
+    /// single use and the route is rate limited, so a failure is never repeated here.
+    pub async fn handoff(&self, access_token: &str) -> Result<HandoffCode, ApiFailure> {
+        let request = self
+            .http
+            .post(self.url("/v1/auth/handoff"))
+            .bearer_auth(access_token)
+            .timeout(HANDOFF_TIMEOUT)
+            .json(&json!({"audience": "thing-notebook"}));
+        Self::data(self.send(request).await?)
     }
 
     pub async fn logout(&self, refresh_token: &str) -> Result<(), ApiFailure> {

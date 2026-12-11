@@ -1,39 +1,71 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { AccountTile, SessionStrip } from './account/AccountTile';
 import { AuthDialog } from './account/AuthDialog';
+import { identity, type NotebookResult } from './account/identity';
 import { useEditorOpen, useIdentity } from './account/useIdentity';
+import { LoginView } from './account/views';
 import { openEditor } from './host';
 
-interface Tile {
-  id: string;
-  label: string;
-  /** Tiles without an action are shown disabled with "Sắp có". */
-  action?: 'editor';
-}
+type Dest = 'notebook';
 
-const TILES: Tile[] = [
-  { id: 'free', label: 'Lập trình tự do', action: 'editor' },
-  { id: 'robot', label: 'Nạp robot thật', action: 'editor' },
-  { id: 'learn', label: 'Học từ đầu' },
-  { id: 'fanroc', label: 'Luyện thi FanRoc' },
-];
+/** What to tell the person after the Notebook tile was pressed. */
+function notebookNotice(result: NotebookResult): string | null {
+  if (result.opened !== 'none') {
+    const tail =
+      result.notice === 'rate_limited'
+        ? ` Thử lại sau ${Math.max(1, result.retryAfterSec ?? 60)} giây.`
+        : '';
+    return `Đã mở trình duyệt. Làm xong thì quay lại đây.${tail}`;
+  }
+  if (result.notice === 'browser') return 'Không mở được trình duyệt.';
+  if (result.notice === 'not_configured') return 'Chưa kết nối được Sổ tay.';
+  return null;
+}
 
 export function App() {
   const [error, setError] = useState<string | null>(null);
-  const identity = useIdentity();
+  const identityState = useIdentity();
   const editorOpen = useEditorOpen();
-  const [dialog, setDialog] = useState(false);
+  const [dialog, setDialog] = useState<null | 'code' | 'forgot' | 'change' | 'create'>(null);
+  const [dialogLogin, setDialogLogin] = useState('');
   const [stripDismissed, setStripDismissed] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
-  // Kept in memory only, and only for a person who ticked "Ghi nhớ tôi": the box is filled in again
-  // if their session runs out. A shared computer starts empty.
-  const [rememberedLogin, setRememberedLogin] = useState('');
+  const [hint, setHint] = useState(false);
+  const [busyNotebook, setBusyNotebook] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  // A tile pressed as a guest runs once, right after the sign-in.
+  const pending = useRef<Dest | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+
+  const signedIn = identityState.state === 'signed_in' || identityState.state === 'offline';
+
+  const runNotebook = useCallback(async () => {
+    if (busyNotebook) return;
+    setBusyNotebook(true);
+    setNotice(null);
+    try {
+      setNotice(notebookNotice(await identity.openNotebook()));
+    } catch {
+      setNotice('Không mở được Sổ tay. Hãy thử lại.');
+    } finally {
+      // The server allows 10 hand-offs per 15 minutes: no double presses.
+      setTimeout(() => setBusyNotebook(false), 3000);
+    }
+  }, [busyNotebook]);
 
   useEffect(() => {
-    if (identity.state === 'expired') setStripDismissed(false);
-    if (identity.state === 'signed_in') setDialog(false);
-  }, [identity.state]);
+    if (identityState.state === 'expired') setStripDismissed(false);
+    if (identityState.state === 'signed_in') {
+      setDialog(null);
+      setHint(false);
+      if (pending.current === 'notebook') {
+        pending.current = null;
+        void runNotebook();
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [identityState.state]);
 
   useEffect(() => {
     if (!signedOut) return;
@@ -41,7 +73,7 @@ export function App() {
     return () => clearTimeout(id);
   }, [signedOut]);
 
-  const open = async () => {
+  const openThingBlock = async () => {
     setError(null);
     try {
       await openEditor();
@@ -50,70 +82,123 @@ export function App() {
     }
   };
 
-  const showStrip = identity.state === 'expired' && !stripDismissed;
+  const pressNotebook = () => {
+    if (!signedIn) {
+      pending.current = 'notebook';
+      setHint(true);
+      document.getElementById('login-id')?.focus();
+      return;
+    }
+    void runNotebook();
+  };
 
-  // While the sign-in box is open the rest of the screen is out of reach, for the keyboard and for
-  // screen readers alike.
+  const showStrip = identityState.state === 'expired' && !stripDismissed;
   const background = dialog ? { 'aria-hidden': true, inert: '' } : {};
 
   return (
     <div className="home">
       <div className="home-body" {...background}>
-      <header className="home-bar">
-        <h1 className="home-title">ThingBlock</h1>
-        <AccountTile
-          state={identity}
-          editorOpen={editorOpen}
-          onSignIn={() => setDialog(true)}
-          onSignedOut={() => {
-            setRememberedLogin('');
-            setSignedOut(true);
-          }}
-        />
-      </header>
-      {showStrip && (
-        <SessionStrip
-          state={identity}
-          onSignIn={() => setDialog(true)}
-          onDismiss={() => setStripDismissed(true)}
-        />
-      )}
-      {signedOut && (
-        <p className="toast" role="status">
-          Đã đăng xuất.
-        </p>
-      )}
-      <main className="home-main">
-        {error && (
-          <p className="home-error" role="alert">
-            {error}
+        {showStrip && (
+          <SessionStrip
+            state={identityState}
+            onSignIn={() => document.getElementById('login-id')?.focus()}
+            onDismiss={() => setStripDismissed(true)}
+          />
+        )}
+        {identityState.state === 'offline' && (
+          <p className="strip" role="status">
+            Ngoại tuyến
           </p>
         )}
-        <ul className="tiles">
-          {TILES.map((tile) => (
-            <li key={tile.id}>
-              <button
-                type="button"
-                className="tile"
-                disabled={!tile.action}
-                onClick={tile.action ? open : undefined}
-              >
-                <span className="tile-label">{tile.label}</span>
-                {!tile.action && <span className="tile-soon">Sắp có</span>}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </main>
+        {signedOut && (
+          <p className="toast" role="status">
+            Đã đăng xuất khỏi ThingEdu trên máy này.
+          </p>
+        )}
+        <main className="home-main two-col">
+          <div>
+            {error && (
+              <p className="home-error" role="alert">
+                {error}
+              </p>
+            )}
+            <ul className="tiles">
+              <li>
+                <button type="button" className="tile" onClick={openThingBlock}>
+                  <span className="tile-label">ThingBlock</span>
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  className="tile"
+                  disabled={busyNotebook}
+                  aria-label={signedIn ? undefined : 'Sổ tay, cần đăng nhập'}
+                  onClick={pressNotebook}
+                >
+                  <span className="tile-label">
+                    Sổ tay
+                    {!signedIn && (
+                      <span aria-hidden="true"> 🔒</span>
+                    )}
+                  </span>
+                </button>
+              </li>
+            </ul>
+            {notice && (
+              <p className="toast" role="status">
+                {notice}
+              </p>
+            )}
+          </div>
+          <div className={`signin-box${hint ? ' flash' : ''}`} ref={box}>
+            {signedIn ? (
+              <AccountTile
+                state={identityState}
+                editorOpen={editorOpen}
+                onSignIn={() => undefined}
+                onSignedOut={() => {
+                  pending.current = null;
+                  setNotice(null);
+                  setSignedOut(true);
+                }}
+              />
+            ) : (
+              <>
+                {hint && (
+                  <p className="hint" role="status">
+                    Đăng nhập để dùng
+                  </p>
+                )}
+                <LoginView
+                  key="home-login"
+                  initialLogin=""
+                  onSignedIn={() => undefined}
+                  onNeedCode={(email) => {
+                    setDialogLogin(email);
+                    setDialog('code');
+                  }}
+                  onPasswordChange={(login) => {
+                    setDialogLogin(login);
+                    setDialog('change');
+                  }}
+                  onForgot={(email) => {
+                    setDialogLogin(email);
+                    setDialog('forgot');
+                  }}
+                  onCreate={() => setDialog('create')}
+                />
+              </>
+            )}
+          </div>
+        </main>
       </div>
       {dialog && (
         <AuthDialog
-          initialLogin={rememberedLogin}
-          onClose={() => setDialog(false)}
-          onSignedIn={(login, remembered) => {
-            setRememberedLogin(remembered ? login : '');
-            setDialog(false);
-          }}
+          initialView={dialog}
+          initialLogin={dialogLogin}
+          onClose={() => setDialog(null)}
+          onSignedIn={() => setDialog(null)}
         />
       )}
     </div>

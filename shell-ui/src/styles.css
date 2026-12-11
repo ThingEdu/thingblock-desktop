@@ -464,3 +464,32 @@ button {
     opacity: 0;
   }
 }
+
+.two-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
+  gap: 32px;
+  align-items: center;
+}
+
+.signin-box {
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.signin-box.flash {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px var(--brand);
+}
+
+.signin-box .account.signed {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 832px) {
+  .two-col {
+    grid-template-columns: 1fr;
+  }
+}

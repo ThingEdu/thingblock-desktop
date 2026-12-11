@@ -19,6 +19,7 @@
     "allow-identity-reset",
     "allow-identity-state",
     "allow-identity-verify-email",
+    "allow-notebook-open",
     "allow-open-editor"
   ]
 }

@@ -124,7 +124,7 @@ impl Events for TauriEvents {
 /// Managed state: the sign-in module and the web address.
 pub struct IdentityState {
     pub identity: Identity,
-    web: Option<Url>,
+    pub web: Option<Url>,
 }
 
 /// Build the module, manage it and start its background refresher.
@@ -139,12 +139,14 @@ pub fn install(app: &AppHandle, data_dir: &Path) {
             "no account server address in this build: sign-in is off, the app runs as a guest"
         );
     }
-    let identity = Identity::new(
+    // T-379: the Keychain is not wired in this slice, the session lives in memory only.
+    let identity = Identity::with_keep(
         api,
         Arc::new(KeyringStore),
         data_dir,
         Arc::new(TauriEvents { app: app.clone() }),
         Timing::default(),
+        false,
     );
     app.manage(IdentityState {
         identity: identity.clone(),
@@ -165,9 +167,8 @@ pub async fn identity_login(
     state: State<'_, IdentityState>,
     login: String,
     password: String,
-    remember: bool,
 ) -> Out<LoginOutcome> {
-    state.identity.login(&login, &password, remember).await
+    state.identity.login(&login, &password).await
 }
 
 #[tauri::command]
@@ -175,9 +176,8 @@ pub async fn identity_verify_email(
     state: State<'_, IdentityState>,
     email: String,
     code: String,
-    remember: bool,
 ) -> Out<VerifyResult> {
-    state.identity.verify_email(&email, &code, remember).await
+    state.identity.verify_email(&email, &code).await
 }
 
 #[tauri::command]
@@ -199,24 +199,16 @@ pub async fn identity_reset(
     email: String,
     code: String,
     new_password: String,
-    remember: bool,
 ) -> Out<ResetResult> {
-    state
-        .identity
-        .reset(&email, &code, &new_password, remember)
-        .await
+    state.identity.reset(&email, &code, &new_password).await
 }
 
 #[tauri::command]
 pub async fn identity_complete_password_change(
     state: State<'_, IdentityState>,
     new_password: String,
-    remember: bool,
 ) -> Out<()> {
-    state
-        .identity
-        .complete_password_change(&new_password, remember)
-        .await
+    state.identity.complete_password_change(&new_password).await
 }
 
 #[tauri::command]

@@ -31,23 +31,37 @@ const TITLES: Record<View['name'], string> = {
 interface Props {
   /** Email or login to fill in (a remembered person whose session ran out). */
   initialLogin?: string;
+  /** Which screen to start on (the home box hands over to the others). */
+  initialView?: 'login' | 'code' | 'forgot' | 'change' | 'create';
   onClose: () => void;
   /** Called once the person is signed in; the dialog is closed by the caller. */
-  onSignedIn: (login: string, remembered: boolean) => void;
+  onSignedIn: (login: string) => void;
 }
 
 /** B1–B4 and B6: every screen of the sign-in, inside one dialog over the home screen. */
-export function AuthDialog({ initialLogin = '', onClose, onSignedIn }: Props) {
-  const [view, setView] = useState<View>({ name: 'login', login: initialLogin });
-  // The tick box and the typed email survive moving between screens.
-  const [remember, setRemember] = useState(false);
+export function AuthDialog({ initialLogin = '', initialView = 'login', onClose, onSignedIn }: Props) {
+  const [view, setView] = useState<View>(() => {
+    switch (initialView) {
+      case 'code':
+        return { name: 'code', email: initialLogin, initialWait: 0 };
+      case 'forgot':
+        return { name: 'forgot', email: initialLogin };
+      case 'change':
+        return { name: 'change' };
+      case 'create':
+        return { name: 'create' };
+      default:
+        return { name: 'login', login: initialLogin };
+    }
+  });
+  // The typed email survives moving between screens.
   const [login, setLogin] = useState(initialLogin);
 
   const signedIn = useCallback(
     (typed: string) => {
-      onSignedIn(typed, remember);
+      onSignedIn(typed);
     },
-    [onSignedIn, remember],
+    [onSignedIn],
   );
 
   const toLogin = (typed: string, notice?: string) => {
@@ -63,8 +77,6 @@ export function AuthDialog({ initialLogin = '', onClose, onSignedIn }: Props) {
           key="login"
           initialLogin={view.login}
           notice={view.notice}
-          remember={remember}
-          setRemember={setRemember}
           onSignedIn={signedIn}
           onNeedCode={(email) => {
             setLogin(email);
@@ -86,8 +98,6 @@ export function AuthDialog({ initialLogin = '', onClose, onSignedIn }: Props) {
           email={view.email}
           notice={view.notice}
           initialWait={view.initialWait}
-          remember={remember}
-          setRemember={setRemember}
           resend={() => identity.resendCode(view.email)}
           onDone={(outcome) =>
             outcome === 'signed_in'
@@ -116,8 +126,6 @@ export function AuthDialog({ initialLogin = '', onClose, onSignedIn }: Props) {
         <ResetView
           key={`reset-${view.email}`}
           email={view.email}
-          remember={remember}
-          setRemember={setRemember}
           onEditEmail={() => setView({ name: 'forgot', email: view.email })}
           onDone={(outcome) => {
             if (outcome === 'signed_in') signedIn(view.email);
@@ -137,8 +145,6 @@ export function AuthDialog({ initialLogin = '', onClose, onSignedIn }: Props) {
       body = (
         <ChangePasswordView
           key="change"
-          remember={remember}
-          setRemember={setRemember}
           onDone={() => signedIn(login)}
           onExpired={() => toLogin(login, 'Đã quá 10 phút. Đăng nhập lại bằng mật khẩu tạm.')}
           onCancel={() => toLogin(login)}

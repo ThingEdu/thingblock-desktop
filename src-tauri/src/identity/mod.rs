@@ -113,7 +113,7 @@ impl IdentityError {
     fn from_api(failure: ApiFailure) -> Self {
         match failure {
             ApiFailure::Network => Self::code("offline"),
-            ApiFailure::Timeout => Self::code("timeout"),
+            ApiFailure::Timeout | ApiFailure::Lost => Self::code("timeout"),
             ApiFailure::Server { .. } => Self::code("busy"),
             ApiFailure::Refused(refused) => {
                 let ApiError {
@@ -214,6 +214,8 @@ struct Session {
     phase: Phase,
     profile: Option<Profile>,
     access_expires_ms: i64,
+    /// The access token: in memory only, for the hand-off to Thing Notebook.
+    access: Option<Secret>,
     refresh: Option<Secret>,
     remembered: bool,
     reason: Option<&'static str>,
@@ -229,6 +231,7 @@ impl Session {
             phase: Phase::Guest,
             profile: None,
             access_expires_ms: 0,
+            access: None,
             refresh: None,
             remembered: false,
             reason: None,
@@ -274,6 +277,9 @@ pub fn normalize_code(raw: &str) -> Option<String> {
 }
 
 struct Shared {
+    /// Whether the session is also kept in the secret store. The shell runs with `false` until
+    /// the Keychain flow of T-379 is finished: closing the app then signs the person out.
+    keep: bool,
     api: Option<ApiClient>,
     store: Arc<dyn SecretStore>,
     profile_file: ProfileFile,
@@ -301,6 +307,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 
 impl Identity {
     /// `api` is `None` when the build has no account server address: the app then runs as a guest.
+    #[cfg(test)]
     pub fn new(
         api: Option<ApiClient>,
         store: Arc<dyn SecretStore>,
@@ -308,8 +315,20 @@ impl Identity {
         events: Arc<dyn Events>,
         timing: Timing,
     ) -> Self {
+        Self::with_keep(api, store, data_dir, events, timing, true)
+    }
+
+    pub fn with_keep(
+        api: Option<ApiClient>,
+        store: Arc<dyn SecretStore>,
+        data_dir: &Path,
+        events: Arc<dyn Events>,
+        timing: Timing,
+        keep: bool,
+    ) -> Self {
         Self {
             shared: Arc::new(Shared {
+                keep,
                 api,
                 store,
                 profile_file: ProfileFile::in_dir(data_dir),
@@ -328,6 +347,10 @@ impl Identity {
         self.shared.session.lock().await.public()
     }
 
+    pub fn client(&self) -> Option<&ApiClient> {
+        self.shared.api.as_ref()
+    }
+
     fn api(&self) -> Outcome<&ApiClient> {
         self.shared
             .api
@@ -342,19 +365,14 @@ impl Identity {
     // ---- sign-in calls -------------------------------------------------------------------
 
     /// One box for everyone: text with `@` is an adult's email, anything else a student's login.
-    pub async fn login(
-        &self,
-        login: &str,
-        password: &str,
-        remember: bool,
-    ) -> Outcome<LoginOutcome> {
+    pub async fn login(&self, login: &str, password: &str) -> Outcome<LoginOutcome> {
         let api = self.api()?;
         let epoch = self.shared.epoch.load(Ordering::SeqCst);
         let login = login.trim();
         if login.contains('@') {
-            match api.adult_login(login, password, remember).await {
+            match api.adult_login(login, password).await {
                 Ok(tokens) => {
-                    self.establish(tokens, remember, epoch).await?;
+                    self.establish(tokens, epoch).await?;
                     Ok(LoginOutcome::SignedIn)
                 }
                 Err(f) if f.code() == Some("EMAIL_NOT_VERIFIED") => Ok(LoginOutcome::NeedCode {
@@ -364,12 +382,12 @@ impl Identity {
             }
         } else {
             match api
-                .student_login(login, password, remember)
+                .student_login(login, password)
                 .await
                 .map_err(IdentityError::from_api)?
             {
                 StudentLogin::Ok(tokens) => {
-                    self.establish(tokens, remember, epoch).await?;
+                    self.establish(tokens, epoch).await?;
                     Ok(LoginOutcome::SignedIn)
                 }
                 StudentLogin::PasswordChangeRequired {
@@ -386,11 +404,7 @@ impl Identity {
         }
     }
 
-    pub async fn complete_password_change(
-        &self,
-        new_password: &str,
-        remember: bool,
-    ) -> Outcome<()> {
+    pub async fn complete_password_change(&self, new_password: &str) -> Outcome<()> {
         let api = self.api()?;
         let epoch = self.shared.epoch.load(Ordering::SeqCst);
         let pending = self.shared.pending_change.lock().await.take();
@@ -398,10 +412,10 @@ impl Identity {
             return Err(IdentityError::code("change_expired"));
         };
         match api
-            .complete_password_change(pending.token.expose(), new_password, remember)
+            .complete_password_change(pending.token.expose(), new_password)
             .await
         {
-            Ok(tokens) => self.establish(tokens, remember, epoch).await,
+            Ok(tokens) => self.establish(tokens, epoch).await,
             Err(f) => {
                 // A refused password can be fixed and sent again with the same ticket; a ticket
                 // the service no longer accepts cannot.
@@ -417,22 +431,17 @@ impl Identity {
         }
     }
 
-    pub async fn verify_email(
-        &self,
-        email: &str,
-        code: &str,
-        remember: bool,
-    ) -> Outcome<VerifyResult> {
+    pub async fn verify_email(&self, email: &str, code: &str) -> Outcome<VerifyResult> {
         let api = self.api()?;
         let epoch = self.shared.epoch.load(Ordering::SeqCst);
         let code = normalize_code(code).ok_or_else(|| IdentityError::code("code_invalid"))?;
         match api
-            .verify_email(email.trim(), &code, remember)
+            .verify_email(email.trim(), &code)
             .await
             .map_err(IdentityError::from_api)?
         {
             VerifyOutcome::SignedIn(tokens) => {
-                self.establish(tokens, remember, epoch).await?;
+                self.establish(tokens, epoch).await?;
                 Ok(VerifyResult::SignedIn)
             }
             VerifyOutcome::Verified => Ok(VerifyResult::SignIn),
@@ -454,22 +463,16 @@ impl Identity {
             .map_err(IdentityError::from_api)
     }
 
-    pub async fn reset(
-        &self,
-        email: &str,
-        code: &str,
-        new_password: &str,
-        remember: bool,
-    ) -> Outcome<ResetResult> {
+    pub async fn reset(&self, email: &str, code: &str, new_password: &str) -> Outcome<ResetResult> {
         let api = self.api()?;
         let epoch = self.shared.epoch.load(Ordering::SeqCst);
         let code = normalize_code(code).ok_or_else(|| IdentityError::code("code_invalid"))?;
         let (outcome, tokens) = api
-            .reset(email.trim(), &code, new_password, remember)
+            .reset(email.trim(), &code, new_password)
             .await
             .map_err(IdentityError::from_api)?;
         if let Some(tokens) = tokens {
-            self.establish(tokens, remember, epoch).await?;
+            self.establish(tokens, epoch).await?;
         }
         Ok(match outcome {
             ResetOutcome::SignedIn => ResetResult::SignedIn,
@@ -515,7 +518,7 @@ impl Identity {
     // ---- session ---------------------------------------------------------------------------
 
     /// Install a new session from the service's answer.
-    async fn establish(&self, tokens: Tokens, remember: bool, epoch: u64) -> Outcome<()> {
+    async fn establish(&self, tokens: Tokens, epoch: u64) -> Outcome<()> {
         if self.shared.epoch.load(Ordering::SeqCst) != epoch {
             // The person cancelled while this was in flight: do not sign in, and do not leave
             // a live session at the service behind.
@@ -531,13 +534,15 @@ impl Identity {
         };
         // A new sign-in replaces whoever was remembered on this computer.
         self.forget_stored().await;
-        let remembered = remember && self.persist(&profile, tokens.refresh_token.expose()).await;
+        let remembered =
+            self.shared.keep && self.persist(&profile, tokens.refresh_token.expose()).await;
         let state = {
             let mut session = self.shared.session.lock().await;
             *session = Session {
                 phase: Phase::SignedIn,
                 profile: Some(profile.clone()),
                 access_expires_ms: tokens.access_token.expires_at,
+                access: Some(tokens.access_token.token),
                 refresh: Some(tokens.refresh_token),
                 remembered,
                 reason: None,
@@ -626,6 +631,7 @@ impl Identity {
                 phase: Phase::Guest,
                 profile: Some(profile),
                 access_expires_ms: 0,
+                access: None,
                 refresh: Some(Secret::new(token)),
                 remembered: true,
                 reason: None,
@@ -676,6 +682,7 @@ impl Identity {
                 }
                 session.phase = Phase::SignedIn;
                 session.access_expires_ms = tokens.access_token.expires_at;
+                session.access = Some(tokens.access_token.token);
                 session.refresh = Some(tokens.refresh_token);
                 session.offline_attempts = 0;
             }
@@ -717,6 +724,49 @@ impl Identity {
         if before != after {
             self.emit(&after);
         }
+    }
+
+    /// The access token for one call to the service (the hand-off), with at least `min_left` of
+    /// life; refreshes first when it has less. `None` when there is no usable session. Never
+    /// cached by callers, never stored, never shown.
+    pub async fn access_token(&self, min_left: Duration) -> Option<Secret> {
+        let left = |s: &Session| s.access_expires_ms - now_ms() > min_left.as_millis() as i64;
+        {
+            let session = self.shared.session.lock().await;
+            if session.phase == Phase::SignedIn {
+                if let (Some(token), true) = (session.access.clone(), left(&session)) {
+                    return Some(token);
+                }
+            } else if session.refresh.is_none() {
+                return None;
+            }
+        }
+        self.refresh(true).await;
+        let session = self.shared.session.lock().await;
+        match (session.phase, session.access.clone()) {
+            (Phase::SignedIn, Some(token)) if left(&session) => Some(token),
+            _ => None,
+        }
+    }
+
+    /// The kind of account signed in right now.
+    pub async fn kind(&self) -> Option<Kind> {
+        let session = self.shared.session.lock().await;
+        (session.phase == Phase::SignedIn)
+            .then(|| session.profile.as_ref().map(|p| p.kind))
+            .flatten()
+    }
+
+    /// The service says the session is over (the hand-off answered `SESSION_EXPIRED`).
+    pub async fn expire(&self) {
+        let state = {
+            let mut session = self.shared.session.lock().await;
+            *session = Session::guest(self.next_generation());
+            session.phase = Phase::Expired;
+            session.public()
+        };
+        self.forget_stored().await;
+        self.emit(&state);
     }
 
     /// Look at the clock once: refresh when the token is about to run out or a retry is due.

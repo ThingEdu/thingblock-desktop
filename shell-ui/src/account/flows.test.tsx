@@ -10,13 +10,12 @@ type User = ReturnType<typeof userEvent.setup>;
 async function openLogin(): Promise<User> {
   const user = userEvent.setup(vi.isFakeTimers() ? { advanceTimers: vi.advanceTimersByTime.bind(vi) } : {});
   render(<App />);
-  await user.click(screen.getByRole('button', { name: 'Đăng nhập' }));
   return user;
 }
 
 async function toCodeScreen(user: User) {
   handlers.set('identity_login', () => ({ next: 'need_code', email: 'co.lan@example.com' }));
-  await user.type(screen.getByLabelText('Email hoặc tên đăng nhập'), 'co.lan@example.com');
+  await user.type(screen.getByLabelText('Email hoặc mã học sinh'), 'co.lan@example.com');
   await user.type(screen.getByLabelText('Mật khẩu'), 'mat-khau');
   await user.click(screen.getByRole('button', { name: 'Đăng nhập' }));
   await screen.findByRole('dialog', { name: 'Nhập mã trong email' });
@@ -116,7 +115,7 @@ describe('B2 code from the mail', () => {
     await user.type(screen.getByLabelText('Mã 6 ký tự'), 'ABC123');
     await user.click(screen.getByRole('button', { name: 'Xác nhận' }));
     expect(await screen.findByText('Email đã nhập mã. Đăng nhập bằng mật khẩu của bạn.')).toBeInTheDocument();
-    expect(screen.getByLabelText('Email hoặc tên đăng nhập')).toHaveValue('co.lan@example.com');
+    expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveValue('co.lan@example.com');
     expect(screen.getByLabelText('Mật khẩu')).toHaveFocus();
   });
 
@@ -124,13 +123,13 @@ describe('B2 code from the mail', () => {
     const user = await openLogin();
     await toCodeScreen(user);
     await user.click(screen.getByRole('button', { name: 'Quay lại' }));
-    expect(screen.getByLabelText('Email hoặc tên đăng nhập')).toHaveValue('co.lan@example.com');
+    expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveValue('co.lan@example.com');
   });
 });
 
 describe('B3 forgot password', () => {
   async function toForgot(user: User) {
-    await user.type(screen.getByLabelText('Email hoặc tên đăng nhập'), 'co.lan@example.com');
+    await user.type(screen.getByLabelText('Email hoặc mã học sinh'), 'co.lan@example.com');
     await user.click(screen.getAllByRole('button', { name: 'Quên mật khẩu?' })[0]);
   }
 
@@ -160,7 +159,7 @@ describe('B3 forgot password', () => {
 
   it('a student is not given this path at all', async () => {
     const user = await openLogin();
-    await user.type(screen.getByLabelText('Email hoặc tên đăng nhập'), 'tb100001');
+    await user.type(screen.getByLabelText('Email hoặc mã học sinh'), 'tb100001');
     await user.click(screen.getAllByRole('button', { name: 'Quên mật khẩu?' })[0]);
     expect(screen.getByLabelText('Email')).toHaveValue('');
   });
@@ -226,7 +225,7 @@ describe('B3 forgot password', () => {
 describe('B4 temporary student password', () => {
   async function toChange(user: User) {
     handlers.set('identity_login', () => ({ next: 'password_change', expiresAt: 1 }));
-    await user.type(screen.getByLabelText('Email hoặc tên đăng nhập'), 'tb100001');
+    await user.type(screen.getByLabelText('Email hoặc mã học sinh'), 'tb100001');
     await user.type(screen.getByLabelText('Mật khẩu'), 'tam-thoi');
     await user.click(screen.getByRole('button', { name: 'Đăng nhập' }));
     await screen.findByRole('dialog', { name: 'Đặt mật khẩu mới' });

@@ -139,14 +139,14 @@ fn assert_no_secrets(text: &str) {
 // ---- sign-in ----------------------------------------------------------------------------------
 
 #[tokio::test]
-async fn adult_login_without_remember_keeps_nothing_on_disk_and_asks_a_short_session() {
+async fn adult_login_asks_a_kept_session_and_sends_no_secret_or_address() {
     let f = fixture().await;
     Mock::given(method("POST"))
         .and(path("/v1/auth/adult/login"))
         .and(body_partial_json(json!({
             "email": "co.lan@example.com",
             "client": "thingblock-desktop/9.9.9",
-            "persist": false
+            "persist": true
         })))
         .respond_with(ok(tokens("adult", 900_000, REFRESH)))
         .expect(1)
@@ -155,7 +155,7 @@ async fn adult_login_without_remember_keeps_nothing_on_disk_and_asks_a_short_ses
 
     let outcome = f
         .identity
-        .login(" co.lan@example.com ", PASSWORD, false)
+        .login(" co.lan@example.com ", PASSWORD)
         .await
         .unwrap();
 
@@ -163,12 +163,7 @@ async fn adult_login_without_remember_keeps_nothing_on_disk_and_asks_a_short_ses
     let state = f.identity.state().await;
     assert_eq!(state.state, Phase::SignedIn);
     assert_eq!(state.display_name.as_deref(), Some("Cô Lan"));
-    assert!(!state.remembered);
-    assert_eq!(f.store.len(), 0, "nothing in the secret store");
-    assert!(
-        !ProfileFile::in_dir(f.dir.path()).exists(),
-        "no profile on disk"
-    );
+    assert!(state.remembered);
     assert_no_secrets(&f.events.all_text());
     // The request never carried a client secret or an address.
     let requests = f.server.received_requests().await.unwrap();
@@ -190,7 +185,7 @@ async fn remember_keeps_the_refresh_token_in_the_secret_store_and_a_profile_with
         .await;
 
     f.identity
-        .login("co.lan@example.com", PASSWORD, true)
+        .login("co.lan@example.com", PASSWORD)
         .await
         .unwrap();
 
@@ -220,7 +215,7 @@ async fn a_secret_store_that_refuses_means_not_remembered_and_still_signed_in() 
     .await;
 
     f.identity
-        .login("co.lan@example.com", PASSWORD, true)
+        .login("co.lan@example.com", PASSWORD)
         .await
         .unwrap();
 
@@ -249,7 +244,7 @@ async fn remembering_again_overwrites_an_item_left_by_a_refused_keychain() {
     .await;
 
     f.identity
-        .login("co.lan@example.com", PASSWORD, true)
+        .login("co.lan@example.com", PASSWORD)
         .await
         .unwrap();
 
@@ -269,7 +264,7 @@ async fn text_without_at_signs_in_as_a_student() {
     Mock::given(method("POST"))
         .and(path("/v1/auth/student/login"))
         .and(body_partial_json(
-            json!({"login": "tb100001", "persist": false}),
+            json!({"login": "tb100001", "persist": true}),
         ))
         .respond_with(ok({
             let mut t = tokens("student", 900_000, REFRESH);
@@ -281,7 +276,7 @@ async fn text_without_at_signs_in_as_a_student() {
         .await;
 
     assert_eq!(
-        f.identity.login("tb100001", PASSWORD, false).await.unwrap(),
+        f.identity.login("tb100001", PASSWORD).await.unwrap(),
         LoginOutcome::SignedIn
     );
     assert_eq!(f.identity.state().await.kind, Some(Kind::Student));
@@ -300,7 +295,7 @@ async fn an_email_that_has_not_used_its_code_goes_to_the_code_screen() {
 
     let outcome = f
         .identity
-        .login("co.lan@example.com", PASSWORD, false)
+        .login("co.lan@example.com", PASSWORD)
         .await
         .unwrap();
 
@@ -333,11 +328,7 @@ async fn a_temporary_student_password_must_be_changed_before_signing_in() {
         .mount(&f.server)
         .await;
 
-    let outcome = f
-        .identity
-        .login("tb100001", "tam-thoi", true)
-        .await
-        .unwrap();
+    let outcome = f.identity.login("tb100001", "tam-thoi").await.unwrap();
     assert!(matches!(outcome, LoginOutcome::PasswordChange { .. }));
     assert_eq!(f.identity.state().await.state, Phase::Guest);
     assert!(
@@ -348,7 +339,7 @@ async fn a_temporary_student_password_must_be_changed_before_signing_in() {
     );
 
     f.identity
-        .complete_password_change("mat-khau-moi", true)
+        .complete_password_change("mat-khau-moi")
         .await
         .unwrap();
     let state = f.identity.state().await;
@@ -366,11 +357,11 @@ async fn a_change_ticket_that_ran_out_is_refused_without_calling_the_service() {
         ok(json!({"status": "password_change_required", "changeToken": "T", "expiresAt": now_ms() - 1})),
     )
     .await;
-    f.identity.login("tb100001", "x", false).await.unwrap();
+    f.identity.login("tb100001", "x").await.unwrap();
 
     let error = f
         .identity
-        .complete_password_change("mat-khau-moi", false)
+        .complete_password_change("mat-khau-moi")
         .await
         .unwrap_err();
 
@@ -403,11 +394,11 @@ async fn a_weak_new_password_can_be_fixed_with_the_same_ticket() {
         ),
     )
     .await;
-    f.identity.login("tb100001", "x", false).await.unwrap();
+    f.identity.login("tb100001", "x").await.unwrap();
 
     let error = f
         .identity
-        .complete_password_change("123456", false)
+        .complete_password_change("123456")
         .await
         .unwrap_err();
     assert_eq!(
@@ -425,7 +416,7 @@ async fn a_weak_new_password_can_be_fixed_with_the_same_ticket() {
     )
     .await;
     f.identity
-        .complete_password_change("mat-khau-tot", false)
+        .complete_password_change("mat-khau-tot")
         .await
         .unwrap();
 }
@@ -435,7 +426,7 @@ async fn the_code_from_the_mail_is_normalised_and_signs_in_with_persist() {
     let f = fixture().await;
     Mock::given(method("POST"))
         .and(path("/v1/auth/adult/verify-email"))
-        .and(body_partial_json(json!({"email": "co.lan@example.com", "code": "ABC123", "client": "thingblock-desktop/9.9.9", "persist": false})))
+        .and(body_partial_json(json!({"email": "co.lan@example.com", "code": "ABC123", "client": "thingblock-desktop/9.9.9", "persist": true})))
         .respond_with(ok({
             let mut t = tokens("adult", 900_000, REFRESH);
             t["status"] = json!("signed_in");
@@ -447,7 +438,7 @@ async fn the_code_from_the_mail_is_normalised_and_signs_in_with_persist() {
 
     let result = f
         .identity
-        .verify_email("co.lan@example.com", " abc-123 ", false)
+        .verify_email("co.lan@example.com", " abc-123 ")
         .await
         .unwrap();
 
@@ -460,7 +451,7 @@ async fn a_code_of_the_wrong_shape_never_reaches_the_service() {
     let f = fixture().await;
     let error = f
         .identity
-        .verify_email("co.lan@example.com", "12345", false)
+        .verify_email("co.lan@example.com", "12345")
         .await
         .unwrap_err();
     assert_eq!(error.code, "code_invalid");
@@ -479,7 +470,7 @@ async fn a_right_code_without_a_session_sends_the_person_to_the_password() {
     .await;
     let result = f
         .identity
-        .verify_email("co.lan@example.com", "ABC123", false)
+        .verify_email("co.lan@example.com", "ABC123")
         .await
         .unwrap();
     assert_eq!(result, VerifyResult::SignIn);
@@ -543,7 +534,7 @@ async fn forgot_then_reset_signs_in_or_asks_for_the_activation_code() {
 
     Mock::given(method("POST"))
         .and(path("/v1/auth/adult/password/reset"))
-        .and(body_partial_json(json!({"code": "ABC123", "newPassword": "mat-khau-moi", "client": "thingblock-desktop/9.9.9", "persist": false})))
+        .and(body_partial_json(json!({"code": "ABC123", "newPassword": "mat-khau-moi", "client": "thingblock-desktop/9.9.9", "persist": true})))
         .respond_with(ok({
             let mut t = tokens("adult", 900_000, REFRESH);
             t["status"] = json!("signed_in");
@@ -553,7 +544,7 @@ async fn forgot_then_reset_signs_in_or_asks_for_the_activation_code() {
         .await;
     let result = f
         .identity
-        .reset("co.lan@example.com", "abc123", "mat-khau-moi", false)
+        .reset("co.lan@example.com", "abc123", "mat-khau-moi")
         .await
         .unwrap();
     assert_eq!(result, ResetResult::SignedIn);
@@ -577,7 +568,7 @@ async fn forgot_then_reset_signs_in_or_asks_for_the_activation_code() {
     .await;
     let result = other
         .identity
-        .reset("co.lan@example.com", "ABC123", "mat-khau-moi", false)
+        .reset("co.lan@example.com", "ABC123", "mat-khau-moi")
         .await
         .unwrap();
     assert_eq!(result, ResetResult::VerifyEmail);
@@ -619,7 +610,7 @@ async fn without_a_server_address_the_app_is_a_guest_and_says_so() {
     let events = Arc::new(Recorder::default());
     let dir = tempfile::tempdir().unwrap();
     let identity = Identity::new(None, store, dir.path(), events, timing());
-    let error = identity.login("a@b.co", "x", false).await.unwrap_err();
+    let error = identity.login("a@b.co", "x").await.unwrap_err();
     assert_eq!(error.code, "not_configured");
     assert_eq!(identity.state().await.state, Phase::Guest);
 }
@@ -646,7 +637,7 @@ async fn an_unreachable_service_is_offline_not_a_crash() {
         timing(),
     );
     assert_eq!(
-        identity.login("a@b.co", "x", false).await.unwrap_err().code,
+        identity.login("a@b.co", "x").await.unwrap_err().code,
         "offline"
     );
 }
@@ -662,11 +653,7 @@ async fn a_call_that_takes_too_long_reports_a_timeout() {
     )
     .await;
     assert_eq!(
-        f.identity
-            .login("a@b.co", "x", false)
-            .await
-            .unwrap_err()
-            .code,
+        f.identity.login("a@b.co", "x").await.unwrap_err().code,
         "timeout"
     );
 }
@@ -690,7 +677,7 @@ async fn pressing_cancel_drops_the_answer_and_ends_the_session_at_the_service() 
     .await;
 
     let identity = f.identity.clone();
-    let call = tokio::spawn(async move { identity.login("a@b.co", "x", false).await });
+    let call = tokio::spawn(async move { identity.login("a@b.co", "x").await });
     tokio::time::sleep(Duration::from_millis(100)).await;
     f.identity.cancel();
     let result = call.await.unwrap();
@@ -740,7 +727,7 @@ async fn extra_headers_are_sent_only_when_given() {
 
 // ---- refresh ----------------------------------------------------------------------------------
 
-async fn signed_in_near_expiry(f: &Fixture, remember: bool) {
+async fn signed_in_near_expiry(f: &Fixture) {
     mock(
         &f.server,
         "POST",
@@ -749,7 +736,7 @@ async fn signed_in_near_expiry(f: &Fixture, remember: bool) {
     )
     .await;
     f.identity
-        .login("co.lan@example.com", PASSWORD, remember)
+        .login("co.lan@example.com", PASSWORD)
         .await
         .unwrap();
     f.server.reset().await;
@@ -758,7 +745,7 @@ async fn signed_in_near_expiry(f: &Fixture, remember: bool) {
 #[tokio::test]
 async fn five_callers_that_need_a_refresh_cause_exactly_one() {
     let f = fixture().await;
-    signed_in_near_expiry(&f, false).await;
+    signed_in_near_expiry(&f).await;
     Mock::given(method("POST"))
         .and(path("/v1/auth/refresh"))
         .and(body_partial_json(json!({"refreshToken": REFRESH})))
@@ -799,7 +786,7 @@ async fn a_token_with_plenty_of_time_left_is_not_refreshed() {
     )
     .await;
     f.identity
-        .login("co.lan@example.com", PASSWORD, false)
+        .login("co.lan@example.com", PASSWORD)
         .await
         .unwrap();
     f.identity.tick().await;
@@ -810,7 +797,7 @@ async fn a_token_with_plenty_of_time_left_is_not_refreshed() {
 #[tokio::test]
 async fn a_remembered_session_keeps_the_rotated_refresh_token_in_the_secret_store() {
     let f = fixture().await;
-    signed_in_near_expiry(&f, true).await;
+    signed_in_near_expiry(&f).await;
     mock(
         &f.server,
         "POST",
@@ -830,7 +817,7 @@ async fn a_remembered_session_keeps_the_rotated_refresh_token_in_the_secret_stor
 #[tokio::test]
 async fn a_session_the_service_no_longer_knows_expires_and_everything_is_forgotten() {
     let f = fixture().await;
-    signed_in_near_expiry(&f, true).await;
+    signed_in_near_expiry(&f).await;
     mock(
         &f.server,
         "POST",
@@ -858,7 +845,7 @@ async fn a_session_the_service_no_longer_knows_expires_and_everything_is_forgott
 #[tokio::test]
 async fn losing_the_network_keeps_the_person_signed_in_and_retries_with_backoff() {
     let f = fixture().await;
-    signed_in_near_expiry(&f, false).await;
+    signed_in_near_expiry(&f).await;
     mock(
         &f.server,
         "POST",
@@ -905,7 +892,7 @@ async fn losing_the_network_keeps_the_person_signed_in_and_retries_with_backoff(
 }
 
 async fn refresh_answered(f: &Fixture, response: ResponseTemplate) -> PublicState {
-    signed_in_near_expiry(f, true).await;
+    signed_in_near_expiry(f).await;
     mock(&f.server, "POST", "/v1/auth/refresh", response).await;
     f.identity.tick().await;
     f.identity.state().await
@@ -992,7 +979,7 @@ fn retry_delays_double_from_30_seconds_up_to_10_minutes() {
 #[tokio::test]
 async fn a_disabled_account_ends_the_session_with_its_reason() {
     let f = fixture().await;
-    signed_in_near_expiry(&f, true).await;
+    signed_in_near_expiry(&f).await;
     mock(
         &f.server,
         "POST",
@@ -1022,7 +1009,7 @@ async fn remembered_on_disk(f: &Fixture) {
     )
     .await;
     f.identity
-        .login("co.lan@example.com", PASSWORD, true)
+        .login("co.lan@example.com", PASSWORD)
         .await
         .unwrap();
     f.server.reset().await;
@@ -1129,12 +1116,12 @@ async fn a_new_sign_in_replaces_whoever_was_remembered() {
     .await;
 
     f.identity
-        .login("khac@example.com", PASSWORD, false)
+        .login("khac@example.com", PASSWORD)
         .await
         .unwrap();
 
-    assert_eq!(f.store.len(), 0, "the other person is no longer remembered");
-    assert!(!ProfileFile::in_dir(f.dir.path()).exists());
+    assert_eq!(f.store.len(), 1, "only the new person is remembered");
+    assert_eq!(f.store.get(SUB).as_deref(), Some(REFRESH));
 }
 
 // ---- against a real service ---------------------------------------------------------------------
@@ -1197,17 +1184,14 @@ async fn live_adult_flows_against_the_account_service() {
     );
 
     // Wrong password first: the service says so in its own words.
-    let wrong = identity
-        .login(&email, "sai-mat-khau", false)
-        .await
-        .unwrap_err();
+    let wrong = identity.login(&email, "sai-mat-khau").await.unwrap_err();
     assert!(
         matches!(wrong.code.as_str(), "invalid_credentials" | "busy"),
         "{wrong:?}"
     );
 
     // Not activated yet: the code screen. Then the code from the (fake) mailbox signs in.
-    let outcome = identity.login(&email, "matkhau-1", true).await.unwrap();
+    let outcome = identity.login(&email, "matkhau-1").await.unwrap();
     assert_eq!(
         outcome,
         LoginOutcome::NeedCode {
@@ -1216,7 +1200,7 @@ async fn live_adult_flows_against_the_account_service() {
     );
     let code = outbox("verify").await;
     let result = identity
-        .verify_email(&email, &code.to_lowercase(), true)
+        .verify_email(&email, &code.to_lowercase())
         .await
         .unwrap();
     assert_eq!(result, VerifyResult::SignedIn);
@@ -1256,7 +1240,7 @@ async fn live_adult_flows_against_the_account_service() {
     identity.forgot(&email).await.unwrap();
     let reset_code = outbox("reset").await;
     let result = identity
-        .reset(&email, &reset_code, "mat-khau-moi-2", false)
+        .reset(&email, &reset_code, "mat-khau-moi-2")
         .await
         .unwrap();
     assert_eq!(result, ResetResult::SignedIn);

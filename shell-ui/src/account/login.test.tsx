@@ -8,12 +8,11 @@ import { called, emit, handlers } from '../test/tauriMock';
 async function openLogin() {
   const user = userEvent.setup(vi.isFakeTimers() ? { advanceTimers: vi.advanceTimersByTime.bind(vi) } : {});
   render(<App />);
-  await user.click(screen.getByRole('button', { name: 'Đăng nhập' }));
   return user;
 }
 
 const fill = async (user: ReturnType<typeof userEvent.setup>, login: string, password = 'mat-khau') => {
-  await user.type(screen.getByLabelText('Email hoặc tên đăng nhập'), login);
+  await user.type(screen.getByLabelText('Email hoặc mã học sinh'), login);
   await user.type(screen.getByLabelText('Mật khẩu'), password);
 };
 
@@ -22,7 +21,7 @@ describe('B1 sign-in', () => {
     await openLogin();
     const dialog = screen.getByRole('dialog', { name: 'Đăng nhập' });
     expect(dialog).toHaveAttribute('aria-modal', 'true');
-    expect(screen.getByLabelText('Email hoặc tên đăng nhập')).toHaveFocus();
+    expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveFocus();
     expect(screen.getByText('Học sinh gõ mã của em, ví dụ tb100001.')).toBeInTheDocument();
     expect(screen.getByLabelText('Ghi nhớ tôi trên máy này')).not.toBeChecked();
     expect(screen.getByText('Chỉ bật trên máy của riêng bạn.')).toBeInTheDocument();
@@ -43,7 +42,6 @@ describe('B1 sign-in', () => {
     expect(called('identity_login')[0].args).toEqual({
       login: 'co.lan@example.com',
       password: 'bi-mat-1',
-      remember: true,
     });
     expect(screen.getByRole('button', { name: 'Đang đăng nhập…' })).toBeDisabled();
     expect(screen.getByLabelText('Mật khẩu')).toHaveValue('');
@@ -54,9 +52,9 @@ describe('B1 sign-in', () => {
     const user = await openLogin();
     await user.click(screen.getByRole('button', { name: 'Đăng nhập' }));
     expect(screen.getByText('Nhập email hoặc tên đăng nhập.')).toBeInTheDocument();
-    expect(screen.getByLabelText('Email hoặc tên đăng nhập')).toHaveFocus();
+    expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveFocus();
 
-    await user.type(screen.getByLabelText('Email hoặc tên đăng nhập'), 'tb100001');
+    await user.type(screen.getByLabelText('Email hoặc mã học sinh'), 'tb100001');
     await user.click(screen.getByRole('button', { name: 'Đăng nhập' }));
     expect(screen.getByText('Nhập mật khẩu.')).toBeInTheDocument();
     expect(screen.getByLabelText('Mật khẩu')).toHaveFocus();
@@ -77,7 +75,7 @@ describe('B1 sign-in', () => {
   it('shows the student hint only for text without an @', async () => {
     const user = await openLogin();
     expect(screen.queryByText('Em quên mật khẩu? Nhờ mentor đặt lại cho em.')).toBeNull();
-    await user.type(screen.getByLabelText('Email hoặc tên đăng nhập'), 'tb100001');
+    await user.type(screen.getByLabelText('Email hoặc mã học sinh'), 'tb100001');
     expect(screen.getByText('Em quên mật khẩu? Nhờ mentor đặt lại cho em.')).toBeInTheDocument();
   });
 
@@ -101,7 +99,7 @@ describe('B1 sign-in', () => {
     await user.click(screen.getByRole('button', { name: 'Đăng nhập' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(text);
     // What was typed is kept, apart from the password.
-    expect(screen.getByLabelText('Email hoặc tên đăng nhập')).toHaveValue(login);
+    expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveValue(login);
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
@@ -168,7 +166,7 @@ describe('B1 sign-in', () => {
   it('works from the keyboard alone: Enter sends', async () => {
     handlers.set('identity_login', () => ({ next: 'signed_in' }));
     const user = await openLogin();
-    await user.type(screen.getByLabelText('Email hoặc tên đăng nhập'), 'tb100001');
+    await user.type(screen.getByLabelText('Email hoặc mã học sinh'), 'tb100001');
     await user.tab();
     await user.keyboard('mat-khau{Enter}');
     await waitFor(() => expect(called('identity_login')).toHaveLength(1));
