@@ -34,6 +34,15 @@ export interface ResendResult {
   nextResendInSec?: number | null;
   resendsLeftThisHour?: number | null;
 }
+/** The device service, as the home screen may know it. */
+export interface DevicesState {
+  state: 'absent' | 'starting' | 'ready' | 'mismatch' | 'failed' | 'stopped';
+  reason?: string | null;
+  signedIn: boolean;
+  thingeduState: 'none' | 'opening' | 'active' | 'error';
+  profile?: string | null;
+}
+
 export interface NotebookResult {
   opened: 'handoff' | 'login' | 'none';
   notice?: 'rate_limited' | 'try_later' | 'signed_out' | 'not_configured' | 'browser' | null;
@@ -66,6 +75,7 @@ export const identity = {
     invoke<void>('identity_complete_password_change', { newPassword }),
   logout: () => invoke<void>('identity_logout'),
   cancel: () => invoke<void>('identity_cancel'),
+  devicesState: () => invoke<DevicesState>('devices_state'),
   capabilities: () => invoke<Capabilities>('shell_capabilities'),
   openNotebook: () => invoke<NotebookResult>('notebook_open'),
   openWeb: (page: 'register' | 'join') => invoke<OpenedWeb>('identity_open_web', { page }),
@@ -75,6 +85,10 @@ export const identity = {
 
 export function onIdentityChanged(handler: (state: IdentityState) => void): Promise<UnlistenFn> {
   return listen<IdentityState>('identity://changed', (event) => handler(event.payload));
+}
+
+export function onDevicesChanged(handler: (state: DevicesState) => void): Promise<UnlistenFn> {
+  return listen<DevicesState>('devices://changed', (event) => handler(event.payload));
 }
 
 export function onEditorOpen(handler: (open: boolean) => void): Promise<UnlistenFn> {

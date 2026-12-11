@@ -8,6 +8,7 @@
   "permissions": [
     "core:default",
     "allow-close-editor-for-sign-out",
+    "allow-devices-state",
     "allow-editor-is-open",
     "allow-identity-cancel",
     "allow-identity-complete-password-change",

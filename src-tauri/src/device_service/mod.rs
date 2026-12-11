@@ -1,0 +1,559 @@
+//! The ThingEdges device service as a child process (T-380).
+//!
+//! The service is a separate program (own runtime, closed Rogo SDK) that the shell starts with
+//! `--control stdio`, talks to in JSON lines and stops by closing its stdin. It is a separate
+//! process that only exchanges data with the shell, never linked into it. Rules kept here:
+//! - the profile in `ready` must be the one this build expects (`test` build: `test`, `release`
+//!   build: `release`); anything else stops the service and the Devices tile stays hidden;
+//! - Rogo keys travel only in the child's environment, never on the command line, never logged;
+//! - a password is written to the service only at the moment the person types it and is wiped
+//!   after the write; it is never stored;
+//! - nothing outlives the app: stdin is closed, the exit awaited for `stop_wait` (10 s), then
+//!   SIGKILL; if the shell dies the service sees EOF on its stdin and stops by itself;
+//! - no raw stdin or stdout line is ever logged.
+
+pub mod commands;
+pub mod protocol;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::{mpsc, oneshot, watch, Mutex as AsyncMutex};
+use zeroize::Zeroizing;
+
+use protocol::{Event, Ready};
+
+/// Where the service's executable sits inside its package.
+pub const EXECUTABLE: &str = "bin/thingedges-device-service";
+
+#[derive(Debug, Clone)]
+pub struct Timing {
+    /// How long to wait for `ready` (the service's own limit is 45 s; contract section 9: 60 s).
+    pub ready_wait: Duration,
+    /// How long to wait for the service to exit after its stdin was closed. The service waits up
+    /// to 6 s for a running `sign_out`, so less than 8 s would cut it short.
+    pub stop_wait: Duration,
+    /// How long to wait after SIGKILL.
+    pub kill_wait: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            ready_wait: Duration::from_secs(60),
+            stop_wait: Duration::from_secs(10),
+            kill_wait: Duration::from_secs(3),
+        }
+    }
+}
+
+/// The Rogo partner key set, in memory only.
+#[derive(Clone)]
+pub struct Keys {
+    pub app_id: Zeroizing<String>,
+    pub app_secret: Zeroizing<String>,
+}
+
+impl std::fmt::Debug for Keys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Keys(<redacted>)")
+    }
+}
+
+impl Keys {
+    /// From the shell's own environment first, then from an untracked file the person or the
+    /// installer put in the app data dir (`KEY=VALUE` lines; `#` comments). Never from the repo.
+    pub fn load(env: &dyn Fn(&str) -> Option<String>, file: Option<&Path>) -> Option<Self> {
+        let pick = |values: &HashMap<String, String>, names: &[&str]| {
+            names
+                .iter()
+                .find_map(|n| values.get(*n).filter(|v| !v.is_empty()).cloned())
+        };
+        let mut values: HashMap<String, String> = HashMap::new();
+        for name in ["THINGEDGES_APP_ID", "THINGEDGES_APP_SECRET"] {
+            if let Some(v) = env(name) {
+                values.insert(name.into(), v);
+            }
+        }
+        if values.len() < 2 {
+            if let Some(text) = file.and_then(|p| std::fs::read_to_string(p).ok()) {
+                for line in text.lines() {
+                    let line = line.trim();
+                    if line.starts_with('#') {
+                        continue;
+                    }
+                    if let Some((k, v)) = line.split_once('=') {
+                        let v = v.trim().trim_matches(|c| c == '"' || c == '\'');
+                        values
+                            .entry(k.trim().to_string())
+                            .or_insert_with(|| v.to_string());
+                    }
+                }
+            }
+        }
+        let id = pick(&values, &["THINGEDGES_APP_ID", "APP_ID", "APP_KEY"])?;
+        let secret = pick(&values, &["THINGEDGES_APP_SECRET", "APP_SECRET"])?;
+        Some(Self {
+            app_id: Zeroizing::new(id),
+            app_secret: Zeroizing::new(secret),
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub executable: PathBuf,
+    pub data_dir: PathBuf,
+    /// The profile this build must be paired with: `test` or `release`.
+    pub expected_profile: &'static str,
+    /// Only for the test pair: the ThingEdu API the TEST artifact is pointed at.
+    pub thingedu_url: Option<String>,
+    pub keys: Option<Keys>,
+    /// Fake devices and account, no network (debug builds only).
+    pub demo: bool,
+}
+
+impl Config {
+    /// The command line: no secret ever goes here.
+    pub fn args(&self) -> Vec<String> {
+        let mut args = vec![
+            "--control".into(),
+            "stdio".into(),
+            "--data-dir".into(),
+            self.data_dir.display().to_string(),
+        ];
+        if self.demo {
+            args.push("--demo".into());
+        }
+        if let Some(url) = &self.thingedu_url {
+            args.push("--thingedu-url".into());
+            args.push(url.clone());
+        }
+        args
+    }
+
+    /// The child's environment additions: the key set, and the production Rogo server.
+    pub fn env(&self) -> Vec<(&'static str, Zeroizing<String>)> {
+        let mut env = Vec::new();
+        if let (false, Some(keys)) = (self.demo, &self.keys) {
+            env.push(("THINGEDGES_APP_ID", keys.app_id.clone()));
+            env.push(("THINGEDGES_APP_SECRET", keys.app_secret.clone()));
+            env.push(("THINGEDGES_PRODUCTION", Zeroizing::new("true".into())));
+        }
+        env
+    }
+}
+
+/// What the home screen may know. Never a token, a code, a password or a key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicState {
+    /// `absent` (no package or no keys), `starting`, `ready`, `mismatch`, `failed`, `stopped`.
+    pub state: &'static str,
+    /// Why it is not ready: `no_package`, `no_keys`, `unsupported`, a service error code, ...
+    pub reason: Option<String>,
+    pub signed_in: bool,
+    /// `none`, `opening`, `active` or `error`.
+    pub thingedu_state: String,
+    pub profile: Option<String>,
+}
+
+impl PublicState {
+    pub fn absent(reason: &str) -> Self {
+        Self {
+            state: "absent",
+            reason: Some(reason.into()),
+            signed_in: false,
+            thingedu_state: "none".into(),
+            profile: None,
+        }
+    }
+
+    /// The Devices tile exists only for a service that is up with the profile this build expects.
+    pub fn tile_visible(&self) -> bool {
+        self.state == "ready"
+    }
+}
+
+pub trait Notify: Send + Sync {
+    fn changed(&self, state: &PublicState);
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CallError {
+    /// No running service.
+    NotRunning,
+    Timeout,
+    /// The service ended while the call was waiting.
+    Closed,
+}
+
+struct Inner {
+    state: Mutex<PublicState>,
+    port: Mutex<Option<u16>>,
+    stdin: AsyncMutex<Option<ChildStdin>>,
+    pending: Mutex<HashMap<u64, oneshot::Sender<Value>>>,
+    next_req: AtomicU64,
+    stopping: AtomicBool,
+    exited: watch::Sender<bool>,
+    kill: Mutex<Option<mpsc::UnboundedSender<()>>>,
+    notify: Arc<dyn Notify>,
+    timing: Timing,
+}
+
+#[derive(Clone)]
+pub struct DeviceService {
+    inner: Arc<Inner>,
+}
+
+impl DeviceService {
+    pub fn new(notify: Arc<dyn Notify>, timing: Timing) -> Self {
+        let (exited, _) = watch::channel(true);
+        Self {
+            inner: Arc::new(Inner {
+                state: Mutex::new(PublicState::absent("not_started")),
+                port: Mutex::new(None),
+                stdin: AsyncMutex::new(None),
+                pending: Mutex::new(HashMap::new()),
+                next_req: AtomicU64::new(1),
+                stopping: AtomicBool::new(false),
+                exited,
+                kill: Mutex::new(None),
+                notify,
+                timing,
+            }),
+        }
+    }
+
+    pub fn state(&self) -> PublicState {
+        self.inner.state.lock().unwrap().clone()
+    }
+
+    /// Port of the service's local HTTP API, once ready.
+    #[allow(dead_code)] // the read-only device list (T-381) calls it
+    pub fn port(&self) -> Option<u16> {
+        *self.inner.port.lock().unwrap()
+    }
+
+    fn set(&self, change: impl FnOnce(&mut PublicState)) {
+        let snapshot = {
+            let mut state = self.inner.state.lock().unwrap();
+            let before = state.clone();
+            change(&mut state);
+            (*state != before).then(|| state.clone())
+        };
+        if let Some(snapshot) = snapshot {
+            self.inner.notify.changed(&snapshot);
+        }
+    }
+
+    /// Record that there is nothing to start (no package, no keys, a platform without one).
+    pub fn mark_absent(&self, reason: &str) {
+        self.set(|s| *s = PublicState::absent(reason));
+    }
+
+    /// Start the service. Returns once the process is spawned; readiness comes through `state`.
+    pub async fn start(&self, config: Config) -> std::io::Result<()> {
+        self.inner.stopping.store(false, Ordering::SeqCst);
+        let mut command = Command::new(&config.executable);
+        command
+            .args(config.args())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            // Last line of defence: if the shell is dropped without `stop`, the child is killed.
+            .kill_on_drop(true);
+        // A stale key set in the shell's own environment must not leak into a demo run, and the
+        // names below are always set by us.
+        for name in [
+            "THINGEDGES_APP_ID",
+            "THINGEDGES_APP_SECRET",
+            "THINGEDGES_PRODUCTION",
+        ] {
+            command.env_remove(name);
+        }
+        for (name, value) in config.env() {
+            command.env(name, value.as_str());
+        }
+        std::fs::create_dir_all(&config.data_dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ =
+                std::fs::set_permissions(&config.data_dir, std::fs::Permissions::from_mode(0o700));
+        }
+        let mut child: Child = command.spawn()?;
+        let stdin = child.stdin.take().expect("stdin was piped");
+        let stdout = child.stdout.take().expect("stdout was piped");
+        let stderr = child.stderr.take().expect("stderr was piped");
+        *self.inner.stdin.lock().await = Some(stdin);
+        self.inner.exited.send_replace(false);
+        self.set(|s| {
+            *s = PublicState {
+                state: "starting",
+                reason: None,
+                signed_in: false,
+                thingedu_state: "none".into(),
+                profile: None,
+            }
+        });
+
+        // Owner of the child: waits for its exit, or kills it when asked.
+        let (kill_tx, mut kill_rx) = mpsc::unbounded_channel::<()>();
+        *self.inner.kill.lock().unwrap() = Some(kill_tx);
+        let this = self.clone();
+        tokio::spawn(async move {
+            let status = tokio::select! {
+                status = child.wait() => status,
+                _ = kill_rx.recv() => {
+                    let _ = child.start_kill();
+                    child.wait().await
+                }
+            };
+            log::info!("device service exited: {status:?}");
+            this.inner.exited.send_replace(true);
+            this.ended();
+        });
+
+        // stderr is for humans: the service never writes secrets there, but it is kept out of the log
+        // at info level anyway (request lines carry device ids).
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                log::debug!("device service: {line}");
+            }
+        });
+
+        let this = self.clone();
+        let expected = config.expected_profile;
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if let Some(event) = protocol::parse_line(&line) {
+                    this.on_event(event, expected).await;
+                }
+            }
+            this.ended();
+        });
+
+        // `ready` must come in time.
+        let this = self.clone();
+        let wait = self.inner.timing.ready_wait;
+        tokio::spawn(async move {
+            tokio::time::sleep(wait).await;
+            if this.state().state == "starting" && !*this.inner.exited.borrow() {
+                log::warn!("device service gave no ready line in {wait:?}");
+                this.set(|s| {
+                    s.state = "failed";
+                    s.reason = Some("ready_timeout".into());
+                });
+                this.stop().await;
+            }
+        });
+        Ok(())
+    }
+
+    async fn on_event(&self, event: Event, expected: &'static str) {
+        match event {
+            Event::Ready(Ready {
+                port,
+                profile,
+                signed_in,
+                thingedu_state,
+                ..
+            }) => {
+                if profile != expected {
+                    // A production shell must treat "test" as fatal, and the reverse: the pairs
+                    // never mix (a hand-off code of one API means nothing to the other Notebook).
+                    log::error!("device service profile is {profile}, this build expects {expected}: stopping it");
+                    self.set(|s| {
+                        s.state = "mismatch";
+                        s.reason = Some(format!("profile_{profile}"));
+                        s.profile = Some(profile.clone());
+                    });
+                    let this = self.clone();
+                    tokio::spawn(async move { this.stop().await });
+                    return;
+                }
+                *self.inner.port.lock().unwrap() = Some(port);
+                self.set(|s| {
+                    s.state = "ready";
+                    s.reason = None;
+                    s.signed_in = signed_in;
+                    s.thingedu_state = thingedu_state;
+                    s.profile = Some(profile);
+                });
+            }
+            Event::Reply {
+                req: Some(req),
+                body,
+                ..
+            } => {
+                if let Some(sender) = self.inner.pending.lock().unwrap().remove(&req) {
+                    let _ = sender.send(body.clone());
+                }
+                if let Some(signed_in) = body.get("signed_in").and_then(Value::as_bool) {
+                    self.set(|s| s.signed_in = signed_in);
+                }
+                if let Some(state) = body.pointer("/thingedu/state").and_then(Value::as_str) {
+                    let state = state.to_string();
+                    self.set(|s| s.thingedu_state = state);
+                }
+            }
+            Event::Status(body) => {
+                if let Some(state) = body.pointer("/thingedu/state").and_then(Value::as_str) {
+                    let state = state.to_string();
+                    self.set(|s| s.thingedu_state = state);
+                }
+                if let Some(signed_in) = body.get("signed_in").and_then(Value::as_bool) {
+                    self.set(|s| s.signed_in = signed_in);
+                }
+            }
+            Event::Error { code } if self.state().state == "starting" => {
+                let code = code.unwrap_or_else(|| "error".into());
+                self.set(|s| {
+                    s.state = "failed";
+                    s.reason = Some(code.to_lowercase());
+                });
+            }
+            Event::AlreadyRunning => self.set(|s| {
+                s.state = "failed";
+                s.reason = Some("already_running".into());
+            }),
+            _ => {}
+        }
+    }
+
+    /// The process is gone or its stdout ended: whatever was waiting is released.
+    fn ended(&self) {
+        self.inner.pending.lock().unwrap().clear();
+        *self.inner.port.lock().unwrap() = None;
+        self.set(|s| {
+            if s.state == "ready" || s.state == "starting" {
+                s.state = if self.inner.stopping.load(Ordering::SeqCst) {
+                    "stopped"
+                } else {
+                    "failed"
+                };
+                if s.state == "failed" {
+                    s.reason = Some("exited".into());
+                }
+            } else if s.state == "mismatch" || s.state == "failed" {
+                // keep the reason
+            }
+            s.signed_in = false;
+            s.thingedu_state = "none".into();
+        });
+    }
+
+    /// One command with a `req`, answered by its reply.
+    pub async fn request(
+        &self,
+        line_for: impl FnOnce(u64) -> Zeroizing<String>,
+        timeout: Duration,
+    ) -> Result<Value, CallError> {
+        let req = self.inner.next_req.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        self.inner.pending.lock().unwrap().insert(req, tx);
+        {
+            let mut stdin = self.inner.stdin.lock().await;
+            let Some(stdin) = stdin.as_mut() else {
+                self.inner.pending.lock().unwrap().remove(&req);
+                return Err(CallError::NotRunning);
+            };
+            let line = line_for(req);
+            if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+                self.inner.pending.lock().unwrap().remove(&req);
+                return Err(CallError::Closed);
+            }
+        }
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(body)) => Ok(body),
+            Ok(Err(_)) => Err(CallError::Closed),
+            Err(_) => {
+                self.inner.pending.lock().unwrap().remove(&req);
+                Err(CallError::Timeout)
+            }
+        }
+    }
+
+    /// Hand the typed email and password to the service, once, now. The line holding the password
+    /// is wiped after it is written; the shell never keeps the password.
+    pub async fn sign_in(&self, email: &str, password: &str) -> Result<Value, CallError> {
+        #[derive(Serialize)]
+        struct SignIn<'a> {
+            cmd: &'static str,
+            req: u64,
+            email: &'a str,
+            password: &'a str,
+        }
+        self.request(
+            |req| {
+                let mut line = serde_json::to_string(&SignIn {
+                    cmd: "sign_in",
+                    req,
+                    email,
+                    password,
+                })
+                .expect("strings serialize");
+                line.push('\n');
+                Zeroizing::new(line)
+            },
+            Duration::from_secs(100),
+        )
+        .await
+    }
+
+    /// Sign out of the service and wait for its reply (at most 12 s; `pending` is a valid answer).
+    pub async fn sign_out(&self) -> Result<Value, CallError> {
+        self.request(
+            |req| Zeroizing::new(protocol::command_line("sign_out", req, json!({}))),
+            Duration::from_secs(12),
+        )
+        .await
+    }
+
+    /// Close the service's stdin and wait for it to exit; SIGKILL after `stop_wait`. Safe to call
+    /// at any time, any number of times.
+    pub async fn stop(&self) {
+        self.inner.stopping.store(true, Ordering::SeqCst);
+        // Closing stdin is the normal stop ("exitOnEof"): the service finishes a running
+        // sign_out (at most 6 s) and prints `shutdown`.
+        *self.inner.stdin.lock().await = None;
+        let mut exited = self.inner.exited.subscribe();
+        if *exited.borrow() {
+            return;
+        }
+        let graceful = tokio::time::timeout(self.inner.timing.stop_wait, exited.wait_for(|e| *e))
+            .await
+            .is_ok();
+        if graceful {
+            return;
+        }
+        log::warn!(
+            "device service did not exit within {:?}; killing it",
+            self.inner.timing.stop_wait
+        );
+        if let Some(kill) = self.inner.kill.lock().unwrap().as_ref() {
+            let _ = kill.send(());
+        }
+        let _ = tokio::time::timeout(self.inner.timing.kill_wait, exited.wait_for(|e| *e)).await;
+    }
+}
+
+/// The service's package: `<dir>/bin/thingedges-device-service`, a regular file.
+pub fn executable_in(dir: &Path) -> Option<PathBuf> {
+    let exe = dir.join(EXECUTABLE);
+    exe.is_file().then_some(exe)
+}
+
+#[cfg(test)]
+mod tests;

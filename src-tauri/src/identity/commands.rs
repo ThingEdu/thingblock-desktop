@@ -15,6 +15,7 @@ use super::{
     Events, Identity, IdentityError, LoginOutcome, PublicState, ResendResult, ResetResult, Timing,
     VerifyResult, CALL_TIMEOUT,
 };
+use crate::device_service::commands::DeviceState;
 use crate::windows::HOME;
 
 /// Event the home window listens to; carries a `PublicState`, never a token.
@@ -163,10 +164,35 @@ pub async fn identity_state(state: State<'_, IdentityState>) -> Result<PublicSta
 #[tauri::command]
 pub async fn identity_login(
     state: State<'_, IdentityState>,
+    devices: State<'_, DeviceState>,
     login: String,
     password: String,
 ) -> Out<LoginOutcome> {
-    state.identity.login(&login, &password).await
+    // Wiped when it goes out of scope. It is sent to the device service only below, once, now.
+    let password = zeroize::Zeroizing::new(password);
+    let outcome = state.identity.login(&login, &password).await;
+    // An adult who has just typed their password is also signed in to the device service (it keeps
+    // its own session). Students have no Rogo account and are not forwarded. A failure there
+    // never undoes or delays the sign-in of the shell.
+    if matches!(outcome, Ok(LoginOutcome::SignedIn)) && login.contains('@') {
+        let service = devices.service.clone();
+        if service.state().tile_visible() {
+            let email = login.trim().to_string();
+            tauri::async_runtime::spawn(async move {
+                match service.sign_in(&email, &password).await {
+                    Ok(reply) => log::info!(
+                        "device service sign-in answered ok={}",
+                        reply
+                            .get("ok")
+                            .and_then(serde_json::Value::as_bool)
+                            .unwrap_or(false)
+                    ),
+                    Err(e) => log::warn!("device service sign-in: {e:?}"),
+                }
+            });
+        }
+    }
+    outcome
 }
 
 #[tauri::command]
@@ -210,7 +236,16 @@ pub async fn identity_complete_password_change(
 }
 
 #[tauri::command]
-pub async fn identity_logout(state: State<'_, IdentityState>) -> Result<(), ()> {
+pub async fn identity_logout(
+    state: State<'_, IdentityState>,
+    devices: State<'_, DeviceState>,
+) -> Result<(), ()> {
+    // The device service first (its reply takes about 3 s, never more than 12 s), then the shell.
+    if devices.service.state().tile_visible() {
+        if let Err(e) = devices.service.sign_out().await {
+            log::warn!("device service sign-out: {e:?}");
+        }
+    }
     state.identity.logout().await;
     Ok(())
 }
@@ -330,9 +365,12 @@ pub struct Capabilities {
 }
 
 #[tauri::command]
-pub fn shell_capabilities(state: State<'_, IdentityState>) -> Capabilities {
+pub fn shell_capabilities(
+    state: State<'_, IdentityState>,
+    devices: State<'_, DeviceState>,
+) -> Capabilities {
     Capabilities {
-        devices: false, // T-380
+        devices: devices.service.state().tile_visible(),
         notebook: state.web.is_some() && state.identity.client().is_some(),
         pair: option_env!("THINGEDU_PAIR"),
     }

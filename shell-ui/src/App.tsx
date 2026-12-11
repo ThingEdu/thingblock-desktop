@@ -2,14 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { AccountTile, SessionStrip } from './account/AccountTile';
 import { AuthDialog } from './account/AuthDialog';
-import { identity, type NotebookResult } from './account/identity';
+import { identity, onDevicesChanged, type NotebookResult } from './account/identity';
 import { useEditorOpen, useIdentity } from './account/useIdentity';
 import { LoginView } from './account/views';
 import { setLang, t, useLang, type Lang } from './i18n';
+import { DevicesPanel } from './devices';
 import { openEditor } from './host';
 import { visibleTiles, type Capabilities } from './tiles';
 
-type Dest = 'notebook';
+type Dest = 'notebook' | 'devices';
 
 /** What to tell the person after the Notebook tile was pressed. */
 function notebookNotice(result: NotebookResult): string | null {
@@ -38,11 +39,24 @@ export function App() {
   const [busyNotebook, setBusyNotebook] = useState(false);
   // Until the shell answers, only the tile that always works.
   const [caps, setCaps] = useState<Capabilities>({ devices: false, notebook: false });
+  const [devicesOpen, setDevicesOpen] = useState(false);
   useEffect(() => {
-    identity
-      .capabilities()
-      .then((c) => c && setCaps(c))
+    const load = () =>
+      identity
+        .capabilities()
+        .then((c) => c && setCaps(c))
+        .catch(() => undefined);
+    load();
+    // The Devices tile appears when the device service is up, and goes when it is not.
+    let alive = true;
+    let stop: (() => void) | undefined;
+    onDevicesChanged(() => alive && void load())
+      .then((unlisten) => (alive ? (stop = unlisten) : unlisten()))
       .catch(() => undefined);
+    return () => {
+      alive = false;
+      stop?.();
+    };
   }, []);
   const tiles = visibleTiles(caps, identityState);
   const [notice, setNotice] = useState<string | null>(null);
@@ -74,6 +88,9 @@ export function App() {
       if (pending.current === 'notebook') {
         pending.current = null;
         void runNotebook();
+      } else if (pending.current === 'devices') {
+        pending.current = null;
+        setDevicesOpen(true);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -92,6 +109,16 @@ export function App() {
     } catch {
       setError(t('home.editorFailed'));
     }
+  };
+
+  const pressDevices = () => {
+    if (!signedIn) {
+      pending.current = 'devices';
+      setHint(true);
+      document.getElementById('home-login-id')?.focus();
+      return;
+    }
+    setDevicesOpen(true);
   };
 
   const pressNotebook = () => {
@@ -153,6 +180,21 @@ export function App() {
                   <span className="tile-label">{t('home.tile.thingblock')}</span>
                 </button>
               </li>
+              {tiles.includes('devices') && (
+                <li>
+                  <button
+                    type="button"
+                    className="tile"
+                    aria-label={signedIn ? undefined : `${t('home.tile.devices')}, ${t('home.tile.lock')}`}
+                    onClick={pressDevices}
+                  >
+                    <span className="tile-label">
+                      {t('home.tile.devices')}
+                      {!signedIn && <span aria-hidden="true"> 🔒</span>}
+                    </span>
+                  </button>
+                </li>
+              )}
               {tiles.includes('notebook') && (
               <li>
                 <button
@@ -221,6 +263,7 @@ export function App() {
           </div>
         </main>
       </div>
+      {devicesOpen && <DevicesPanel onClose={() => setDevicesOpen(false)} />}
       {dialog && (
         <AuthDialog
           initialView={dialog}

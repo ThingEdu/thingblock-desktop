@@ -7,6 +7,7 @@ export type Lang = 'vi' | 'en';
 const vi = {
   'home.tile.thingblock': 'ThingBlock',
   'home.tile.notebook': 'Sổ tay',
+  'home.tile.devices': 'Thiết bị',
   'home.tile.lock': 'Cần đăng nhập',
   'home.lang.label': 'Ngôn ngữ',
   'home.strip.offline': 'Ngoại tuyến',
@@ -52,6 +53,12 @@ const vi = {
   'account.logoutConfirm.title': 'Đăng xuất?',
   'account.logoutConfirm.body': 'Cửa sổ lập trình sẽ đóng. Bạn sẽ được hỏi có lưu dự án không.',
   'common.close': 'Đóng',
+  'devices.title': 'Thiết bị',
+  'devices.status.connecting': 'Đang kết nối…',
+  'devices.status.ok': 'Đã kết nối',
+  'devices.status.down': 'Chưa kết nối được dịch vụ',
+  'devices.status.relogin': 'Cần đăng nhập lại',
+  'devices.status.mismatch': 'Bản dựng và máy chủ không khớp',
 } as const;
 
 export type Key = keyof typeof vi;
@@ -59,6 +66,7 @@ export type Key = keyof typeof vi;
 const en: Record<Key, string> = {
   'home.tile.thingblock': 'ThingBlock',
   'home.tile.notebook': 'Notebook',
+  'home.tile.devices': 'Devices',
   'home.tile.lock': 'Sign-in needed',
   'home.lang.label': 'Language',
   'home.strip.offline': 'Offline',
@@ -104,6 +112,12 @@ const en: Record<Key, string> = {
   'account.logoutConfirm.title': 'Sign out?',
   'account.logoutConfirm.body': 'The programming window will close. You will be asked whether to save your project.',
   'common.close': 'Close',
+  'devices.title': 'Devices',
+  'devices.status.connecting': 'Connecting…',
+  'devices.status.ok': 'Connected',
+  'devices.status.down': "Can't reach the device service",
+  'devices.status.relogin': 'Sign in again',
+  'devices.status.mismatch': 'App and server versions do not match',
 };
 
 export const TABLES: Record<Lang, Record<Key, string>> = { vi, en };

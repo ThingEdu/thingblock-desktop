@@ -10,6 +10,7 @@ use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
 mod confirm_dialog;
+mod device_service;
 mod identity;
 mod link_launcher;
 mod navigation;
@@ -90,7 +91,8 @@ pub fn run() {
             identity::commands::identity_cancel,
             identity::commands::identity_open_web,
             notebook::notebook_open,
-            identity::commands::shell_capabilities
+            identity::commands::shell_capabilities,
+            device_service::commands::devices_state
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {
@@ -114,6 +116,11 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             terminate_guard::install(app.handle());
             identity::commands::install(app.handle(), &app.path().app_data_dir()?);
+            device_service::commands::install(
+                app.handle(),
+                &app.path().app_data_dir()?,
+                option_env!("THINGEDU_API_BASE"),
+            );
             spawn_link_sidecar(app.handle())?;
             Ok(())
         })
@@ -166,6 +173,7 @@ pub fn run() {
                 let state = app.state::<LinkSidecarState>();
                 state.closing.store(true, Ordering::SeqCst);
                 tauri::async_runtime::block_on(stop_link_sidecar(&state));
+                device_service::commands::stop_blocking(app);
             }
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { .. } => windows::bring_forward(app),
