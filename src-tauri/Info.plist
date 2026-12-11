@@ -7,6 +7,6 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>ThingBlock tìm bo mạch robot và kết nối với bộ nạp chạy ngay trên máy này để nạp chương trình vào robot.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>ThingBlock dùng Bluetooth để tìm và nạp chương trình cho robot kết nối không dây. Chỉ dùng khi bạn nạp robot.</string>
+	<string>ThingEdu dùng Bluetooth để tìm thiết bị thông minh của bạn và để nạp chương trình cho robot không dây. Chỉ dùng cho việc đó.</string>
 </dict>
 </plist>
