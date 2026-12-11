@@ -54,6 +54,9 @@ pub struct PublicState {
 /// Receives every change of `PublicState`.
 pub trait Events: Send + Sync {
     fn changed(&self, state: &PublicState);
+    /// The kept session was looked for at start-up (found or not): from now on "signed out"
+    /// means signed out.
+    fn restored(&self) {}
 }
 
 #[derive(Debug, Clone)]
@@ -290,6 +293,7 @@ pub fn normalize_code(raw: &str) -> Option<String> {
 }
 
 struct Shared {
+    restored: AtomicBool,
     /// Set once the secret store has refused: it is not asked again during this run.
     store_refused: AtomicBool,
     api: Option<ApiClient>,
@@ -328,6 +332,7 @@ impl Identity {
     ) -> Self {
         Self {
             shared: Arc::new(Shared {
+                restored: AtomicBool::new(false),
                 store_refused: AtomicBool::new(false),
                 api,
                 store,
@@ -754,6 +759,10 @@ impl Identity {
         let mark = resume_first.unwrap_or_else(now_ms);
         // The mark is written BEFORE the first request leaves, so a restart in the middle can
         // tell whether a re-send is still allowed.
+        let superseded = || self.shared.generation.load(Ordering::SeqCst) != generation;
+        if superseded() {
+            return;
+        }
         if let (true, Some(sub), None) = (remembered, sub.as_ref(), resume_first) {
             let marked = StoredSession {
                 refresh: token.expose().to_string(),
@@ -763,10 +772,17 @@ impl Identity {
             self.store_save(sub, &marked).await;
         }
         let schedule = refresh::Schedule { unit, window_sec };
-        let outcome = refresh::run(schedule, resume, || api.refresh(token.expose())).await;
+        let outcome =
+            refresh::run(schedule, resume, superseded, || api.refresh(token.expose())).await;
 
         let mut session = self.shared.session.lock().await;
         if session.generation != generation {
+            // Signed out (or replaced) while the refresh was running. A pair that came back
+            // belongs to nobody now: close it at the service instead of leaving it orphaned.
+            drop(session);
+            if let refresh::Outcome::Rotated(tokens) = outcome {
+                let _ = api.logout(tokens.refresh_token.expose()).await;
+            }
             return;
         }
         let before = session.public();
@@ -790,6 +806,7 @@ impl Identity {
                 })
         };
         match outcome {
+            refresh::Outcome::Cancelled => return,
             refresh::Outcome::Rotated(tokens) => {
                 session.phase = Phase::SignedIn;
                 session.access_expires_ms = tokens.access_token.expires_at;
@@ -884,16 +901,22 @@ impl Identity {
             }
         }
         // Callers that arrive while a refresh runs share it; none waits longer than `waiter_max`.
-        let _ = tokio::time::timeout(
-            self.shared.timing.waiter_max,
-            self.refresh_with(false, min_left),
-        )
-        .await;
+        // The refresh runs in its own task: a waiter that gives up must never cut the resend
+        // schedule short (the first-send mark would be lost and the spent token could be shown
+        // again after the service's window).
+        let this = self.clone();
+        let refreshing = tokio::spawn(async move { this.refresh_with(false, min_left).await });
+        let _ = tokio::time::timeout(self.shared.timing.waiter_max, refreshing).await;
         let session = self.shared.session.lock().await;
         match (session.phase, session.access.clone()) {
             (Phase::SignedIn, Some(token)) if left(&session) => Some(token),
             _ => None,
         }
+    }
+
+    /// Whether start-up has finished looking for a kept session.
+    pub fn is_restored(&self) -> bool {
+        self.shared.restored.load(Ordering::SeqCst)
     }
 
     /// The kind of account signed in right now.
@@ -935,6 +958,8 @@ impl Identity {
     /// Restore, then keep the session fresh for as long as the app runs.
     pub async fn run(self) {
         self.restore().await;
+        self.shared.restored.store(true, Ordering::SeqCst);
+        self.shared.events.restored();
         loop {
             tokio::time::sleep(self.shared.timing.tick).await;
             self.tick().await;

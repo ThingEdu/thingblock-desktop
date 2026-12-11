@@ -112,6 +112,9 @@ pub fn run() {
                     window.open_devtools();
                 }
             }
+            if let Some(home) = app.get_webview_window(windows::HOME) {
+                let _ = home.set_title(windows::home_title());
+            }
             windows::install_menu(app.handle())?;
             #[cfg(target_os = "macos")]
             terminate_guard::install(app.handle());

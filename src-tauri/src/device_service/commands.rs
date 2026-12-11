@@ -2,11 +2,14 @@
 //! home window may ask. Allowed in the `home` window only.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use super::{Config, DeviceService, Keys, Notify, PublicState, Timing};
+use crate::identity::commands::IdentityState;
+use crate::identity::Phase;
 use crate::windows::HOME;
 
 /// Event the home window listens to; carries a `PublicState`.
@@ -23,11 +26,42 @@ impl Notify for TauriNotify {
         if let Err(e) = self.0.emit_to(HOME, CHANGED_EVENT, state) {
             log::warn!("could not tell the home window about the device service: {e}");
         }
+        reconcile(&self.0);
     }
 }
 
 pub struct DeviceState {
     pub service: DeviceService,
+    reconciling: AtomicBool,
+}
+
+/// The shell has no session (signed out, expired, disabled, never signed in): the device service
+/// must not stay signed in as anyone. Called on every change of either side.
+pub fn reconcile(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let (Some(devices), Some(identity)) = (
+            app.try_state::<DeviceState>(),
+            app.try_state::<IdentityState>(),
+        ) else {
+            return;
+        };
+        // Until start-up has looked for the kept session, "no session" may just mean "not yet".
+        if !identity.identity.is_restored() {
+            return;
+        }
+        let shell = identity.identity.state().await;
+        if matches!(shell.state, Phase::SignedIn | Phase::Offline) {
+            return;
+        }
+        let service = devices.service.state();
+        let holds_account = service.signed_in || service.thingedu_state != "none";
+        let needs = (service.state == "ready" && holds_account) || service.state == "starting";
+        if needs && !devices.reconciling.swap(true, Ordering::SeqCst) {
+            devices.service.sign_out_or_owe().await;
+            devices.reconciling.store(false, Ordering::SeqCst);
+        }
+    });
 }
 
 /// The profile this build expects of the service, and the ThingEdu URL to pass (test pair only).
@@ -60,6 +94,7 @@ pub fn install(app: &AppHandle, data_dir: &Path, api_base: Option<&str>) {
     let service = DeviceService::new(Arc::new(TauriNotify(app.clone())), Timing::default());
     app.manage(DeviceState {
         service: service.clone(),
+        reconciling: AtomicBool::new(false),
     });
     let app = app.clone();
     let data_dir = data_dir.to_path_buf();

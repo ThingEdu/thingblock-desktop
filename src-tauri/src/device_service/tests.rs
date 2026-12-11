@@ -12,7 +12,7 @@ use super::*;
 /// The fake. Behaviour comes from `<data-dir>/mode` (written by the test, so tests do not share
 /// process-wide environment): `ok`, `noready`, `ignore_eof`, `slow_in`.
 const FAKE: &str = r#"#!/usr/bin/env python3
-import sys, os, json, time
+import sys, os, json, time, signal
 args = sys.argv[1:]
 data_dir = args[args.index("--data-dir") + 1]
 os.makedirs(data_dir, exist_ok=True)
@@ -23,11 +23,19 @@ with open(os.path.join(data_dir, "seen.json"), "w") as f:
                "env": {k: v for k, v in os.environ.items() if k.startswith("THINGEDGES_")}}, f)
 def out(o):
     sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+if mode == "ignore_all":
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+if mode == "exit11_first":
+    marker = os.path.join(data_dir, "started_once")
+    if not os.path.exists(marker):
+        open(marker, "w").write("1")
+        out({"event": "already_running", "pid": 1, "port": 47380})
+        sys.exit(11)
 if mode == "noready":
     time.sleep(600)
+signed = mode == "other_account"
 out({"event": "ready", "port": 47380, "pid": os.getpid(), "api": 1, "mode": "demo", "profile": profile,
-     "signed_in": False, "thingedu_session": False, "thingedu_state": "none"})
-signed = False
+     "signed_in": signed, "thingedu_session": False, "thingedu_state": "none"})
 for line in sys.stdin:
     try:
         c = json.loads(line)
@@ -36,7 +44,10 @@ for line in sys.stdin:
     cmd, req = c.get("cmd"), c.get("req")
     with open(os.path.join(data_dir, "stdin.log"), "a") as f:
         f.write(cmd + "\n")
-    if cmd == "sign_in":
+    if cmd == "sign_in" and signed and mode == "other_account":
+        out({"event": "reply", "cmd": cmd, "req": req, "ok": False, "error": "already_signed_in",
+             "signed_in": True, "same_account": False})
+    elif cmd == "sign_in":
         if mode == "slow_in":
             time.sleep(0.3)
         signed = c.get("password") != "wrong-password"
@@ -51,7 +62,7 @@ for line in sys.stdin:
         out({"event": "reply", "cmd": cmd, "req": req, "ok": True, "signed_in": False, "thingedu": {"state": "none"}})
     else:
         out({"event": "reply", "cmd": cmd, "req": req, "ok": False, "error": "unknown cmd"})
-if mode == "ignore_eof":
+if mode in ("ignore_eof", "ignore_all"):
     while True:
         time.sleep(1)
 out({"event": "shutdown", "children_stopped": 0})
@@ -84,7 +95,9 @@ fn fast() -> Timing {
     Timing {
         ready_wait: Duration::from_millis(1500),
         stop_wait: Duration::from_millis(1500),
+        term_wait: Duration::from_millis(800),
         kill_wait: Duration::from_secs(3),
+        retry_wait: Duration::from_millis(300),
     }
 }
 
@@ -157,6 +170,7 @@ fn keys_come_from_the_environment_first_then_an_untracked_file() {
         "# keys\nAPP_KEY=\"file-id\"\nAPP_SECRET=file-secret\nOTHER=x\n",
     )
     .unwrap();
+    set_mode(&file, 0o600);
     let none = |_: &str| None;
     let keys = Keys::load(&none, Some(&file)).unwrap();
     assert_eq!(
@@ -176,6 +190,7 @@ fn keys_come_from_the_environment_first_then_an_untracked_file() {
     assert!(Keys::load(&none, None).is_none());
     assert!(Keys::load(&none, Some(&dir.path().join("missing"))).is_none());
     std::fs::write(&file, "APP_KEY=only-one\n").unwrap();
+    set_mode(&file, 0o600);
     assert!(
         Keys::load(&none, Some(&file)).is_none(),
         "both halves are needed"
@@ -290,8 +305,13 @@ async fn stop_closes_stdin_and_the_child_is_gone() {
     f.service.stop().await; // calling it again is harmless
 }
 
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
 #[tokio::test]
-async fn a_service_that_ignores_the_closed_stdin_is_killed_after_the_wait() {
+async fn a_service_that_ignores_the_closed_stdin_is_ended_by_sigterm_after_the_wait() {
     let f = fixture("ignore_eof", "test", "test");
     f.service.start(f.config.clone()).await.unwrap();
     until("ready", || f.service.state().state == "ready").await;
@@ -303,8 +323,133 @@ async fn a_service_that_ignores_the_closed_stdin_is_killed_after_the_wait() {
         took >= Duration::from_millis(1400),
         "waited for the graceful exit first: {took:?}"
     );
+    assert!(
+        took < Duration::from_millis(2300),
+        "SIGTERM ended it before the SIGKILL wait: {took:?}"
+    );
+    assert!(!alive(pid));
+}
+
+#[tokio::test]
+async fn a_service_that_ignores_stdin_and_sigterm_is_killed_last() {
+    let f = fixture("ignore_all", "test", "test");
+    f.service.start(f.config.clone()).await.unwrap();
+    until("ready", || f.service.state().state == "ready").await;
+    let pid = seen(&f.config)["pid"].as_u64().unwrap();
+    let started = Instant::now();
+    f.service.stop().await;
+    let took = started.elapsed();
+    assert!(
+        took >= Duration::from_millis(2200),
+        "stdin wait, then SIGTERM wait: {took:?}"
+    );
     assert!(took < Duration::from_secs(6), "{took:?}");
     assert!(!alive(pid), "SIGKILL ended it");
+}
+
+#[tokio::test]
+async fn already_running_waits_then_starts_once_more_and_never_kills_the_pid_it_names() {
+    let f = fixture("exit11_first", "test", "test");
+    f.service.start(f.config.clone()).await.unwrap();
+    until("the second start", || f.service.state().state == "ready").await;
+    assert_eq!(f.service.state().profile.as_deref(), Some("test"));
+    f.service.stop().await;
+}
+
+#[tokio::test]
+async fn a_sign_out_owed_while_the_service_was_starting_is_done_as_soon_as_it_is_ready() {
+    let f = fixture("slow_in", "test", "test");
+    f.service.start(f.config.clone()).await.unwrap();
+    f.service.sign_out_or_owe().await; // still "starting": remembered
+    until("ready", || f.service.state().state == "ready").await;
+    until("the owed sign-out", || {
+        std::fs::read_to_string(f.config.data_dir.join("stdin.log"))
+            .is_ok_and(|l| l.contains("sign_out"))
+    })
+    .await;
+    f.service.stop().await;
+}
+
+#[tokio::test]
+async fn a_service_still_signed_in_as_somebody_else_is_signed_out_and_signed_in_again_once() {
+    let f = fixture("other_account", "test", "test");
+    f.service.start(f.config.clone()).await.unwrap();
+    until("ready", || f.service.state().state == "ready").await;
+    assert!(
+        f.service.state().signed_in,
+        "the previous person is still in"
+    );
+    let reply = f
+        .service
+        .sign_in_as("new.person@example.com", "pw")
+        .await
+        .unwrap();
+    assert_eq!(reply["ok"], true);
+    let log = std::fs::read_to_string(f.config.data_dir.join("stdin.log")).unwrap();
+    assert_eq!(
+        log.lines().collect::<Vec<_>>(),
+        ["sign_in", "sign_out", "sign_in"]
+    );
+    f.service.stop().await;
+}
+
+#[test]
+fn the_keys_file_is_read_only_when_nobody_else_can_read_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("device-service.env");
+    std::fs::write(&file, "APP_KEY=a\nAPP_SECRET=b\n").unwrap();
+    let none = |_: &str| None;
+    for mode in [0o644, 0o640, 0o604, 0o666] {
+        set_mode(&file, mode);
+        assert!(
+            Keys::load(&none, Some(&file)).is_none(),
+            "{mode:o} must be refused"
+        );
+    }
+    for mode in [0o600, 0o400] {
+        set_mode(&file, mode);
+        assert!(Keys::load(&none, Some(&file)).is_some(), "{mode:o}");
+    }
+    let link = dir.path().join("link.env");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    assert!(
+        Keys::load(&none, Some(&link)).is_none(),
+        "a symlink is refused"
+    );
+    // A folder is not a keys file.
+    assert!(Keys::load(&none, Some(dir.path())).is_none());
+}
+
+#[test]
+fn the_data_dir_is_created_private_and_a_symlink_or_loose_one_is_dealt_with() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let fresh = root.path().join("a/b/device-service");
+    ensure_private_dir(&fresh).unwrap();
+    for dir in [&fresh, fresh.parent().unwrap()] {
+        assert_eq!(
+            std::fs::metadata(dir).unwrap().permissions().mode() & 0o777,
+            0o700,
+            "{dir:?}"
+        );
+    }
+    let loose = root.path().join("loose");
+    std::fs::create_dir(&loose).unwrap();
+    set_mode(&loose, 0o755);
+    ensure_private_dir(&loose).unwrap();
+    assert_eq!(
+        std::fs::metadata(&loose).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    let link = root.path().join("link");
+    std::os::unix::fs::symlink(&fresh, &link).unwrap();
+    assert!(
+        ensure_private_dir(&link).is_err(),
+        "a symlink is not a data dir"
+    );
+    let file = root.path().join("file");
+    std::fs::write(&file, "x").unwrap();
+    assert!(ensure_private_dir(&file).is_err());
 }
 
 #[tokio::test]

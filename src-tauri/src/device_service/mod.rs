@@ -9,7 +9,7 @@
 //! - a password is written to the service only at the moment the person types it and is wiped
 //!   after the write; it is never stored;
 //! - nothing outlives the app: stdin is closed, the exit awaited for `stop_wait` (10 s), then
-//!   SIGKILL; if the shell dies the service sees EOF on its stdin and stops by itself;
+//!   SIGTERM, 3 s, then SIGKILL; if the shell dies the service sees EOF on its stdin and stops by itself;
 //! - no raw stdin or stdout line is ever logged.
 
 pub mod commands;
@@ -42,8 +42,13 @@ pub struct Timing {
     /// How long to wait for the service to exit after its stdin was closed. The service waits up
     /// to 6 s for a running `sign_out`, so less than 8 s would cut it short.
     pub stop_wait: Duration,
+    /// How long to wait after SIGTERM, before SIGKILL.
+    pub term_wait: Duration,
     /// How long to wait after SIGKILL.
     pub kill_wait: Duration,
+    /// After the service says another one runs on its data dir (exit 11): wait this long, then
+    /// start once more. That only happens while an orphan is shutting itself down.
+    pub retry_wait: Duration,
 }
 
 impl Default for Timing {
@@ -51,7 +56,9 @@ impl Default for Timing {
         Self {
             ready_wait: Duration::from_secs(60),
             stop_wait: Duration::from_secs(10),
+            term_wait: Duration::from_secs(3),
             kill_wait: Duration::from_secs(3),
+            retry_wait: Duration::from_secs(10),
         }
     }
 }
@@ -85,7 +92,10 @@ impl Keys {
             }
         }
         if values.len() < 2 {
-            if let Some(text) = file.and_then(|p| std::fs::read_to_string(p).ok()) {
+            if let Some(text) = file
+                .filter(|p| keys_file_is_private(p))
+                .and_then(|p| std::fs::read_to_string(p).ok())
+            {
                 for line in text.lines() {
                     let line = line.trim();
                     if line.starts_with('#') {
@@ -208,6 +218,12 @@ struct Inner {
     stopping: AtomicBool,
     exited: watch::Sender<bool>,
     kill: Mutex<Option<mpsc::UnboundedSender<()>>>,
+    pid: Mutex<Option<u32>>,
+    /// A sign-out the service still owes (the shell signed out before the service was ready).
+    owed_signout: AtomicBool,
+    /// The config of the running start, for the one restart after `already_running`.
+    config: Mutex<Option<Config>>,
+    retried: AtomicBool,
     notify: Arc<dyn Notify>,
     timing: Timing,
 }
@@ -230,6 +246,10 @@ impl DeviceService {
                 stopping: AtomicBool::new(false),
                 exited,
                 kill: Mutex::new(None),
+                pid: Mutex::new(None),
+                owed_signout: AtomicBool::new(false),
+                config: Mutex::new(None),
+                retried: AtomicBool::new(false),
                 notify,
                 timing,
             }),
@@ -286,14 +306,10 @@ impl DeviceService {
         for (name, value) in config.env() {
             command.env(name, value.as_str());
         }
-        std::fs::create_dir_all(&config.data_dir)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ =
-                std::fs::set_permissions(&config.data_dir, std::fs::Permissions::from_mode(0o700));
-        }
+        ensure_private_dir(&config.data_dir)?;
         let mut child: Child = command.spawn()?;
+        *self.inner.pid.lock().unwrap() = child.id();
+        *self.inner.config.lock().unwrap() = Some(config.clone());
         let stdin = child.stdin.take().expect("stdin was piped");
         let stdout = child.stdout.take().expect("stdout was piped");
         let stderr = child.stderr.take().expect("stderr was piped");
@@ -387,6 +403,15 @@ impl DeviceService {
                     return;
                 }
                 *self.inner.port.lock().unwrap() = Some(port);
+                self.inner.retried.store(false, Ordering::SeqCst);
+                if self.inner.owed_signout.swap(false, Ordering::SeqCst) {
+                    // The shell signed out while the service was still starting: whoever it
+                    // had signed in must not stay signed in.
+                    let this = self.clone();
+                    tokio::spawn(async move {
+                        let _ = this.sign_out().await;
+                    });
+                }
                 self.set(|s| {
                     s.state = "ready";
                     s.reason = None;
@@ -427,12 +452,35 @@ impl DeviceService {
                     s.reason = Some(code.to_lowercase());
                 });
             }
-            Event::AlreadyRunning => self.set(|s| {
-                s.state = "failed";
-                s.reason = Some("already_running".into());
-            }),
+            Event::AlreadyRunning => {
+                self.set(|s| {
+                    s.state = "failed";
+                    s.reason = Some("already_running".into());
+                });
+                // Another service holds this data dir: normally an orphan that is closing itself
+                // down. Wait, then start once more. Never kill the pid it names.
+                if !self.inner.retried.swap(true, Ordering::SeqCst)
+                    && !self.inner.stopping.load(Ordering::SeqCst)
+                {
+                    self.clone().start_again_later();
+                }
+            }
             _ => {}
         }
+    }
+
+    /// Start once more after `retry_wait`. A plain function (not `async`) so that `start` and
+    /// `on_event` do not contain each other's futures.
+    fn start_again_later(self) {
+        tokio::spawn(async move {
+            tokio::time::sleep(self.inner.timing.retry_wait).await;
+            let config = self.inner.config.lock().unwrap().clone();
+            if let (Some(config), false) = (config, self.inner.stopping.load(Ordering::SeqCst)) {
+                if let Err(e) = self.start(config).await {
+                    log::warn!("second start of the device service failed: {e}");
+                }
+            }
+        });
     }
 
     /// The process is gone or its stdout ended: whatever was waiting is released.
@@ -524,6 +572,36 @@ impl DeviceService {
         .await
     }
 
+    /// The shell has no session: the service must not stay signed in as anyone. Signs it out when
+    /// it is ready, remembers the debt when it is still starting, does nothing when there is no
+    /// service. Returns when the reply (or the 12 s limit) is in.
+    pub async fn sign_out_or_owe(&self) {
+        match self.state().state {
+            "ready" => {
+                if let Err(e) = self.sign_out().await {
+                    log::warn!("device service sign-out: {e:?}");
+                    self.inner.owed_signout.store(true, Ordering::SeqCst);
+                }
+            }
+            "starting" => self.inner.owed_signout.store(true, Ordering::SeqCst),
+            _ => {}
+        }
+    }
+
+    /// Hand the typed password to the service for THIS account. If the service is still signed
+    /// in as somebody else (`already_signed_in`, `same_account:false`) it is signed out first and
+    /// the sign-in sent once more; the password is wiped after the last write. A service that is
+    /// already signed in as the same account is left alone.
+    pub async fn sign_in_as(&self, email: &str, password: &str) -> Result<Value, CallError> {
+        let reply = self.sign_in(email, password).await?;
+        let already = reply.get("error").and_then(Value::as_str) == Some("already_signed_in");
+        if already && reply.get("same_account").and_then(Value::as_bool) == Some(false) {
+            self.sign_out().await?;
+            return self.sign_in(email, password).await;
+        }
+        Ok(reply)
+    }
+
     /// Close the service's stdin and wait for it to exit; SIGKILL after `stop_wait`. Safe to call
     /// at any time, any number of times.
     pub async fn stop(&self) {
@@ -542,14 +620,96 @@ impl DeviceService {
             return;
         }
         log::warn!(
-            "device service did not exit within {:?}; killing it",
+            "device service did not exit within {:?}; sending SIGTERM",
             self.inner.timing.stop_wait
         );
+        let pid = *self.inner.pid.lock().unwrap();
+        if let Some(pid) = pid {
+            terminate(pid);
+        }
+        let terminated = tokio::time::timeout(self.inner.timing.term_wait, exited.wait_for(|e| *e))
+            .await
+            .is_ok();
+        if terminated {
+            return;
+        }
+        log::warn!("device service ignored SIGTERM; killing it");
         if let Some(kill) = self.inner.kill.lock().unwrap().as_ref() {
             let _ = kill.send(());
         }
         let _ = tokio::time::timeout(self.inner.timing.kill_wait, exited.wait_for(|e| *e)).await;
     }
+}
+
+/// The data dir holds the Rogo SDK's tokens and app key: created 0700 (also the parents we
+/// create), never a symlink, owned by this user, forced to 0700 when it already exists.
+#[cfg(unix)]
+fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err(std::io::Error::other(
+                    "the device service data dir is not a plain folder",
+                ));
+            }
+            if meta.uid() != effective_uid() {
+                return Err(std::io::Error::other(
+                    "the device service data dir belongs to someone else",
+                ));
+            }
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(not(unix))]
+fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)
+}
+
+#[cfg(unix)]
+extern "C" {
+    fn geteuid() -> u32;
+    fn kill(pid: i32, sig: i32) -> i32;
+}
+
+#[cfg(unix)]
+fn effective_uid() -> u32 {
+    // SAFETY: geteuid has no arguments and cannot fail.
+    unsafe { geteuid() }
+}
+
+/// SIGTERM to the service (it then waits up to 6 s for a running sign-out, as for stdin close).
+#[cfg(unix)]
+fn terminate(pid: u32) {
+    if let Ok(pid) = i32::try_from(pid) {
+        // SAFETY: plain signal to a child we started.
+        unsafe { kill(pid, 15) };
+    }
+}
+
+#[cfg(not(unix))]
+fn terminate(_pid: u32) {}
+
+/// The keys file is read only when it is a plain file of this user that nobody else can read.
+#[cfg(unix)]
+pub fn keys_file_is_private(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match std::fs::symlink_metadata(path) {
+        Ok(m) => m.is_file() && m.uid() == effective_uid() && m.mode() & 0o077 == 0,
+        Err(_) => false,
+    }
+}
+
+#[cfg(not(unix))]
+pub fn keys_file_is_private(path: &Path) -> bool {
+    path.is_file()
 }
 
 /// The service's package: `<dir>/bin/thingedges-device-service`, a regular file.

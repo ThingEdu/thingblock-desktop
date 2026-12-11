@@ -21,6 +21,27 @@ pub const EDITOR: &str = "editor";
 
 const GO_HOME_MENU_ID: &str = "go-home";
 const QUIT_MENU_ID: &str = "quit";
+/// A test build says so in every window title.
+pub fn test_build() -> bool {
+    matches!(option_env!("THINGEDU_PAIR"), Some("test" | "local"))
+}
+
+fn editor_title() -> &'static str {
+    if test_build() {
+        "ThingBlock (bản thử)"
+    } else {
+        "ThingBlock"
+    }
+}
+
+pub fn home_title() -> &'static str {
+    if test_build() {
+        "ThingEdu (bản thử)"
+    } else {
+        "ThingEdu"
+    }
+}
+
 const EDITOR_PAGE: &str = "editor/index.html";
 /// Where `tauri dev` serves the editor (its own dev server, see `npm run dev:ui`).
 const EDITOR_DEV_URL: &str = "http://localhost:8601";
@@ -164,7 +185,7 @@ fn create_editor(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let nav_app = app.clone();
     let new_window_app = app.clone();
     let builder = WebviewWindowBuilder::new(app, EDITOR, url)
-        .title("ThingBlock")
+        .title(editor_title())
         .inner_size(1280.0, 800.0)
         .min_inner_size(900.0, 600.0)
         .on_navigation(move |url| match navigation::decide(url, tauri::is_dev()) {

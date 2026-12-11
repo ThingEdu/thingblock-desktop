@@ -30,6 +30,16 @@ describe('home screen', () => {
     expect(names.join(' ')).not.toMatch(/Ghi nhớ/);
   });
 
+  it('says "Bản thử" on a test build and nothing on a release build', async () => {
+    const { unmount } = render(<App />);
+    expect(await screen.findByText('Bản thử')).toBeInTheDocument();
+    unmount();
+    handlers.set('shell_capabilities', () => ({ devices: false, notebook: true, pair: 'release' }));
+    render(<App />);
+    await screen.findByRole('button', { name: /Sổ tay/ });
+    expect(screen.queryByText('Bản thử')).toBeNull();
+  });
+
   it('opens the programming window without signing in', async () => {
     render(<App />);
     await userEvent.click(screen.getByRole('button', { name: 'ThingBlock' }));

@@ -51,6 +51,8 @@ pub enum Outcome<T> {
     NotRotated(ApiFailure),
     /// A send may have been received, no re-send can start any more.
     Uncertain(ApiFailure),
+    /// The session was replaced or ended (sign-out) before a send: nothing more is sent.
+    Cancelled,
 }
 
 /// Elapsed time since the first send: the larger of the monotonic and the wall clock, so a wall
@@ -81,7 +83,12 @@ impl Elapsed {
 /// Run `send` (one refresh call with the same token) and, when a send may have been received,
 /// send it again on the schedule. `resume` is how long ago the first send was when the app
 /// restarted in the middle of a schedule: then the first call is a re-send.
-pub async fn run<T, F, Fut>(schedule: Schedule, resume: Option<Duration>, mut send: F) -> Outcome<T>
+pub async fn run<T, F, Fut>(
+    schedule: Schedule,
+    resume: Option<Duration>,
+    cancelled: impl Fn() -> bool,
+    mut send: F,
+) -> Outcome<T>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<T, ApiFailure>>,
@@ -115,6 +122,9 @@ where
             if clock.get() >= schedule.deadline() {
                 return Outcome::Uncertain(last.unwrap_or(ApiFailure::Lost));
             }
+        }
+        if cancelled() {
+            return Outcome::Cancelled;
         }
         previous_start = clock.get();
         match send().await {
@@ -221,7 +231,7 @@ mod tests {
     #[tokio::test]
     async fn a_lost_first_answer_is_sent_again_at_the_second_point() {
         let (send, times) = scripted(vec![Err(ApiFailure::Timeout), Ok("pair")]);
-        let out = run(schedule(120), None, send).await;
+        let out = run(schedule(120), None, || false, send).await;
         assert!(matches!(out, Outcome::Rotated("pair")));
         let times = times.lock().unwrap();
         assert_eq!(times.len(), 2);
@@ -238,7 +248,7 @@ mod tests {
     #[tokio::test]
     async fn a_window_of_120_uses_all_four_points_then_gives_up() {
         let (send, times) = scripted(vec![]); // every answer is a timeout
-        let out = run(schedule(120), None, send).await;
+        let out = run(schedule(120), None, || false, send).await;
         assert!(matches!(out, Outcome::Uncertain(_)));
         let times = times.lock().unwrap();
         assert_eq!(times.len(), 5, "first send + 4 re-sends: {times:?}");
@@ -250,7 +260,7 @@ mod tests {
     #[tokio::test]
     async fn a_window_of_20_stops_after_the_eight_second_point() {
         let (send, times) = scripted(vec![]);
-        let out = run(schedule(20), None, send).await;
+        let out = run(schedule(20), None, || false, send).await;
         assert!(matches!(out, Outcome::Uncertain(_)));
         assert_eq!(times.lock().unwrap().len(), 3);
     }
@@ -259,7 +269,7 @@ mod tests {
     async fn a_small_window_never_sends_again() {
         for w in [0, 5, 7] {
             let (send, times) = scripted(vec![]);
-            let out = run(schedule(w), None, send).await;
+            let out = run(schedule(w), None, || false, send).await;
             assert!(matches!(out, Outcome::Uncertain(_)), "window {w}");
             assert_eq!(times.lock().unwrap().len(), 1, "window {w}");
         }
@@ -268,7 +278,7 @@ mod tests {
     #[tokio::test]
     async fn a_connection_that_never_left_is_not_a_send() {
         let (send, times) = scripted(vec![Err(ApiFailure::Network)]);
-        let out = run(schedule(120), None, send).await;
+        let out = run(schedule(120), None, || false, send).await;
         assert!(matches!(out, Outcome::NotRotated(ApiFailure::Network)));
         assert_eq!(times.lock().unwrap().len(), 1);
     }
@@ -280,7 +290,7 @@ mod tests {
             Err(ApiFailure::Network),
             Ok("pair"),
         ]);
-        let out = run(schedule(120), None, send).await;
+        let out = run(schedule(120), None, || false, send).await;
         assert!(matches!(out, Outcome::Rotated("pair")));
         let times = times.lock().unwrap();
         assert_eq!(times.len(), 3);
@@ -304,7 +314,7 @@ mod tests {
         // The envelope 503: answered before the rotating transaction, no re-send.
         let (send, times) = scripted(vec![Err(server(503, "UNAVAILABLE", None))]);
         assert!(matches!(
-            run(schedule(120), None, send).await,
+            run(schedule(120), None, || false, send).await,
             Outcome::NotRotated(_)
         ));
         assert_eq!(times.lock().unwrap().len(), 1);
@@ -320,7 +330,7 @@ mod tests {
         ] {
             let (send, times) = scripted(vec![Err(failure), Ok("pair")]);
             assert!(matches!(
-                run(schedule(120), None, send).await,
+                run(schedule(120), None, || false, send).await,
                 Outcome::Rotated("pair")
             ));
             assert_eq!(times.lock().unwrap().len(), 2);
@@ -328,10 +338,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_cancelled_schedule_sends_nothing_more() {
+        let calls = std::cell::Cell::new(0);
+        let (send, times) = scripted(vec![]);
+        let out = run(
+            schedule(120),
+            None,
+            || calls.replace(calls.get() + 1) >= 1,
+            send,
+        )
+        .await;
+        assert!(matches!(out, Outcome::Cancelled));
+        assert_eq!(
+            times.lock().unwrap().len(),
+            1,
+            "the first send happened, the re-sends did not"
+        );
+    }
+
+    #[tokio::test]
     async fn a_session_the_service_ended_is_gone_at_once() {
         let (send, times) = scripted(vec![Err(server(401, "SESSION_EXPIRED", None))]);
         assert!(matches!(
-            run(schedule(120), None, send).await,
+            run(schedule(120), None, || false, send).await,
             Outcome::Gone(_)
         ));
         assert_eq!(times.lock().unwrap().len(), 1);
@@ -341,7 +370,7 @@ mod tests {
     async fn a_429_on_the_first_send_is_honoured_without_a_re_send() {
         let (send, times) = scripted(vec![Err(server(429, "RATE_LIMITED", Some(60)))]);
         assert!(matches!(
-            run(schedule(120), None, send).await,
+            run(schedule(120), None, || false, send).await,
             Outcome::NotRotated(_)
         ));
         assert_eq!(times.lock().unwrap().len(), 1);
@@ -354,7 +383,7 @@ mod tests {
             Err(server(429, "RATE_LIMITED", Some(10))), // 10 units = 100 ms
             Ok("pair"),
         ]);
-        let out = run(schedule(120), None, send).await;
+        let out = run(schedule(120), None, || false, send).await;
         assert!(matches!(out, Outcome::Rotated("pair")));
         let times = times.lock().unwrap();
         assert!(
@@ -370,7 +399,7 @@ mod tests {
             Err(server(429, "RATE_LIMITED", Some(500))),
         ]);
         assert!(matches!(
-            run(schedule(120), None, send).await,
+            run(schedule(120), None, || false, send).await,
             Outcome::Uncertain(_)
         ));
         assert_eq!(times.lock().unwrap().len(), 2);
@@ -380,12 +409,24 @@ mod tests {
     async fn resuming_after_a_restart_sends_at_the_first_point_still_ahead() {
         // 40 units after the first send: points 2, 8, 30 are past; the first send is at once.
         let (send, times) = scripted(vec![Ok("pair")]);
-        let out = run(schedule(120), Some(Duration::from_millis(400)), send).await;
+        let out = run(
+            schedule(120),
+            Some(Duration::from_millis(400)),
+            || false,
+            send,
+        )
+        .await;
         assert!(matches!(out, Outcome::Rotated("pair")));
         assert!(times.lock().unwrap()[0] < Duration::from_millis(30));
         // Resumed 1 unit after the first send: waits for the 2 s point.
         let (send, times) = scripted(vec![Ok("pair")]);
-        let out = run(schedule(120), Some(Duration::from_millis(10)), send).await;
+        let out = run(
+            schedule(120),
+            Some(Duration::from_millis(10)),
+            || false,
+            send,
+        )
+        .await;
         assert!(matches!(out, Outcome::Rotated("pair")));
         assert!(times.lock().unwrap()[0] >= Duration::from_millis(9));
     }
@@ -393,7 +434,13 @@ mod tests {
     #[tokio::test]
     async fn resuming_past_the_deadline_sends_nothing() {
         let (send, times) = scripted(vec![Ok("pair")]);
-        let out = run(schedule(20), Some(Duration::from_millis(160)), send).await;
+        let out = run(
+            schedule(20),
+            Some(Duration::from_millis(160)),
+            || false,
+            send,
+        )
+        .await;
         assert!(matches!(out, Outcome::Uncertain(_)));
         assert!(times.lock().unwrap().is_empty());
     }

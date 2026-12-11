@@ -517,3 +517,12 @@ button {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+.test-badge {
+  margin-right: auto;
+  padding: 2px 10px;
+  border: 1px solid var(--error);
+  border-radius: 999px;
+  color: var(--error);
+  font-weight: 700;
+}

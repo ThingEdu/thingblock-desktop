@@ -119,6 +119,12 @@ impl Events for TauriEvents {
         if let Err(e) = self.app.emit_to(HOME, CHANGED_EVENT, state) {
             log::warn!("could not tell the home window about the sign-in change: {e}");
         }
+        // The device service must follow: no session, no service account.
+        crate::device_service::commands::reconcile(&self.app);
+    }
+
+    fn restored(&self) {
+        crate::device_service::commands::reconcile(&self.app);
     }
 }
 
@@ -174,12 +180,14 @@ pub async fn identity_login(
     // An adult who has just typed their password is also signed in to the device service (it keeps
     // its own session). Students have no Rogo account and are not forwarded. A failure there
     // never undoes or delays the sign-in of the shell.
-    if matches!(outcome, Ok(LoginOutcome::SignedIn)) && login.contains('@') {
+    if matches!(outcome, Ok(LoginOutcome::SignedIn))
+        && state.identity.kind().await == Some(super::client::Kind::Adult)
+    {
         let service = devices.service.clone();
         if service.state().tile_visible() {
             let email = login.trim().to_string();
             tauri::async_runtime::spawn(async move {
-                match service.sign_in(&email, &password).await {
+                match service.sign_in_as(&email, &password).await {
                     Ok(reply) => log::info!(
                         "device service sign-in answered ok={}",
                         reply
@@ -241,11 +249,8 @@ pub async fn identity_logout(
     devices: State<'_, DeviceState>,
 ) -> Result<(), ()> {
     // The device service first (its reply takes about 3 s, never more than 12 s), then the shell.
-    if devices.service.state().tile_visible() {
-        if let Err(e) = devices.service.sign_out().await {
-            log::warn!("device service sign-out: {e:?}");
-        }
-    }
+    // Not running yet: the sign-out is owed and done as soon as it is ready.
+    devices.service.sign_out_or_owe().await;
     state.identity.logout().await;
     Ok(())
 }

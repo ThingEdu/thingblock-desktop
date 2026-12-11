@@ -148,7 +148,15 @@ impl ProfileFile {
             std::fs::create_dir_all(parent)?;
         }
         let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec(profile)?)?;
+        // Owner only: it names who signed in on this computer.
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        std::io::Write::write_all(&mut options.open(&tmp)?, &serde_json::to_vec(profile)?)?;
         std::fs::rename(&tmp, &self.path)
     }
 

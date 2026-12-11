@@ -249,6 +249,9 @@ impl ApiClient {
             // A refresh token may be sent again only on purpose (see `refresh`): never let the
             // HTTP layer re-send a POST on a pooled connection the server has closed.
             .pool_max_idle_per_host(0)
+            // A redirect would send the body again (a password, a refresh token) to wherever the
+            // answer points, and for a refresh token that is a send outside the schedule.
+            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(timeout.min(Duration::from_secs(10)))
             .user_agent(format!("thingblock-desktop/{version}"))
             .build()

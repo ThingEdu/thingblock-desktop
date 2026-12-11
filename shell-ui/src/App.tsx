@@ -138,6 +138,11 @@ export function App() {
     <div className="home">
       <div className="home-body" {...background}>
         <div className="lang-bar">
+          {(caps.pair === 'test' || caps.pair === 'local') && (
+            <span className="test-badge" role="note">
+              {t('home.testBuild')}
+            </span>
+          )}
           <label className="visually-hidden" htmlFor="lang-select">
             {t('home.lang.label')}
           </label>
