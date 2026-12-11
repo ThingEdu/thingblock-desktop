@@ -257,7 +257,7 @@ pub async fn close_editor_with_guard(app: &AppHandle) -> bool {
         let stay_pressed = tauri::async_runtime::spawn_blocking(move || {
             app.dialog()
                 .message(UNSAVED_QUESTION)
-                .title("ThingBlock")
+                .title("ThingEdu")
                 .kind(MessageDialogKind::Warning)
                 .buttons(MessageDialogButtons::OkCancelCustom(
                     STAY_LABEL.into(),

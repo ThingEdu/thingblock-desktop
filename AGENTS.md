@@ -141,6 +141,15 @@ released independently; this shell pins to built artifacts.
   the link's own `/resources` route, which works there because the dev origin
   (`http://localhost:8601`) is itself loopback.
 
+## Names (ThingEdu app, ThingBlock tool)
+
+The app's product name and the home window title are **ThingEdu** (`productName`, so the bundle is
+`ThingEdu.app` and the dmg `ThingEdu_<ver>_<arch>.dmg`); **ThingBlock** stays the name of the
+programming tile and of the editor window. Deliberately unchanged: the bundle identifier
+`com.thingblock.desktop` (single-instance lock, app data dir, `tell application id` quit path),
+`mainBinaryName` `ThingBlock` (process name, `check-quit-clean.sh`), the Keychain service
+`vn.thingedu.thingblock` and the link data dir `local_data_dir()/ThingBlock`.
+
 ## Sign-in (home window only)
 
 - `src-tauri/src/identity/` holds the whole sign-in: `client` (the account service API), `store`

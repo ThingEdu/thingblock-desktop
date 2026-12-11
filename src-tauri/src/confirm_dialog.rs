@@ -20,7 +20,7 @@ pub async fn confirm_dialog(
     let (ok, cancel) = labels(ok_label, cancel_label);
     app.dialog()
         .message(message)
-        .title(title.unwrap_or_else(|| "ThingBlock".into()))
+        .title(title.unwrap_or_else(|| "ThingEdu".into()))
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(ok, cancel))
         .blocking_show()

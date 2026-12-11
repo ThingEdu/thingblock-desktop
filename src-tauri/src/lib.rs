@@ -51,7 +51,7 @@ struct LinkLaunch {
     config_dir: PathBuf,
 }
 
-const LINK_STOPPED_MESSAGE: &str = "Bộ nạp robot của ThingBlock đã dừng và không khởi động lại được. Bạn vẫn dùng được trình kéo thả, nhưng chưa nạp được cho robot. Hãy đóng ThingBlock rồi mở lại.";
+const LINK_STOPPED_MESSAGE: &str = "Bộ nạp robot của ThingBlock đã dừng và không khởi động lại được. Bạn vẫn dùng được trình kéo thả, nhưng chưa nạp được cho robot. Hãy đóng ThingEdu rồi mở lại.";
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -422,7 +422,7 @@ fn recover_link(app: &tauri::AppHandle, launch: &LinkLaunch, ran_for: Duration) 
 fn tell_user_link_stopped(app: &tauri::AppHandle) {
     app.dialog()
         .message(LINK_STOPPED_MESSAGE)
-        .title("ThingBlock")
+        .title("ThingEdu")
         .kind(MessageDialogKind::Error)
         .show(|_| {});
 }
