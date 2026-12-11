@@ -1,17 +1,18 @@
 //! Sign-in for the home screen, entirely in Rust.
 //!
 //! Tokens never leave this module: the webview gets `PublicState` (who, never a token) and the
-//! outcome of each call. The access token and, when "Ghi nhớ tôi" is off, the refresh token live
-//! in memory only; when it is on the refresh token is also kept in the OS secret store (see
-//! `store`). The session is refreshed shortly before the access token expires; running out of
+//! outcome of each call. The access token lives in memory only. The session is always kept: the
+//! refresh token (with the server's retry window) goes to the OS secret store (see `store`); if the
+//! store refuses, the session stays in memory and `remembered` is false. The session is refreshed shortly before the access token expires; running out of
 //! network is "Ngoại tuyến", not a sign-out; a session the service no longer knows is "expired".
 
 pub mod client;
 pub mod commands;
+pub mod refresh;
 pub mod store;
 
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,7 +23,7 @@ use client::{
     ApiClient, ApiError, ApiFailure, Kind, ResendInfo, ResetOutcome, Secret, StudentLogin, Tokens,
     VerifyOutcome,
 };
-use store::{Profile, ProfileFile, SecretStore};
+use store::{Profile, ProfileFile, SecretStore, StoredSession};
 
 /// Every call to the service waits at most this long.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(15);
@@ -64,6 +65,10 @@ pub struct Timing {
     pub retry_max: Duration,
     /// How often the refresher looks at the clock (also what catches a wake from sleep).
     pub tick: Duration,
+    /// One "second" of the retry schedule (see `refresh`): a real second, shortened only by tests.
+    pub unit: Duration,
+    /// How long a caller that needs an access token waits for a refresh that is running.
+    pub waiter_max: Duration,
 }
 
 impl Default for Timing {
@@ -73,6 +78,8 @@ impl Default for Timing {
             retry_base: Duration::from_secs(30),
             retry_max: Duration::from_secs(600),
             tick: Duration::from_secs(15),
+            unit: Duration::from_secs(1),
+            waiter_max: Duration::from_secs(18),
         }
     }
 }
@@ -217,6 +224,10 @@ struct Session {
     /// The access token: in memory only, for the hand-off to Thing Notebook.
     access: Option<Secret>,
     refresh: Option<Secret>,
+    /// `refreshRetryWindowSec` of the last token answer.
+    window_sec: u32,
+    /// Epoch ms of the first send of a refresh that was running when the app last stopped.
+    resume_first_send_ms: Option<i64>,
     remembered: bool,
     reason: Option<&'static str>,
     offline_attempts: u32,
@@ -233,6 +244,8 @@ impl Session {
             access_expires_ms: 0,
             access: None,
             refresh: None,
+            window_sec: client::DEFAULT_RETRY_WINDOW_SEC,
+            resume_first_send_ms: None,
             remembered: false,
             reason: None,
             offline_attempts: 0,
@@ -277,9 +290,8 @@ pub fn normalize_code(raw: &str) -> Option<String> {
 }
 
 struct Shared {
-    /// Whether the session is also kept in the secret store. The shell runs with `false` until
-    /// the Keychain flow of T-379 is finished: closing the app then signs the person out.
-    keep: bool,
+    /// Set once the secret store has refused: it is not asked again during this run.
+    store_refused: AtomicBool,
     api: Option<ApiClient>,
     store: Arc<dyn SecretStore>,
     profile_file: ProfileFile,
@@ -307,7 +319,6 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 
 impl Identity {
     /// `api` is `None` when the build has no account server address: the app then runs as a guest.
-    #[cfg(test)]
     pub fn new(
         api: Option<ApiClient>,
         store: Arc<dyn SecretStore>,
@@ -315,20 +326,9 @@ impl Identity {
         events: Arc<dyn Events>,
         timing: Timing,
     ) -> Self {
-        Self::with_keep(api, store, data_dir, events, timing, true)
-    }
-
-    pub fn with_keep(
-        api: Option<ApiClient>,
-        store: Arc<dyn SecretStore>,
-        data_dir: &Path,
-        events: Arc<dyn Events>,
-        timing: Timing,
-        keep: bool,
-    ) -> Self {
         Self {
             shared: Arc::new(Shared {
-                keep,
+                store_refused: AtomicBool::new(false),
                 api,
                 store,
                 profile_file: ProfileFile::in_dir(data_dir),
@@ -503,9 +503,21 @@ impl Identity {
         let token = token?;
         let this = self.clone();
         Some(tokio::spawn(async move {
-            if let Some(api) = this.shared.api.as_ref() {
-                if let Err(e) = api.logout(token.expose()).await {
-                    log::warn!("sign-out was not confirmed by the account service: {e:?}");
+            // Best effort, a few tries: a person who signs out expects the session to end at
+            // the service too. // T-380: the device service's `sign_out` goes here, before this.
+            let Some(api) = this.shared.api.as_ref() else {
+                return;
+            };
+            let unit = this.shared.timing.unit;
+            for (attempt, wait_sec) in [0u32, 2, 8].into_iter().enumerate() {
+                tokio::time::sleep(unit * wait_sec).await;
+                match api.logout(token.expose()).await {
+                    Ok(()) => return,
+                    Err(f) if f.is_session_gone() => return,
+                    Err(f) => log::warn!(
+                        "sign-out was not confirmed by the account service (try {}): {f:?}",
+                        attempt + 1
+                    ),
                 }
             }
         }))
@@ -532,10 +544,14 @@ impl Identity {
             kind: tokens.account.kind,
             display_name: tokens.account.display_name.clone(),
         };
-        // A new sign-in replaces whoever was remembered on this computer.
+        // A new sign-in replaces whoever was kept on this computer.
         self.forget_stored().await;
-        let remembered =
-            self.shared.keep && self.persist(&profile, tokens.refresh_token.expose()).await;
+        let stored = StoredSession {
+            refresh: tokens.refresh_token.expose().to_string(),
+            window_sec: tokens.refresh_retry_window_sec,
+            first_send_ms: None,
+        };
+        let remembered = self.persist(&profile, &stored).await;
         let state = {
             let mut session = self.shared.session.lock().await;
             *session = Session {
@@ -544,6 +560,8 @@ impl Identity {
                 access_expires_ms: tokens.access_token.expires_at,
                 access: Some(tokens.access_token.token),
                 refresh: Some(tokens.refresh_token),
+                window_sec: tokens.refresh_retry_window_sec,
+                resume_first_send_ms: None,
                 remembered,
                 reason: None,
                 offline_attempts: 0,
@@ -553,33 +571,47 @@ impl Identity {
             session.public()
         };
         log::info!(
-            "signed in {} (remembered: {remembered})",
+            "signed in {} (kept on this computer: {remembered})",
             short(&profile.sub)
         );
         self.emit(&state);
         Ok(())
     }
 
-    /// Keep the refresh token and the display profile on this computer. Any failure leaves
-    /// nothing behind and means "not remembered".
-    async fn persist(&self, profile: &Profile, refresh_token: &str) -> bool {
+    /// Write the session blob. `false` when the store refuses (then it is not asked again during
+    /// this run, so a denied Keychain prompt does not come back) or already refused.
+    async fn store_save(&self, account: &str, stored: &StoredSession) -> bool {
+        if self.shared.store_refused.load(Ordering::SeqCst) {
+            return false;
+        }
         let store = self.shared.store.clone();
-        let account = profile.sub.clone();
-        let secret = zeroize::Zeroizing::new(refresh_token.to_string());
-        let saved = blocking(move || store.save(&account, &secret)).await;
-        if let Err(e) = saved {
-            log::warn!("the secret store refused the sign-in, not remembering: {e}");
+        let account = account.to_string();
+        let blob = stored.to_blob();
+        match blocking(move || store.save(&account, &blob)).await {
+            Ok(()) => true,
+            Err(e) => {
+                log::warn!("the secret store refused the session, keeping it in memory: {e}");
+                self.shared.store_refused.store(true, Ordering::SeqCst);
+                false
+            }
+        }
+    }
+
+    /// Keep the session and the display profile on this computer. Any failure leaves nothing
+    /// behind and means "not kept" (`remembered: false`): the session still works in memory.
+    async fn persist(&self, profile: &Profile, stored: &StoredSession) -> bool {
+        if !self.store_save(&profile.sub, stored).await {
             return false;
         }
         if let Err(e) = self.shared.profile_file.write(profile) {
-            log::warn!("could not write the profile, not remembering: {e}");
+            log::warn!("could not write the profile, not keeping the session: {e}");
             self.forget_stored().await;
             return false;
         }
         true
     }
 
-    /// Remove whatever is remembered on this computer.
+    /// Remove whatever is kept on this computer.
     async fn forget_stored(&self) {
         let mut accounts: Vec<String> = Vec::new();
         if let Some(profile) = self.shared.profile_file.read() {
@@ -590,20 +622,22 @@ impl Identity {
         }
         accounts.sort();
         accounts.dedup();
-        for account in accounts {
-            let store = self.shared.store.clone();
-            let name = account.clone();
-            if let Err(e) = blocking(move || store.delete(&name)).await {
-                log::warn!(
-                    "could not remove the stored sign-in of {}: {e}",
-                    short(&account)
-                );
+        if !self.shared.store_refused.load(Ordering::SeqCst) {
+            for account in accounts {
+                let store = self.shared.store.clone();
+                let name = account.clone();
+                if let Err(e) = blocking(move || store.delete(&name)).await {
+                    log::warn!(
+                        "could not remove the stored sign-in of {}: {e}",
+                        short(&account)
+                    );
+                }
             }
         }
         self.shared.profile_file.remove();
     }
 
-    /// At start-up: bring back a remembered sign-in, if there is one.
+    /// At start-up: bring back the kept session, if there is one.
     pub async fn restore(&self) {
         let Some(profile) = self.shared.profile_file.read() else {
             return;
@@ -611,20 +645,51 @@ impl Identity {
         let store = self.shared.store.clone();
         let account = profile.sub.clone();
         let loaded = blocking(move || store.load(&account)).await;
-        let token = match loaded {
-            Ok(Some(token)) => token,
+        let raw = match loaded {
+            Ok(Some(raw)) => zeroize::Zeroizing::new(raw),
             Ok(None) => {
                 self.shared.profile_file.remove();
                 return;
             }
             Err(e) => {
                 // Locked or denied: carry on as a guest, the person can sign in again. The profile
-                // goes too, so a refusal is not remembered and the person is not asked at every start.
-                log::warn!("the secret store would not give the remembered sign-in: {e}");
+                // goes too, so a refusal is not kept and the person is not asked at every start.
+                log::warn!("the secret store would not give the kept session: {e}");
+                self.shared.store_refused.store(true, Ordering::SeqCst);
                 self.shared.profile_file.remove();
                 return;
             }
         };
+        let stored = StoredSession::from_blob(&raw);
+        let mut resume = None;
+        if let Some(first) = stored.first_send_ms {
+            // A refresh was in flight when the app stopped. It may resume only while the
+            // service still tolerates the same token: before the deadline, and not from the future
+            // (a clock set back).
+            let deadline =
+                first + (i64::from(stored.window_sec) - refresh::MARGIN_SEC as i64) * 1000;
+            let now = now_ms();
+            if first > now || now >= deadline {
+                log::warn!(
+                    "a refresh of {} may have been lost and cannot be sent again: session dropped",
+                    short(&profile.sub)
+                );
+                let state = {
+                    let mut session = self.shared.session.lock().await;
+                    *session = Session::guest(self.next_generation());
+                    session.phase = Phase::Expired;
+                    session.reason = Some("refresh_uncertain");
+                    session.profile = Some(profile);
+                    let state = session.public();
+                    session.profile = None;
+                    state
+                };
+                self.forget_stored().await;
+                self.emit(&state);
+                return;
+            }
+            resume = Some(first);
+        }
         {
             let mut session = self.shared.session.lock().await;
             *session = Session {
@@ -632,7 +697,9 @@ impl Identity {
                 profile: Some(profile),
                 access_expires_ms: 0,
                 access: None,
-                refresh: Some(Secret::new(token)),
+                refresh: Some(Secret::new(stored.refresh.clone())),
+                window_sec: stored.window_sec,
+                resume_first_send_ms: resume,
                 remembered: true,
                 reason: None,
                 offline_attempts: 0,
@@ -643,51 +710,111 @@ impl Identity {
         self.refresh(true).await;
     }
 
-    /// Exchange the refresh token for a new pair. One call at a time: callers that arrive while
-    /// one is running wait for it and then see a fresh token, so they do not send another.
+    /// Exchange the refresh token for a new pair (see `refresh_with`).
     pub async fn refresh(&self, force: bool) {
+        self.refresh_with(force, self.shared.timing.lead).await;
+    }
+
+    /// One call at a time: callers that arrive while one is running wait for it and then see a
+    /// fresh token, so they do not send another. When the answer may have been lost the SAME token
+    /// is sent again on the schedule of `refresh::run`; when no send can start any more the session
+    /// is dropped here and never shows the spent token again.
+    async fn refresh_with(&self, force: bool, lead: Duration) {
         let Some(api) = self.shared.api.as_ref() else {
             return;
         };
         let _gate = self.shared.refresh_gate.lock().await;
-        let lead = self.shared.timing.lead.as_millis() as i64;
-        let (token, generation) = {
+        let lead_ms = lead.as_millis() as i64;
+        let (token, generation, window_sec, resume_first, sub, remembered) = {
             let session = self.shared.session.lock().await;
             let Some(token) = session.refresh.clone() else {
                 return;
             };
             if !force
                 && session.phase == Phase::SignedIn
-                && session.access_expires_ms - now_ms() > lead
+                && session.access_expires_ms - now_ms() > lead_ms
             {
                 return;
             }
-            (token, session.generation)
+            (
+                token,
+                session.generation,
+                session.window_sec,
+                session.resume_first_send_ms,
+                session.profile.as_ref().map(|p| p.sub.clone()),
+                session.remembered,
+            )
         };
-        let result = api.refresh(token.expose()).await;
+        let unit = self.shared.timing.unit;
+        let resume = resume_first.map(|first| {
+            // The schedule counts in `unit`s: express the real time already spent the same way.
+            let elapsed_ms = (now_ms() - first).max(0) as u64;
+            unit.mul_f64(elapsed_ms as f64 / 1000.0)
+        });
+        let mark = resume_first.unwrap_or_else(now_ms);
+        // The mark is written BEFORE the first request leaves, so a restart in the middle can
+        // tell whether a re-send is still allowed.
+        if let (true, Some(sub), None) = (remembered, sub.as_ref(), resume_first) {
+            let marked = StoredSession {
+                refresh: token.expose().to_string(),
+                window_sec,
+                first_send_ms: Some(mark),
+            };
+            self.store_save(sub, &marked).await;
+        }
+        let schedule = refresh::Schedule { unit, window_sec };
+        let outcome = refresh::run(schedule, resume, || api.refresh(token.expose())).await;
+
         let mut session = self.shared.session.lock().await;
         if session.generation != generation {
             return;
         }
         let before = session.public();
         let mut forget = false;
-        let mut save: Option<(String, String)> = None;
-        match result {
-            Ok(tokens) => {
-                if let (true, Some(profile)) = (session.remembered, session.profile.as_ref()) {
-                    save = Some((
-                        profile.sub.clone(),
-                        tokens.refresh_token.expose().to_string(),
-                    ));
-                }
+        let mut save: Option<(String, StoredSession)> = None;
+        // The stored mark of this refresh is cleared (or the item replaced) on every outcome.
+        let clear = |session: &Session| {
+            session
+                .profile
+                .as_ref()
+                .filter(|_| session.remembered)
+                .map(|p| {
+                    (
+                        p.sub.clone(),
+                        StoredSession {
+                            refresh: token.expose().to_string(),
+                            window_sec,
+                            first_send_ms: None,
+                        },
+                    )
+                })
+        };
+        match outcome {
+            refresh::Outcome::Rotated(tokens) => {
                 session.phase = Phase::SignedIn;
                 session.access_expires_ms = tokens.access_token.expires_at;
                 session.access = Some(tokens.access_token.token);
-                session.refresh = Some(tokens.refresh_token);
+                session.window_sec = tokens.refresh_retry_window_sec;
+                session.resume_first_send_ms = None;
                 session.offline_attempts = 0;
+                save = session
+                    .profile
+                    .as_ref()
+                    .filter(|_| session.remembered)
+                    .map(|p| {
+                        (
+                            p.sub.clone(),
+                            StoredSession {
+                                refresh: tokens.refresh_token.expose().to_string(),
+                                window_sec: tokens.refresh_retry_window_sec,
+                                first_send_ms: None,
+                            },
+                        )
+                    });
+                session.refresh = Some(tokens.refresh_token);
             }
-            Err(f) if f.is_account_disabled() || f.is_session_gone() => {
-                let reason = f.is_account_disabled().then_some("disabled");
+            refresh::Outcome::Gone(f) => {
+                let disabled = f.is_account_disabled();
                 log::warn!(
                     "session of {} ended: {:?}",
                     session.profile.as_ref().map_or("?", |p| short(&p.sub)),
@@ -695,18 +822,30 @@ impl Identity {
                 );
                 *session = Session::guest(self.next_generation());
                 session.phase = Phase::Expired;
-                session.reason = reason;
+                session.reason = disabled.then_some("disabled");
                 forget = true;
             }
-            Err(f) => {
+            refresh::Outcome::Uncertain(f) => {
+                log::warn!(
+                    "a refresh of {} may have been lost and cannot be sent again ({f:?}): session dropped",
+                    session.profile.as_ref().map_or("?", |p| short(&p.sub))
+                );
+                *session = Session::guest(self.next_generation());
+                session.phase = Phase::Expired;
+                session.reason = Some("refresh_uncertain");
+                forget = true;
+            }
+            refresh::Outcome::NotRotated(f) => {
                 // No network, a busy service, a limit: keep the person signed in.
                 if session.profile.is_none() {
                     return;
                 }
                 let delay = self.shared.timing.retry_delay(session.offline_attempts);
                 session.phase = Phase::Offline;
+                session.resume_first_send_ms = None;
                 session.offline_attempts = session.offline_attempts.saturating_add(1);
                 session.next_retry_ms = now_ms() + delay.as_millis() as i64;
+                save = clear(&session);
                 log::info!("refresh failed ({f:?}), offline, next try in {delay:?}");
             }
         }
@@ -715,10 +854,13 @@ impl Identity {
         if forget {
             self.forget_stored().await;
         }
-        if let Some((account, secret)) = save {
-            let store = self.shared.store.clone();
-            if let Err(e) = blocking(move || store.save(&account, &secret)).await {
-                log::warn!("could not keep the rotated sign-in in the secret store: {e}");
+        if let Some((account, stored)) = save {
+            if !self.store_save(&account, &stored).await {
+                let mut session = self.shared.session.lock().await;
+                session.remembered = false;
+                let state = session.public();
+                drop(session);
+                self.emit(&state);
             }
         }
         if before != after {
@@ -741,7 +883,12 @@ impl Identity {
                 return None;
             }
         }
-        self.refresh(true).await;
+        // Callers that arrive while a refresh runs share it; none waits longer than `waiter_max`.
+        let _ = tokio::time::timeout(
+            self.shared.timing.waiter_max,
+            self.refresh_with(false, min_left),
+        )
+        .await;
         let session = self.shared.session.lock().await;
         match (session.phase, session.access.clone()) {
             (Phase::SignedIn, Some(token)) if left(&session) => Some(token),

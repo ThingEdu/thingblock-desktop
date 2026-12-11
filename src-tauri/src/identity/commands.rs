@@ -139,14 +139,12 @@ pub fn install(app: &AppHandle, data_dir: &Path) {
             "no account server address in this build: sign-in is off, the app runs as a guest"
         );
     }
-    // T-379: the Keychain is not wired in this slice, the session lives in memory only.
-    let identity = Identity::with_keep(
+    let identity = Identity::new(
         api,
         Arc::new(KeyringStore),
         data_dir,
         Arc::new(TauriEvents { app: app.clone() }),
         Timing::default(),
-        false,
     );
     app.manage(IdentityState {
         identity: identity.clone(),

@@ -4,7 +4,9 @@
 //! Credential Manager) under service `vn.thingedu.thingblock`, account = the person's `sub`.
 //! Next to it, in the app's data directory, sits a small profile (`sub`, `kind`, `displayName`;
 //! no roles, no token) so the home screen can show "{name} · Ngoại tuyến" without a network.
-//! Both exist only while "Ghi nhớ tôi" is on.
+//! The session is always kept: both exist whenever the secret store accepts the sign-in.
+//! The Keychain item is one JSON blob (`StoredSession`): the refresh token, the server's retry
+//! window and, while a refresh may be in flight, the time of its first send.
 
 use std::path::{Path, PathBuf};
 
@@ -60,6 +62,63 @@ impl SecretStore for KeyringStore {
         match Self::entry(account)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(StoreError(e.to_string())),
+        }
+    }
+}
+
+/// What the secret store holds for one session. The refresh token never appears in `Debug`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct StoredSession {
+    pub refresh: String,
+    /// `refreshRetryWindowSec` of the last token answer (0..=600; 20 when the server sent none).
+    pub window_sec: u32,
+    /// Epoch ms of the first send of a refresh that has not been answered yet. Written before the
+    /// request leaves, so a restart in the middle can tell whether a re-send is still allowed.
+    pub first_send_ms: Option<i64>,
+}
+
+impl std::fmt::Debug for StoredSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("StoredSession(<redacted>)")
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Blob {
+    v: u8,
+    refresh: String,
+    window: u32,
+    first_send_ms: Option<i64>,
+}
+
+impl StoredSession {
+    pub fn to_blob(&self) -> zeroize::Zeroizing<String> {
+        zeroize::Zeroizing::new(
+            serde_json::to_string(&Blob {
+                v: 1,
+                refresh: self.refresh.clone(),
+                window: self.window_sec,
+                first_send_ms: self.first_send_ms,
+            })
+            .expect("a blob of strings and numbers serializes"),
+        )
+    }
+
+    /// A blob written by this version, or a bare refresh token written by an earlier one (which
+    /// knew no window: 20).
+    pub fn from_blob(raw: &str) -> Self {
+        match serde_json::from_str::<Blob>(raw) {
+            Ok(b) if b.v == 1 => Self {
+                refresh: b.refresh,
+                window_sec: if b.window <= 600 { b.window } else { 20 },
+                first_send_ms: b.first_send_ms,
+            },
+            _ => Self {
+                refresh: raw.to_string(),
+                window_sec: 20,
+                first_send_ms: None,
+            },
         }
     }
 }

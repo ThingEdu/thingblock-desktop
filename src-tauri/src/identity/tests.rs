@@ -7,7 +7,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::client::ApiClient;
 use super::store::fake::FakeStore;
-use super::store::ProfileFile;
+use super::store::{ProfileFile, StoredSession};
 use super::*;
 
 const SUB: &str = "tu_11111111-2222-3333-4444-555555555555";
@@ -57,6 +57,8 @@ fn timing() -> Timing {
         retry_base: Duration::from_secs(30),
         retry_max: Duration::from_secs(600),
         tick: Duration::from_secs(1),
+        unit: Duration::from_millis(10),
+        waiter_max: Duration::from_secs(2),
     }
 }
 
@@ -121,6 +123,14 @@ async fn mock(server: &MockServer, verb: &str, route: &str, response: ResponseTe
         .respond_with(response)
         .mount(server)
         .await;
+}
+
+/// The refresh token held in the secret store (the item is a JSON blob, or a bare token from an
+/// earlier version).
+fn refresh_of(store: &FakeStore, account: &str) -> Option<String> {
+    store
+        .get(account)
+        .map(|raw| StoredSession::from_blob(&raw).refresh)
 }
 
 fn count(server_requests: &[wiremock::Request], route: &str) -> usize {
@@ -191,7 +201,7 @@ async fn remember_keeps_the_refresh_token_in_the_secret_store_and_a_profile_with
 
     assert!(f.identity.state().await.remembered);
     assert_eq!(
-        f.store.get(SUB).as_deref(),
+        refresh_of(&f.store, SUB).as_deref(),
         Some(REFRESH),
         "account is the sub"
     );
@@ -250,7 +260,7 @@ async fn remembering_again_overwrites_an_item_left_by_a_refused_keychain() {
 
     assert!(f.identity.state().await.remembered);
     assert_eq!(
-        f.store.get(SUB).as_deref(),
+        refresh_of(&f.store, SUB).as_deref(),
         Some(REFRESH),
         "secret replaced"
     );
@@ -811,7 +821,7 @@ async fn a_remembered_session_keeps_the_rotated_refresh_token_in_the_secret_stor
 
     f.identity.tick().await;
 
-    assert_eq!(f.store.get(SUB).as_deref(), Some("REFRESH-2"));
+    assert_eq!(refresh_of(&f.store, SUB).as_deref(), Some("REFRESH-2"));
 }
 
 #[tokio::test]
@@ -850,7 +860,8 @@ async fn losing_the_network_keeps_the_person_signed_in_and_retries_with_backoff(
         &f.server,
         "POST",
         "/v1/auth/refresh",
-        ResponseTemplate::new(503),
+        // The service's own "unavailable" envelope: answered before anything was rotated.
+        refused(503, "UNAVAILABLE", json!({})),
     )
     .await;
 
@@ -901,7 +912,7 @@ async fn refresh_answered(f: &Fixture, response: ResponseTemplate) -> PublicStat
 #[tokio::test]
 async fn a_proxy_or_misconfiguration_answer_never_signs_anyone_out() {
     // 400 BAD_REQUEST (public door without its IP header), a bare 404, a 400 about another field,
-    // a 502 page: none of these says the session ended.
+    // a 429: none of these says the session ended (a 502 page is different: see below).
     for response in [
         refused(400, "BAD_REQUEST", json!({})),
         ResponseTemplate::new(404),
@@ -910,14 +921,13 @@ async fn a_proxy_or_misconfiguration_answer_never_signs_anyone_out() {
             "VALIDATION_FAILED",
             json!({"fields": [{"field": "email", "rule": "format"}]}),
         ),
-        ResponseTemplate::new(502).set_body_string("<html>bad gateway</html>"),
         refused(429, "RATE_LIMITED", json!({})),
     ] {
         let f = fixture().await;
         let state = refresh_answered(&f, response).await;
         assert_eq!(state.state, Phase::Offline, "still signed in");
         assert_eq!(
-            f.store.get(SUB).as_deref(),
+            refresh_of(&f.store, SUB).as_deref(),
             Some(REFRESH),
             "Keychain item kept"
         );
@@ -1035,7 +1045,7 @@ async fn start_up_with_a_remembered_sign_in_refreshes_and_signs_in() {
 
     let state = restarted.state().await;
     assert_eq!((state.state, state.remembered), (Phase::SignedIn, true));
-    assert_eq!(f.store.get(SUB).as_deref(), Some("REFRESH-2"));
+    assert_eq!(refresh_of(&f.store, SUB).as_deref(), Some("REFRESH-2"));
 }
 
 #[tokio::test]
@@ -1043,12 +1053,12 @@ async fn start_up_without_network_shows_the_remembered_name_as_offline() {
     let f = fixture().await;
     remembered_on_disk(&f).await;
     let restarted = new_identity(&f.server, &f.store, &f.events, &f.dir);
-    // No refresh route mounted: the mock server answers 404, which is not a network, so use 503.
+    // The service says "unavailable" before rotating: nothing is lost, offline, try again later.
     mock(
         &f.server,
         "POST",
         "/v1/auth/refresh",
-        ResponseTemplate::new(503),
+        refused(503, "UNAVAILABLE", json!({})),
     )
     .await;
 
@@ -1121,7 +1131,7 @@ async fn a_new_sign_in_replaces_whoever_was_remembered() {
         .unwrap();
 
     assert_eq!(f.store.len(), 1, "only the new person is remembered");
-    assert_eq!(f.store.get(SUB).as_deref(), Some(REFRESH));
+    assert_eq!(refresh_of(&f.store, SUB).as_deref(), Some(REFRESH));
 }
 
 // ---- against a real service ---------------------------------------------------------------------
@@ -1247,4 +1257,466 @@ async fn live_adult_flows_against_the_account_service() {
     assert_eq!(identity.state().await.state, Phase::SignedIn);
     assert_no_secrets(&events.all_text());
     println!("live flows ok for {email}");
+}
+
+// ---- T-379: kept session, retry window, schedule ---------------------------------------------------
+
+fn tokens_with_window(window: Value, refresh: &str) -> Value {
+    let mut v = tokens("adult", 900_000, refresh);
+    v["refreshRetryWindowSec"] = window;
+    v
+}
+
+fn pair(refresh: &str, window: Option<Value>) -> Value {
+    let mut v = json!({
+        "accessToken": {"token": ACCESS, "expiresAt": now_ms() + 900_000},
+        "refreshToken": refresh
+    });
+    if let Some(w) = window {
+        v["refreshRetryWindowSec"] = w;
+    }
+    v
+}
+
+#[test]
+fn the_retry_window_is_an_integer_from_0_to_600_and_anything_else_is_20() {
+    use super::client::window_from;
+    for (value, want) in [
+        (json!(120), 120),
+        (json!(0), 0),
+        (json!(600), 600),
+        (json!(601), 20),
+        (json!(-1), 20),
+        (json!(20.5), 20),
+        (json!("20"), 20),
+        (json!(1e2), 20),
+        (json!(null), 20),
+        (json!(true), 20),
+        (json!([120]), 20),
+    ] {
+        assert_eq!(window_from(&value), want, "{value}");
+    }
+    // Absent altogether.
+    let parsed: super::client::RefreshedTokens = serde_json::from_value(pair("R", None)).unwrap();
+    assert_eq!(parsed.refresh_retry_window_sec, 20);
+}
+
+#[tokio::test]
+async fn every_sign_in_keeps_the_session_and_stores_the_window_with_the_token() {
+    let f = fixture().await;
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/adult/login",
+        ok(tokens_with_window(json!(120), REFRESH)),
+    )
+    .await;
+    f.identity
+        .login("co.lan@example.com", PASSWORD)
+        .await
+        .unwrap();
+    let blob = StoredSession::from_blob(&f.store.get(SUB).unwrap());
+    assert_eq!(
+        (blob.refresh.as_str(), blob.window_sec, blob.first_send_ms),
+        (REFRESH, 120, None)
+    );
+    assert!(f.identity.state().await.remembered);
+}
+
+#[tokio::test]
+async fn a_refused_keychain_keeps_the_session_in_memory_and_is_not_asked_again() {
+    let f = fixture().await;
+    *f.store.fail.lock().unwrap() = true;
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/adult/login",
+        ok(tokens("adult", 30_000, REFRESH)),
+    )
+    .await;
+    f.identity
+        .login("co.lan@example.com", PASSWORD)
+        .await
+        .unwrap();
+    let state = f.identity.state().await;
+    assert_eq!((state.state, state.remembered), (Phase::SignedIn, false));
+    // The store comes back, but this run does not ask it again (no second prompt).
+    *f.store.fail.lock().unwrap() = false;
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/refresh",
+        ok(pair("REFRESH-2", Some(json!(120)))),
+    )
+    .await;
+    f.identity.refresh(true).await;
+    assert_eq!(f.store.len(), 0);
+    assert_eq!(f.identity.state().await.state, Phase::SignedIn);
+}
+
+#[tokio::test]
+async fn a_rotated_pair_replaces_the_stored_token_and_overwrites_the_window() {
+    let f = fixture().await;
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/adult/login",
+        ok(tokens_with_window(json!(120), REFRESH)),
+    )
+    .await;
+    f.identity
+        .login("co.lan@example.com", PASSWORD)
+        .await
+        .unwrap();
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/refresh",
+        ok(pair("REFRESH-2", None)),
+    )
+    .await;
+    f.identity.refresh(true).await;
+    let blob = StoredSession::from_blob(&f.store.get(SUB).unwrap());
+    assert_eq!(
+        (blob.refresh.as_str(), blob.window_sec),
+        ("REFRESH-2", 20),
+        "an answer without the field resets to 20"
+    );
+}
+
+#[tokio::test]
+async fn a_lost_answer_is_sent_again_with_the_same_token_and_the_session_survives() {
+    let f = fixture().await;
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/adult/login",
+        ok(tokens_with_window(json!(120), REFRESH)),
+    )
+    .await;
+    f.identity
+        .login("co.lan@example.com", PASSWORD)
+        .await
+        .unwrap();
+    Mock::given(method("POST"))
+        .and(path("/v1/auth/refresh"))
+        .respond_with(ResponseTemplate::new(502).set_body_string("<html>bad gateway</html>"))
+        .up_to_n_times(1)
+        .mount(&f.server)
+        .await;
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/refresh",
+        ok(pair("REFRESH-2", Some(json!(120)))),
+    )
+    .await;
+
+    f.identity.refresh(true).await;
+
+    assert_eq!(f.identity.state().await.state, Phase::SignedIn);
+    let requests = f.server.received_requests().await.unwrap();
+    let sent: Vec<Value> = requests
+        .iter()
+        .filter(|r| r.url.path() == "/v1/auth/refresh")
+        .map(|r| serde_json::from_slice(&r.body).unwrap())
+        .collect();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0], sent[1], "the same token both times");
+    assert_eq!(sent[0], json!({"refreshToken": REFRESH}));
+    assert_eq!(refresh_of(&f.store, SUB).as_deref(), Some("REFRESH-2"));
+    assert_eq!(
+        StoredSession::from_blob(&f.store.get(SUB).unwrap()).first_send_ms,
+        None,
+        "the mark is cleared"
+    );
+}
+
+#[tokio::test]
+async fn when_no_re_send_can_start_the_session_is_dropped_and_the_spent_token_is_never_shown_again()
+{
+    let f = fixture().await;
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/adult/login",
+        ok(tokens("adult", 900_000, REFRESH)),
+    )
+    .await;
+    f.identity
+        .login("co.lan@example.com", PASSWORD)
+        .await
+        .unwrap();
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/refresh",
+        ResponseTemplate::new(502),
+    )
+    .await;
+
+    f.identity.refresh(true).await;
+
+    let state = f.identity.state().await;
+    assert_eq!(
+        (state.state, state.reason.as_deref()),
+        (Phase::Expired, Some("refresh_uncertain"))
+    );
+    assert_eq!(f.store.len(), 0, "nothing kept");
+    assert!(!ProfileFile::in_dir(f.dir.path()).exists());
+    let requests = f.server.received_requests().await.unwrap();
+    assert_eq!(
+        count(&requests, "/v1/auth/refresh"),
+        3,
+        "window 20: the first send and the 2 s and 8 s points"
+    );
+    // Later ticks and token requests do not present the spent token again, and sign-out
+    // does not use it for a logout.
+    f.identity.tick().await;
+    assert!(f
+        .identity
+        .access_token(Duration::from_secs(120))
+        .await
+        .is_none());
+    f.identity.logout().await;
+    let requests = f.server.received_requests().await.unwrap();
+    assert_eq!(count(&requests, "/v1/auth/refresh"), 3);
+    assert_eq!(count(&requests, "/v1/auth/logout"), 0);
+}
+
+#[tokio::test]
+async fn a_window_of_zero_never_sends_a_spent_token_again() {
+    let f = fixture().await;
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/adult/login",
+        ok(tokens_with_window(json!(0), REFRESH)),
+    )
+    .await;
+    f.identity
+        .login("co.lan@example.com", PASSWORD)
+        .await
+        .unwrap();
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/refresh",
+        ResponseTemplate::new(500),
+    )
+    .await;
+    f.identity.refresh(true).await;
+    assert_eq!(f.identity.state().await.state, Phase::Expired);
+    let requests = f.server.received_requests().await.unwrap();
+    assert_eq!(count(&requests, "/v1/auth/refresh"), 1);
+}
+
+#[tokio::test]
+async fn the_first_send_time_is_stored_before_the_request_leaves() {
+    // The refresh route answers only after we have looked into the store.
+    let f = fixture().await;
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/adult/login",
+        ok(tokens_with_window(json!(120), REFRESH)),
+    )
+    .await;
+    f.identity
+        .login("co.lan@example.com", PASSWORD)
+        .await
+        .unwrap();
+    Mock::given(method("POST"))
+        .and(path("/v1/auth/refresh"))
+        .respond_with(ok(pair("REFRESH-2", Some(json!(120)))).set_delay(Duration::from_millis(600)))
+        .mount(&f.server)
+        .await;
+    let identity = f.identity.clone();
+    let call = tokio::spawn(async move { identity.refresh(true).await });
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let mid = StoredSession::from_blob(&f.store.get(SUB).unwrap());
+    assert!(
+        mid.first_send_ms.is_some(),
+        "mark written while the call is in the air"
+    );
+    assert_eq!(mid.refresh, REFRESH);
+    call.await.unwrap();
+    assert_eq!(
+        StoredSession::from_blob(&f.store.get(SUB).unwrap()).first_send_ms,
+        None
+    );
+}
+
+async fn kept_with_mark(f: &Fixture, first_send_ms: i64, window: u32) {
+    f.store
+        .save(
+            SUB,
+            &StoredSession {
+                refresh: REFRESH.into(),
+                window_sec: window,
+                first_send_ms: Some(first_send_ms),
+            }
+            .to_blob(),
+        )
+        .unwrap();
+    ProfileFile::in_dir(f.dir.path())
+        .write(&super::store::Profile {
+            sub: SUB.into(),
+            kind: Kind::Adult,
+            display_name: Some("Cô Lan".into()),
+        })
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_restart_in_the_middle_resumes_with_the_same_token_when_still_before_the_deadline() {
+    let f = fixture().await;
+    kept_with_mark(&f, now_ms() - 40_000, 120).await;
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/refresh",
+        ok(pair("REFRESH-2", Some(json!(120)))),
+    )
+    .await;
+    let restarted = new_identity(&f.server, &f.store, &f.events, &f.dir);
+    restarted.restore().await;
+    assert_eq!(restarted.state().await.state, Phase::SignedIn);
+    let requests = f.server.received_requests().await.unwrap();
+    assert_eq!(count(&requests, "/v1/auth/refresh"), 1);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&requests[0].body).unwrap(),
+        json!({"refreshToken": REFRESH})
+    );
+}
+
+#[tokio::test]
+async fn a_restart_past_the_deadline_or_with_the_clock_set_back_drops_the_session_without_a_call() {
+    for first in [now_ms() - 116_000, now_ms() + 60_000] {
+        let f = fixture().await;
+        kept_with_mark(&f, first, 120).await;
+        let restarted = new_identity(&f.server, &f.store, &f.events, &f.dir);
+        restarted.restore().await;
+        let state = restarted.state().await;
+        assert_eq!(
+            (state.state, state.reason.as_deref()),
+            (Phase::Expired, Some("refresh_uncertain"))
+        );
+        assert_eq!(f.store.len(), 0);
+        assert!(f.server.received_requests().await.unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn an_item_written_by_the_earlier_version_is_just_a_refresh_token() {
+    let f = fixture().await;
+    f.store.save(SUB, REFRESH).unwrap();
+    ProfileFile::in_dir(f.dir.path())
+        .write(&super::store::Profile {
+            sub: SUB.into(),
+            kind: Kind::Adult,
+            display_name: None,
+        })
+        .unwrap();
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/refresh",
+        ok(pair("REFRESH-2", None)),
+    )
+    .await;
+    let restarted = new_identity(&f.server, &f.store, &f.events, &f.dir);
+    restarted.restore().await;
+    assert_eq!(restarted.state().await.state, Phase::SignedIn);
+}
+
+#[tokio::test]
+async fn the_access_token_is_for_the_handoff_only_and_never_in_the_public_state() {
+    let f = fixture().await;
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/adult/login",
+        ok(tokens("adult", 900_000, REFRESH)),
+    )
+    .await;
+    f.identity
+        .login("co.lan@example.com", PASSWORD)
+        .await
+        .unwrap();
+    let token = f
+        .identity
+        .access_token(Duration::from_secs(120))
+        .await
+        .unwrap();
+    assert_eq!(token.expose(), ACCESS);
+    assert_eq!(format!("{token:?}"), "<redacted>");
+    assert_no_secrets(&f.events.all_text());
+}
+
+#[tokio::test]
+async fn a_call_with_the_connection_closed_after_the_request_arrives_reaches_the_server_once() {
+    // A raw TCP server reads the request and closes without answering: the HTTP layer must not
+    // send the POST again on its own (a refresh token may be shown again only by the schedule).
+    use tokio::io::AsyncReadExt;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = seen.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            let counter = counter.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let mut got = 0;
+                loop {
+                    match stream.read(&mut buf[got..]).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => {
+                            got += n;
+                            if buf[..got].windows(4).any(|w| w == b"\r\n\r\n") {
+                                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                return; // dropped: closed without an answer
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let api = ApiClient::new(
+        format!("http://{addr}").parse().unwrap(),
+        "9.9.9",
+        Duration::from_secs(2),
+    );
+    let err = api.refresh("TOKEN").await.unwrap_err();
+    assert!(
+        err.maybe_received(),
+        "a closed connection after sending may have been received: {err:?}"
+    );
+    let err = api.logout("TOKEN").await.unwrap_err();
+    assert!(err.maybe_received());
+    let err = api.adult_login("a@b.co", "x").await.unwrap_err();
+    assert!(err.maybe_received());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        seen.load(std::sync::atomic::Ordering::SeqCst),
+        3,
+        "one request per call, none repeated"
+    );
+}
+
+#[tokio::test]
+async fn a_connection_that_is_refused_never_left_the_computer() {
+    let api = ApiClient::new(
+        "http://127.0.0.1:1".parse().unwrap(),
+        "9.9.9",
+        Duration::from_secs(2),
+    );
+    let err = api.refresh("TOKEN").await.unwrap_err();
+    assert_eq!(err, super::client::ApiFailure::Network);
+    assert!(!err.maybe_received());
 }

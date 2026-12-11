@@ -84,7 +84,6 @@ impl ApiFailure {
     /// unusable: a timeout, a connection lost after sending, any 5xx (except a `503` that is the
     /// service's own `UNAVAILABLE` envelope, answered before anything was rotated), or a 2xx
     /// that cannot be read. For a refresh this decides whether the same token is sent again.
-    #[allow(dead_code)] // used by the refresh schedule (T-379, later)
     pub fn maybe_received(&self) -> bool {
         match self {
             ApiFailure::Network => false,
@@ -133,7 +132,6 @@ fn lenient_window<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Erro
     Ok(window_from(&value))
 }
 
-#[allow(dead_code)] // used by the refresh schedule (T-379, later)
 pub fn window_from(value: &Value) -> u32 {
     match value {
         Value::Number(n) => n
@@ -162,8 +160,6 @@ pub struct Tokens {
     pub access_token: AccessToken,
     pub refresh_token: Secret,
     pub account: Account,
-    /// Kept for the retry schedule (T-379, later): read, validated, not yet used.
-    #[allow(dead_code)]
     #[serde(default = "default_window", deserialize_with = "lenient_window")]
     pub refresh_retry_window_sec: u32,
 }
@@ -173,8 +169,6 @@ pub struct Tokens {
 pub struct RefreshedTokens {
     pub access_token: AccessToken,
     pub refresh_token: Secret,
-    /// Kept for the retry schedule (T-379, later): read, validated, not yet used.
-    #[allow(dead_code)]
     #[serde(default = "default_window", deserialize_with = "lenient_window")]
     pub refresh_retry_window_sec: u32,
 }
