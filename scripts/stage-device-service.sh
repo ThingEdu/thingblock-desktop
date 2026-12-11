@@ -59,6 +59,8 @@ mkdir -p "$OUT"
 # Symlinks (the JDK legal notices) are copied as the files they point to: Tauri follows them
 # when it bundles resources, so the manifest must describe the same thing.
 cp -RpL "$SRC_DIR/." "$OUT/"
+# Owner-writable, so a later build can copy over its own earlier copy.
+chmod -R u+w "$OUT"
 chmod +x "$OUT/bin/thingedges-device-service" "$OUT"/runtime/bin/*
 
 # The Temurin runtime inside is already signed and must stay as shipped (library validation
