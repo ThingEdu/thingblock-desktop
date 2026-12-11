@@ -182,3 +182,17 @@ mod tests {
         assert_eq!(verify(empty.path(), "test"), Err(ManifestError::Unreadable));
     }
 }
+
+#[cfg(test)]
+mod bundle_tests {
+    use super::*;
+
+    /// Checks a staged or bundled package by hand:
+    /// `THINGEDU_BUNDLE_DIR=.../ThingEdu.app/Contents/Resources/device-service cargo test real_bundle -- --ignored`
+    #[test]
+    #[ignore = "needs a built bundle (THINGEDU_BUNDLE_DIR)"]
+    fn real_bundle_passes_its_manifest() {
+        let dir = std::env::var_os("THINGEDU_BUNDLE_DIR").expect("THINGEDU_BUNDLE_DIR");
+        assert_eq!(verify(Path::new(&dir), "test"), Ok(()));
+    }
+}
