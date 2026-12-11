@@ -175,6 +175,29 @@ fn prepare(
     })
 }
 
+/// The device list for the Devices screen.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicesList {
+    pub devices: Vec<super::bridge::Device>,
+}
+
+/// `Err` carries a stable code the screen maps to a message: `not_ready`, `not_signed_in`, `unavailable`.
+#[tauri::command]
+pub async fn devices_list(state: State<'_, DeviceState>) -> Result<DevicesList, &'static str> {
+    use super::BridgeError::*;
+    state
+        .service
+        .list_devices()
+        .await
+        .map(|devices| DevicesList { devices })
+        .map_err(|e| match e {
+            NotReady => "not_ready",
+            NotSignedIn => "not_signed_in",
+            Http => "unavailable",
+        })
+}
+
 #[tauri::command]
 pub fn devices_state(state: State<'_, DeviceState>) -> PublicState {
     state.service.state()

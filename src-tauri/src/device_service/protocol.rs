@@ -39,7 +39,10 @@ pub enum Event {
     Error {
         code: Option<String>,
     },
-    AlreadyRunning,
+    AlreadyRunning {
+        /// The process that holds the data dir.
+        pid: Option<u32>,
+    },
     Other,
 }
 
@@ -54,7 +57,7 @@ impl std::fmt::Debug for Event {
             Event::PairRequest(_) => f.write_str("PairRequest(..)"),
             Event::Shutdown => f.write_str("Shutdown"),
             Event::Error { code } => write!(f, "Error {{ code: {code:?} }}"),
-            Event::AlreadyRunning => f.write_str("AlreadyRunning"),
+            Event::AlreadyRunning { pid } => write!(f, "AlreadyRunning({pid:?})"),
             Event::Other => f.write_str("Other"),
         }
     }
@@ -88,7 +91,12 @@ pub fn parse_line(line: &str) -> Option<Event> {
         "pair_request" => Event::PairRequest(value.clone()),
         "shutdown" => Event::Shutdown,
         "error" => Event::Error { code: text("code") },
-        "already_running" => Event::AlreadyRunning,
+        "already_running" => Event::AlreadyRunning {
+            pid: object
+                .get("pid")
+                .and_then(Value::as_u64)
+                .and_then(|p| u32::try_from(p).ok()),
+        },
         _ => Event::Other,
     })
 }
@@ -105,7 +113,6 @@ pub fn command_line(cmd: &str, req: u64, fields: Value) -> String {
 }
 
 /// The service's code in a failed reply, e.g. `rogo_sign_in_failed`.
-#[allow(dead_code)] // used by the sign-in screens of T-381
 pub fn error_of(body: &Value) -> Option<&str> {
     body.get("error").and_then(Value::as_str)
 }
@@ -182,7 +189,7 @@ mod tests {
         );
         assert_eq!(
             parse_line(r#"{"event":"already_running","pid":1,"port":2}"#),
-            Some(Event::AlreadyRunning)
+            Some(Event::AlreadyRunning { pid: Some(1) })
         );
         assert!(matches!(
             parse_line(r#"{"event":"thingedu","thingedu":{"state":"active"}}"#),

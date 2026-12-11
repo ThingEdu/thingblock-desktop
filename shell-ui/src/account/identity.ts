@@ -34,6 +34,19 @@ export interface ResendResult {
   nextResendInSec?: number | null;
   resendsLeftThisHour?: number | null;
 }
+/** One device of the read-only list. No token, no control. */
+export interface DeviceRow {
+  id: string;
+  name: string;
+  kind: string;
+  room?: string | null;
+  power: 'on' | 'off' | 'unknown';
+}
+
+export interface DevicesList {
+  devices: DeviceRow[];
+}
+
 /** The device service, as the home screen may know it. */
 export interface DevicesState {
   state: 'absent' | 'starting' | 'ready' | 'mismatch' | 'failed' | 'stopped';
@@ -75,6 +88,7 @@ export const identity = {
     invoke<void>('identity_complete_password_change', { newPassword }),
   logout: () => invoke<void>('identity_logout'),
   cancel: () => invoke<void>('identity_cancel'),
+  devicesList: () => invoke<DevicesList>('devices_list'),
   devicesState: () => invoke<DevicesState>('devices_state'),
   capabilities: () => invoke<Capabilities>('shell_capabilities'),
   openNotebook: () => invoke<NotebookResult>('notebook_open'),

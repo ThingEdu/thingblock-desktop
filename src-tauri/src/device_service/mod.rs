@@ -12,11 +12,12 @@
 //!   SIGTERM, 3 s, then SIGKILL; if the shell dies the service sees EOF on its stdin and stops by itself;
 //! - no raw stdin or stdout line is ever logged.
 
+pub mod bridge;
 pub mod commands;
 pub mod manifest;
 pub mod protocol;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -31,6 +32,8 @@ use tokio::sync::{mpsc, oneshot, watch, Mutex as AsyncMutex};
 use zeroize::Zeroizing;
 
 use protocol::{Event, Ready};
+
+use bridge::Device;
 
 /// Where the service's executable sits inside its package.
 pub const EXECUTABLE: &str = "bin/thingedges-device-service";
@@ -209,7 +212,26 @@ pub enum CallError {
     Closed,
 }
 
+/// The shell's own token for the service's local HTTP port (`local_token`). Memory only.
+#[derive(Default)]
+struct Bridge {
+    token: Option<Zeroizing<String>>,
+    /// The service's handle of the entry (for `revoke`).
+    paired_id: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum BridgeError {
+    NotReady,
+    /// Nobody is signed in to the service (`not_signed_in`, `no_location`, HTTP 503).
+    NotSignedIn,
+    /// The service answered something that is not what the contract says.
+    Http,
+}
+
 struct Inner {
+    bridge: Mutex<Bridge>,
+    http: reqwest::Client,
     state: Mutex<PublicState>,
     port: Mutex<Option<u16>>,
     stdin: AsyncMutex<Option<ChildStdin>>,
@@ -224,6 +246,9 @@ struct Inner {
     /// The config of the running start, for the one restart after `already_running`.
     config: Mutex<Option<Config>>,
     retried: AtomicBool,
+    /// Every child this shell started, and those it told to stop.
+    children: Mutex<HashSet<u32>>,
+    told_to_stop: Mutex<HashSet<u32>>,
     notify: Arc<dyn Notify>,
     timing: Timing,
 }
@@ -238,6 +263,13 @@ impl DeviceService {
         let (exited, _) = watch::channel(true);
         Self {
             inner: Arc::new(Inner {
+                bridge: Mutex::new(Bridge::default()),
+                http: reqwest::Client::builder()
+                    .no_proxy()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .timeout(Duration::from_secs(15))
+                    .build()
+                    .expect("a plain client builds"),
                 state: Mutex::new(PublicState::absent("not_started")),
                 port: Mutex::new(None),
                 stdin: AsyncMutex::new(None),
@@ -250,6 +282,8 @@ impl DeviceService {
                 owed_signout: AtomicBool::new(false),
                 config: Mutex::new(None),
                 retried: AtomicBool::new(false),
+                children: Mutex::new(HashSet::new()),
+                told_to_stop: Mutex::new(HashSet::new()),
                 notify,
                 timing,
             }),
@@ -309,6 +343,9 @@ impl DeviceService {
         ensure_private_dir(&config.data_dir)?;
         let mut child: Child = command.spawn()?;
         *self.inner.pid.lock().unwrap() = child.id();
+        if let Some(pid) = child.id() {
+            self.inner.children.lock().unwrap().insert(pid);
+        }
         *self.inner.config.lock().unwrap() = Some(config.clone());
         let stdin = child.stdin.take().expect("stdin was piped");
         let stdout = child.stdout.take().expect("stdout was piped");
@@ -452,28 +489,190 @@ impl DeviceService {
                     s.reason = Some(code.to_lowercase());
                 });
             }
-            Event::AlreadyRunning => {
-                self.set(|s| {
-                    s.state = "failed";
-                    s.reason = Some("already_running".into());
-                });
-                // Another service holds this data dir: normally an orphan that is closing itself
-                // down. Wait, then start once more. Never kill the pid it names.
-                if !self.inner.retried.swap(true, Ordering::SeqCst)
-                    && !self.inner.stopping.load(Ordering::SeqCst)
-                {
-                    self.clone().start_again_later();
-                }
-            }
+            Event::AlreadyRunning { pid } => self.on_already_running(pid),
             _ => {}
         }
     }
 
-    /// Start once more after `retry_wait`. A plain function (not `async`) so that `start` and
-    /// `on_event` do not contain each other's futures.
-    fn start_again_later(self) {
+    /// Ask the service for a token for the shell itself (`local_token`, stdio only, no pairing
+    /// window). `replace:true` removes every earlier entry of this app, also the dormant one of
+    /// another account. The token appears in exactly one reply line and goes into memory only.
+    pub async fn issue_token(&self) -> Result<(), BridgeError> {
+        let reply = self
+            .request(
+                |req| {
+                    Zeroizing::new(protocol::command_line(
+                        "local_token",
+                        req,
+                        json!({"app": bridge::APP_NAME, "replace": true}),
+                    ))
+                },
+                Duration::from_secs(5),
+            )
+            .await
+            .map_err(|e| match e {
+                CallError::NotRunning => BridgeError::NotReady,
+                _ => BridgeError::Http,
+            })?;
+        if reply.get("ok").and_then(Value::as_bool) != Some(true) {
+            return Err(match protocol::error_of(&reply) {
+                Some("not_signed_in" | "no_location") => BridgeError::NotSignedIn,
+                _ => BridgeError::Http,
+            });
+        }
+        let token = reply
+            .get("token")
+            .and_then(Value::as_str)
+            .map(|t| Zeroizing::new(t.to_string()))
+            .ok_or(BridgeError::Http)?;
+        let paired_id = reply
+            .get("paired_id")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let mut bridge = self.inner.bridge.lock().unwrap();
+        bridge.token = Some(token);
+        bridge.paired_id = paired_id;
+        Ok(())
+    }
+
+    /// `(app, id)` of every paired client of the signed-in account.
+    async fn list_paired(&self) -> Result<Vec<(String, String)>, CallError> {
+        let reply = self
+            .request(
+                |req| Zeroizing::new(protocol::command_line("list_paired", req, json!({}))),
+                Duration::from_secs(5),
+            )
+            .await?;
+        Ok(reply
+            .get("paired")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|p| {
+                        Some((
+                            p.get("app")?.as_str()?.to_string(),
+                            p.get("id")?.as_str()?.to_string(),
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    /// Revoke the entries named `ThingEdu Desktop*` (this app's own pairings, never anyone
+    /// else's). With `forget_token` the shell's token goes too.
+    async fn revoke_entries(&self, forget_token: bool) {
+        if forget_token {
+            let mut bridge = self.inner.bridge.lock().unwrap();
+            bridge.token = None;
+            bridge.paired_id = None;
+        }
+        let Ok(paired) = self.list_paired().await else {
+            return;
+        };
+        for (app, id) in paired {
+            if app.starts_with(bridge::APP_PREFIX) {
+                let _ = self
+                    .request(
+                        |req| {
+                            Zeroizing::new(protocol::command_line("revoke", req, json!({"id": id})))
+                        },
+                        Duration::from_secs(5),
+                    )
+                    .await;
+            }
+        }
+    }
+
+    /// The device list (read-only): `GET /v1/devices` and `GET /v1/states` with the shell's own
+    /// token. It asks for a token when it has none (after a restart the service may still be
+    /// signed in, the shell's token is gone), and once more when the token was refused.
+    pub async fn list_devices(&self) -> Result<Vec<Device>, BridgeError> {
+        if self.state().state != "ready" {
+            return Err(BridgeError::NotReady);
+        }
+        for attempt in 0..2 {
+            let token = self.inner.bridge.lock().unwrap().token.clone();
+            let token = match token {
+                Some(t) => t,
+                None => {
+                    self.issue_token().await?;
+                    self.inner
+                        .bridge
+                        .lock()
+                        .unwrap()
+                        .token
+                        .clone()
+                        .ok_or(BridgeError::Http)?
+                }
+            };
+            let port = self.port().ok_or(BridgeError::NotReady)?;
+            let get = |path: &'static str| {
+                let request = self
+                    .inner
+                    .http
+                    .get(format!("http://127.0.0.1:{port}{path}"))
+                    .bearer_auth(token.as_str());
+                async move { request.send().await }
+            };
+            let (devices, states) = (get("/v1/devices").await, get("/v1/states").await);
+            let (Ok(devices), Ok(states)) = (devices, states) else {
+                return Err(BridgeError::Http);
+            };
+            if devices.status().as_u16() == 401 && attempt == 0 {
+                // The token is not valid for the account that is signed in now: ask for a new one.
+                self.inner.bridge.lock().unwrap().token = None;
+                continue;
+            }
+            return match (devices.status().as_u16(), states.status().as_u16()) {
+                (200, 200) => {
+                    let devices: Value = devices.json().await.map_err(|_| BridgeError::Http)?;
+                    let states: Value = states.json().await.map_err(|_| BridgeError::Http)?;
+                    Ok(bridge::join(&devices, &states))
+                }
+                (503, _) | (_, 503) => Err(BridgeError::NotSignedIn),
+                _ => Err(BridgeError::Http),
+            };
+        }
+        Err(BridgeError::Http)
+    }
+
+    /// Exit 11: a live process holds the data dir. If it is this shell's own previous child, wait
+    /// until it is gone (at most `retry_wait`; SIGKILL at the limit only if this shell told it to
+    /// stop) and start ONCE more. A second 11, or a pid that is not ours: no loop, no kill; the
+    /// screen says the service is already running (pid N).
+    fn on_already_running(&self, pid: Option<u32>) {
+        let own = pid.is_some_and(|p| self.inner.children.lock().unwrap().contains(&p));
+        self.set(|s| {
+            s.state = "failed";
+            s.reason = Some(match pid {
+                Some(p) => format!("already_running_{p}"),
+                None => "already_running".into(),
+            });
+        });
+        let first_time = !self.inner.retried.swap(true, Ordering::SeqCst);
+        if let (Some(pid), true, true) = (pid, own, first_time) {
+            self.clone().start_after_exit_of(pid);
+        }
+    }
+
+    /// A plain function (not `async`) so that `start` and `on_event` do not contain each other's
+    /// futures.
+    fn start_after_exit_of(self, pid: u32) {
         tokio::spawn(async move {
-            tokio::time::sleep(self.inner.timing.retry_wait).await;
+            let limit = tokio::time::Instant::now() + self.inner.timing.retry_wait;
+            while process_alive(pid) && tokio::time::Instant::now() < limit {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            if process_alive(pid) {
+                if self.inner.told_to_stop.lock().unwrap().contains(&pid) {
+                    log::warn!("the previous device service did not exit in time; killing it");
+                    kill_hard(pid);
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                } else {
+                    return; // not ours to kill: the failure stays on screen
+                }
+            }
             let config = self.inner.config.lock().unwrap().clone();
             if let (Some(config), false) = (config, self.inner.stopping.load(Ordering::SeqCst)) {
                 if let Err(e) = self.start(config).await {
@@ -487,6 +686,7 @@ impl DeviceService {
     fn ended(&self) {
         self.inner.pending.lock().unwrap().clear();
         *self.inner.port.lock().unwrap() = None;
+        *self.inner.bridge.lock().unwrap() = Bridge::default();
         self.set(|s| {
             if s.state == "ready" || s.state == "starting" {
                 s.state = if self.inner.stopping.load(Ordering::SeqCst) {
@@ -578,6 +778,8 @@ impl DeviceService {
     pub async fn sign_out_or_owe(&self) {
         match self.state().state {
             "ready" => {
+                // This app's own pairings end with the person's session.
+                self.revoke_entries(true).await;
                 if let Err(e) = self.sign_out().await {
                     log::warn!("device service sign-out: {e:?}");
                     self.inner.owed_signout.store(true, Ordering::SeqCst);
@@ -593,11 +795,19 @@ impl DeviceService {
     /// the sign-in sent once more; the password is wiped after the last write. A service that is
     /// already signed in as the same account is left alone.
     pub async fn sign_in_as(&self, email: &str, password: &str) -> Result<Value, CallError> {
-        let reply = self.sign_in(email, password).await?;
+        let mut reply = self.sign_in(email, password).await?;
         let already = reply.get("error").and_then(Value::as_str) == Some("already_signed_in");
         if already && reply.get("same_account").and_then(Value::as_bool) == Some(false) {
             self.sign_out().await?;
-            return self.sign_in(email, password).await;
+            reply = self.sign_in(email, password).await?;
+        }
+        // After EVERY successful sign-in a new token with replace:true: the token of an earlier
+        // sign-in of the same account would come back to life otherwise.
+        let same_account = reply.get("same_account").and_then(Value::as_bool) == Some(true);
+        if reply.get("ok").and_then(Value::as_bool) == Some(true) || (already && same_account) {
+            if let Err(e) = self.issue_token().await {
+                log::warn!("no local token for the device list: {e:?}");
+            }
         }
         Ok(reply)
     }
@@ -606,6 +816,9 @@ impl DeviceService {
     /// at any time, any number of times.
     pub async fn stop(&self) {
         self.inner.stopping.store(true, Ordering::SeqCst);
+        if let Some(pid) = *self.inner.pid.lock().unwrap() {
+            self.inner.told_to_stop.lock().unwrap().insert(pid);
+        }
         // Closing stdin is the normal stop ("exitOnEof"): the service finishes a running
         // sign_out (at most 6 s) and prints `shutdown`.
         *self.inner.stdin.lock().await = None;
@@ -684,6 +897,28 @@ fn effective_uid() -> u32 {
     // SAFETY: geteuid has no arguments and cannot fail.
     unsafe { geteuid() }
 }
+
+#[cfg(unix)]
+fn process_alive(pid: u32) -> bool {
+    // SAFETY: signal 0 only checks that the process exists.
+    i32::try_from(pid).is_ok_and(|pid| unsafe { kill(pid, 0) } == 0)
+}
+
+#[cfg(not(unix))]
+fn process_alive(_pid: u32) -> bool {
+    false
+}
+
+#[cfg(unix)]
+fn kill_hard(pid: u32) {
+    if let Ok(pid) = i32::try_from(pid) {
+        // SAFETY: SIGKILL to a child this shell started and told to stop.
+        unsafe { kill(pid, 9) };
+    }
+}
+
+#[cfg(not(unix))]
+fn kill_hard(_pid: u32) {}
 
 /// SIGTERM to the service (it then waits up to 6 s for a running sign-out, as for stdin close).
 #[cfg(unix)]

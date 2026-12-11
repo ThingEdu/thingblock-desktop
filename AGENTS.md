@@ -141,6 +141,18 @@ released independently; this shell pins to built artifacts.
   the link's own `/resources` route, which works there because the dev origin
   (`http://localhost:8601`) is itself loopback.
 
+## Device service (ThingEdges, child process)
+
+`src-tauri/src/device_service/`: the shell starts the ThingEdges service with `--control stdio`, reads
+`ready.profile` (test build: `test`, release build: `release`; anything else stops it), passes the
+Rogo keys only in the child's environment (from the shell's environment or a 0600 `device-service.env`
+in the app data dir, never in the repo or the bundle), hands the typed password over once after an
+adult sign-in, asks for `local_token` (replace:true) after every service sign-in and reads
+`/v1/devices` + `/v1/states` with it (read-only; no pairing code in the shell), signs the service out
+whenever the shell has no session, and stops it on every quit path (stdin closed, 10 s, SIGTERM, 3 s,
+SIGKILL). The package is pinned in `components.lock.json`, staged by `scripts/stage-device-service.sh`
+and checked against `MANIFEST.sha256` at start-up. Build: `scripts/build-macos.sh --profile test|release`.
+
 ## Names (ThingEdu app, ThingBlock tool)
 
 The app's product name and the home window title are **ThingEdu** (`productName`, so the bundle is

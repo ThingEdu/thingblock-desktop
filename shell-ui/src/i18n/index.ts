@@ -60,6 +60,11 @@ const vi = {
   'devices.status.down': 'Chưa kết nối được dịch vụ',
   'devices.status.relogin': 'Cần đăng nhập lại',
   'devices.status.mismatch': 'Bản dựng và máy chủ không khớp',
+  'devices.state.on': 'Bật',
+  'devices.state.off': 'Tắt',
+  'devices.state.unknown': 'Chưa rõ',
+  'devices.empty.title': 'Chưa có thiết bị',
+  'devices.empty.hint': 'Muốn thêm thiết bị? Dùng ThingEdu trên điện thoại.',
 } as const;
 
 export type Key = keyof typeof vi;
@@ -120,6 +125,11 @@ const en: Record<Key, string> = {
   'devices.status.down': "Can't reach the device service",
   'devices.status.relogin': 'Sign in again',
   'devices.status.mismatch': 'App and server versions do not match',
+  'devices.state.on': 'On',
+  'devices.state.off': 'Off',
+  'devices.state.unknown': 'Unknown',
+  'devices.empty.title': 'No devices yet',
+  'devices.empty.hint': 'Want to add a device? Use ThingEdu on your phone.',
 };
 
 export const TABLES: Record<Lang, Record<Key, string>> = { vi, en };

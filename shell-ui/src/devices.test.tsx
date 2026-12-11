@@ -52,6 +52,47 @@ describe('Devices tile', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('lists the devices read-only once the service is ready and signed in', async () => {
+    handlers.set('shell_capabilities', () => ({ devices: true, notebook: true, pair: 'test' }));
+    handlers.set('identity_state', () => adult);
+    handlers.set('devices_state', () => ready);
+    handlers.set('devices_list', () => ({
+      devices: [
+        { id: 'l1', name: 'Đèn bàn', kind: 'light', room: 'Lab', power: 'on' },
+        { id: 's2', name: 'Cảm biến', kind: 'sensor', room: null, power: 'unknown' },
+      ],
+    }));
+    render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: /Thiết bị/ }));
+    expect(await screen.findByText('Đèn bàn')).toBeInTheDocument();
+    expect(screen.getByText(/Lab/)).toBeInTheDocument();
+    expect(screen.getByText('Bật')).toBeInTheDocument();
+    expect(screen.getByText('Chưa rõ')).toBeInTheDocument();
+    // Read-only: nothing here can switch a device.
+    const dialog = screen.getByRole('dialog', { name: 'Thiết bị' });
+    expect(dialog.querySelectorAll('input, [role="switch"]').length).toBe(0);
+    expect(dialog.querySelectorAll('button').length).toBe(2); // the × and Đóng
+  });
+
+  it('shows the empty state, and "sign in again" when the service has nobody signed in', async () => {
+    handlers.set('shell_capabilities', () => ({ devices: true, notebook: true, pair: 'test' }));
+    handlers.set('identity_state', () => adult);
+    handlers.set('devices_state', () => ready);
+    handlers.set('devices_list', () => ({ devices: [] }));
+    const { unmount } = render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: /Thiết bị/ }));
+    expect(await screen.findByText('Chưa có thiết bị')).toBeInTheDocument();
+    expect(screen.getByText('Muốn thêm thiết bị? Dùng ThingEdu trên điện thoại.')).toBeInTheDocument();
+    unmount();
+
+    handlers.set('devices_list', () => {
+      throw 'not_signed_in';
+    });
+    render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: /Thiết bị/ }));
+    expect(await screen.findByText('Cần đăng nhập lại')).toBeInTheDocument();
+  });
+
   it('says what the service is doing', () => {
     expect(statusKey(null)).toBe('devices.status.connecting');
     expect(statusKey({ ...ready, state: 'starting' })).toBe('devices.status.connecting');

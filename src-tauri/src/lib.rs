@@ -92,7 +92,8 @@ pub fn run() {
             identity::commands::identity_open_web,
             notebook::notebook_open,
             identity::commands::shell_capabilities,
-            device_service::commands::devices_state
+            device_service::commands::devices_state,
+            device_service::commands::devices_list
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {

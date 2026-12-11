@@ -12,12 +12,17 @@ use super::*;
 /// The fake. Behaviour comes from `<data-dir>/mode` (written by the test, so tests do not share
 /// process-wide environment): `ok`, `noready`, `ignore_eof`, `slow_in`.
 const FAKE: &str = r#"#!/usr/bin/env python3
-import sys, os, json, time, signal
+import sys, os, json, time, signal, threading, http.server, secrets
 args = sys.argv[1:]
 data_dir = args[args.index("--data-dir") + 1]
 os.makedirs(data_dir, exist_ok=True)
-mode = open(os.path.join(data_dir, "mode")).read().strip() if os.path.exists(os.path.join(data_dir, "mode")) else "ok"
-profile = open(os.path.join(data_dir, "profile")).read().strip() if os.path.exists(os.path.join(data_dir, "profile")) else "test"
+def rd(name, default):
+    path = os.path.join(data_dir, name)
+    return open(path).read().strip() if os.path.exists(path) else default
+mode = rd("mode", "ok")
+profile = rd("profile", "test")
+with open(os.path.join(data_dir, "starts.log"), "a") as f:
+    f.write("start\n")
 with open(os.path.join(data_dir, "seen.json"), "w") as f:
     json.dump({"argv": args, "pid": os.getpid(),
                "env": {k: v for k, v in os.environ.items() if k.startswith("THINGEDGES_")}}, f)
@@ -25,17 +30,45 @@ def out(o):
     sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
 if mode == "ignore_all":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
-if mode == "exit11_first":
+if mode in ("exit11_pid", "exit11_always"):
     marker = os.path.join(data_dir, "started_once")
-    if not os.path.exists(marker):
+    if mode == "exit11_always" or not os.path.exists(marker):
         open(marker, "w").write("1")
-        out({"event": "already_running", "pid": 1, "port": 47380})
+        out({"event": "already_running", "pid": int(rd("holder.pid", "1")), "port": 47380})
         sys.exit(11)
 if mode == "noready":
     time.sleep(600)
-signed = mode == "other_account"
-out({"event": "ready", "port": 47380, "pid": os.getpid(), "api": 1, "mode": "demo", "profile": profile,
-     "signed_in": signed, "thingedu_session": False, "thingedu_state": "none"})
+state = {"signed": mode == "other_account", "tokens": set(), "n": 0}
+DEVICES = {"devices": [
+    {"id": "l1", "name": "Den ban", "kind": "light", "room": "Lab", "channels": [{"element": 1, "label": "x"}], "capabilities": ["power"]},
+    {"id": "s2", "name": "Cong tac", "kind": "switch", "room": None, "channels": [{"element": 1}, {"element": 2}], "capabilities": ["power"]},
+    {"id": "t3", "name": "Cam bien", "kind": "sensor", "room": "Lab", "channels": [], "capabilities": ["sensor"]}]}
+STATES = {"states": {"l1": {"on": {"1": True}}, "s2": {"on": {"1": False, "2": False}}, "t3": {"temperature": 27.5}}}
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+    def reply(self, code, body):
+        data = json.dumps(body).encode()
+        self.send_response(code); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+    def do_GET(self):
+        auth = self.headers.get("Authorization", "")
+        token = auth[7:] if auth.startswith("Bearer ") else ""
+        with open(os.path.join(data_dir, "http.log"), "a") as f:
+            f.write(self.path + (" with-token" if token else " no-token") + "\n")
+        if not state["signed"]:
+            return self.reply(503, {"error": "not signed in"})
+        if token not in state["tokens"]:
+            return self.reply(401, {"error": "invalid token"})
+        if self.path == "/v1/devices":
+            return self.reply(200, DEVICES)
+        if self.path == "/v1/states":
+            return self.reply(200, STATES)
+        self.reply(404, {"error": "not found"})
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+out({"event": "ready", "port": srv.server_address[1], "pid": os.getpid(), "api": 1, "mode": "demo", "profile": profile,
+     "signed_in": state["signed"], "thingedu_session": False, "thingedu_state": "none"})
 for line in sys.stdin:
     try:
         c = json.loads(line)
@@ -43,25 +76,49 @@ for line in sys.stdin:
         out({"event": "error", "message": "bad json"}); continue
     cmd, req = c.get("cmd"), c.get("req")
     with open(os.path.join(data_dir, "stdin.log"), "a") as f:
-        f.write(cmd + "\n")
-    if cmd == "sign_in" and signed and mode == "other_account":
+        f.write(str(cmd) + "\n")
+    if cmd == "sign_in" and state["signed"] and mode == "other_account":
         out({"event": "reply", "cmd": cmd, "req": req, "ok": False, "error": "already_signed_in",
              "signed_in": True, "same_account": False})
     elif cmd == "sign_in":
         if mode == "slow_in":
             time.sleep(0.3)
-        signed = c.get("password") != "wrong-password"
-        out({"event": "reply", "cmd": cmd, "req": req, "ok": signed, "signed_in": signed,
-             "thingedu": {"state": "opening" if signed else "none"}})
-        if signed:
+        ok = c.get("password") != "wrong-password"
+        state["signed"] = ok
+        out({"event": "reply", "cmd": cmd, "req": req, "ok": ok, "signed_in": ok,
+             "thingedu": {"state": "opening" if ok else "none"}})
+        if ok:
             out({"event": "thingedu", "thingedu": {"state": "active", "display_name": "Co Lan"}})
         else:
             out({"event": "reply", "cmd": cmd, "req": req, "ok": False, "error": "rogo_sign_in_failed", "rogo_status": 2102})
     elif cmd == "sign_out":
-        signed = False
+        state["signed"] = False
         out({"event": "reply", "cmd": cmd, "req": req, "ok": True, "signed_in": False, "thingedu": {"state": "none"}})
+    elif cmd == "local_token":
+        if req is None:
+            out({"event": "reply", "cmd": cmd, "ok": False, "error": "needs req"})
+        elif not state["signed"]:
+            out({"event": "reply", "cmd": cmd, "req": req, "ok": False, "error": "not_signed_in"})
+        elif c.get("app") != "ThingEdu Desktop" or c.get("replace") is not True:
+            out({"event": "reply", "cmd": cmd, "req": req, "ok": False, "error": "already_paired"})
+        else:
+            state["n"] += 1
+            revoked = len(state["tokens"])
+            state["tokens"] = set()
+            token = "TKN-%d-%s" % (state["n"], secrets.token_urlsafe(8))
+            state["tokens"].add(token)
+            out({"event": "reply", "cmd": cmd, "req": req, "ok": True, "token": token,
+                 "paired_id": "abcdef%06d" % state["n"], "app": "ThingEdu Desktop", "revoked": revoked})
+    elif cmd == "list_paired":
+        out({"event": "reply", "cmd": cmd, "req": req, "ok": True,
+             "paired": [{"app": "ThingEdu Desktop", "id": "abcdef%06d" % state["n"], "created": 1}] if state["tokens"] else []})
+    elif cmd == "revoke":
+        state["tokens"] = set()
+        out({"event": "reply", "cmd": cmd, "req": req, "ok": True, "revoked": 1})
     else:
         out({"event": "reply", "cmd": cmd, "req": req, "ok": False, "error": "unknown cmd"})
+if mode == "slow_exit":
+    time.sleep(0.5)
 if mode in ("ignore_eof", "ignore_all"):
     while True:
         time.sleep(1)
@@ -242,7 +299,7 @@ async fn a_service_with_the_expected_profile_becomes_ready_and_the_keys_reach_it
     f.service.start(f.config.clone()).await.unwrap();
     until("ready", || f.service.state().state == "ready").await;
     assert!(f.service.state().tile_visible());
-    assert_eq!(f.service.port(), Some(47380));
+    assert!(f.service.port().is_some());
     let seen = seen(&f.config);
     assert_eq!(seen["env"]["THINGEDGES_APP_ID"], "ID-VALUE-0001");
     assert_eq!(seen["env"]["THINGEDGES_PRODUCTION"], "true");
@@ -347,13 +404,84 @@ async fn a_service_that_ignores_stdin_and_sigterm_is_killed_last() {
     assert!(!alive(pid), "SIGKILL ended it");
 }
 
+fn starts(config: &Config) -> usize {
+    std::fs::read_to_string(config.data_dir.join("starts.log")).map_or(0, |l| l.lines().count())
+}
+
+/// A stand-in for "the shell's own previous child": a process that lives `seconds` more and is
+/// reaped when it ends (as the shell's own children are, by their wait task).
+fn dummy_holder(seconds: f32) -> u32 {
+    let mut child = std::process::Command::new("sleep")
+        .arg(seconds.to_string())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    pid
+}
+
 #[tokio::test]
-async fn already_running_waits_then_starts_once_more_and_never_kills_the_pid_it_names() {
-    let f = fixture("exit11_first", "test", "test");
+async fn exit_11_with_the_shells_own_previous_child_waits_until_it_is_gone_then_starts_once() {
+    let f = fixture("exit11_pid", "test", "test");
+    let holder = dummy_holder(0.2);
+    std::fs::write(f.config.data_dir.join("holder.pid"), holder.to_string()).unwrap();
+    f.service.inner.children.lock().unwrap().insert(holder);
+    let started = Instant::now();
     f.service.start(f.config.clone()).await.unwrap();
     until("the second start", || f.service.state().state == "ready").await;
-    assert_eq!(f.service.state().profile.as_deref(), Some("test"));
+    assert!(
+        started.elapsed() >= Duration::from_millis(150),
+        "it waited for the holder to end"
+    );
+    assert_eq!(starts(&f.config), 2, "started exactly once more");
     f.service.stop().await;
+}
+
+#[tokio::test]
+async fn a_holder_that_the_shell_told_to_stop_and_that_does_not_end_is_killed_at_the_limit() {
+    let f = fixture("exit11_pid", "test", "test");
+    let holder = dummy_holder(30.0);
+    std::fs::write(f.config.data_dir.join("holder.pid"), holder.to_string()).unwrap();
+    f.service.inner.children.lock().unwrap().insert(holder);
+    f.service.inner.told_to_stop.lock().unwrap().insert(holder);
+    f.service.start(f.config.clone()).await.unwrap();
+    until("the second start", || f.service.state().state == "ready").await;
+    until("the holder to be gone", || !alive(u64::from(holder))).await;
+    f.service.stop().await;
+}
+
+#[tokio::test]
+async fn exit_11_with_a_foreign_pid_or_twice_does_not_loop_and_kills_nothing() {
+    // A pid that is not this shell's child: no restart, the pid is shown, the process lives on.
+    let f = fixture("exit11_pid", "test", "test");
+    let stranger = dummy_holder(5.0);
+    std::fs::write(f.config.data_dir.join("holder.pid"), stranger.to_string()).unwrap();
+    f.service.start(f.config.clone()).await.unwrap();
+    until("the failure", || f.service.state().state == "failed").await;
+    assert_eq!(
+        f.service.state().reason,
+        Some(format!("already_running_{stranger}"))
+    );
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(starts(&f.config), 1, "no second start");
+    assert!(alive(u64::from(stranger)), "not killed");
+    std::process::Command::new("kill")
+        .args(["-9", &stranger.to_string()])
+        .status()
+        .unwrap();
+
+    // Our own previous child, but the second start says 11 again: one retry, then it stays failed.
+    let g = fixture("exit11_always", "test", "test");
+    let own = dummy_holder(0.2);
+    std::fs::write(g.config.data_dir.join("holder.pid"), own.to_string()).unwrap();
+    g.service.inner.children.lock().unwrap().insert(own);
+    g.service.start(g.config.clone()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(starts(&g.config), 2, "one retry, no loop");
+    assert_eq!(g.service.state().state, "failed");
 }
 
 #[tokio::test]
@@ -388,7 +516,7 @@ async fn a_service_still_signed_in_as_somebody_else_is_signed_out_and_signed_in_
     let log = std::fs::read_to_string(f.config.data_dir.join("stdin.log")).unwrap();
     assert_eq!(
         log.lines().collect::<Vec<_>>(),
-        ["sign_in", "sign_out", "sign_in"]
+        ["sign_in", "sign_out", "sign_in", "local_token"]
     );
     f.service.stop().await;
 }
@@ -583,7 +711,7 @@ fn real_config(dir: &Path, data: &Path, demo: bool, keys: Option<Keys>) -> Confi
 
 /// The real TEST package in demo mode (no keys, no network): ready with profile `test`, and
 /// every way of stopping it leaves nothing. Run by hand:
-/// `THINGEDU_DEVICE_SERVICE_DIR=.../device-service-dist/test cargo test real_package -- --ignored --nocapture`
+/// `THINGEDU_DEVICE_SERVICE_DIR=.../device-service-dist/test cargo test real_package -- --ignored --test-threads=1 --nocapture`
 #[tokio::test]
 #[ignore = "needs the ThingEdges TEST package (THINGEDU_DEVICE_SERVICE_DIR)"]
 async fn real_package_demo_is_ready_with_the_test_profile_and_stops_clean() {
@@ -611,6 +739,45 @@ async fn real_package_demo_is_ready_with_the_test_profile_and_stops_clean() {
             leftover_java(&dir)
         );
     }
+}
+
+/// The real TEST package (round 8) in demo mode: `local_token`, then the read-only list over the
+/// local port with that token, then the sign-out revokes it. No keys, no network.
+#[tokio::test]
+#[ignore = "needs the ThingEdges TEST package (THINGEDU_DEVICE_SERVICE_DIR)"]
+async fn real_package_demo_lists_devices_through_local_token_and_stops_clean() {
+    let dir = real_dir().expect("THINGEDU_DEVICE_SERVICE_DIR");
+    let data = tempfile::tempdir().unwrap();
+    let service = DeviceService::new(Arc::new(Recorder::default()), Timing::default());
+    service
+        .start(real_config(&dir, &data.path().join("ds"), true, None))
+        .await
+        .unwrap();
+    until("real ready", || service.state().state == "ready").await;
+    let list = service.list_devices().await.expect("the demo list");
+    println!(
+        "demo devices: {:?}",
+        list.iter()
+            .map(|d| (d.name.as_str(), d.power))
+            .collect::<Vec<_>>()
+    );
+    assert!(!list.is_empty());
+    // The token the shell holds is an entry named ThingEdu Desktop, and sign-out revokes it.
+    let paired = service.list_paired().await.unwrap();
+    println!(
+        "paired apps: {:?}",
+        paired
+            .iter()
+            .map(|(app, _)| app.as_str())
+            .collect::<Vec<_>>()
+    );
+    assert!(paired.iter().any(|(app, _)| app == "ThingEdu Desktop"));
+    service.sign_out_or_owe().await;
+    let after = service.list_paired().await.map(|p| p.len()).unwrap_or(0);
+    println!("paired after sign-out: {after}");
+    assert_eq!(after, 0);
+    service.stop().await;
+    assert!(leftover_java(&dir).is_empty(), "{:?}", leftover_java(&dir));
 }
 
 /// With the Rogo key set from the environment or the keys file, in real mode, as far as `ready`
@@ -662,4 +829,103 @@ fn leftover_java(dir: &Path) -> Vec<String> {
         })
         .map(str::to_string)
         .collect()
+}
+
+#[tokio::test]
+async fn after_every_sign_in_a_new_local_token_is_asked_with_replace_and_the_list_is_read_with_it()
+{
+    let f = fixture("ok", "test", "test");
+    f.service.start(f.config.clone()).await.unwrap();
+    until("ready", || f.service.state().state == "ready").await;
+    // Not signed in: nothing to read.
+    assert_eq!(
+        f.service.list_devices().await.unwrap_err(),
+        BridgeError::NotSignedIn
+    );
+    f.service
+        .sign_in_as("co.lan@example.com", "pw")
+        .await
+        .unwrap();
+    let list = f.service.list_devices().await.unwrap();
+    let names: Vec<_> = list.iter().map(|d| (d.name.as_str(), d.power)).collect();
+    assert_eq!(
+        names,
+        [
+            ("Den ban", "on"),
+            ("Cong tac", "off"),
+            ("Cam bien", "unknown")
+        ]
+    );
+    // A second sign-in asks for a token again (the first one is replaced).
+    f.service
+        .sign_in_as("co.lan@example.com", "pw")
+        .await
+        .unwrap();
+    assert_eq!(f.service.list_devices().await.unwrap().len(), 3);
+    let log = std::fs::read_to_string(f.config.data_dir.join("stdin.log")).unwrap();
+    assert_eq!(
+        log.lines().filter(|l| *l == "local_token").count(),
+        3,
+        "one per sign-in, plus one when asked first without a session: {log}"
+    );
+    f.service.stop().await;
+}
+
+#[tokio::test]
+async fn the_token_is_in_memory_only_never_in_state_debug_or_the_webview_types() {
+    let f = fixture("ok", "test", "test");
+    f.service.start(f.config.clone()).await.unwrap();
+    until("ready", || f.service.state().state == "ready").await;
+    f.service
+        .sign_in_as("co.lan@example.com", "pw")
+        .await
+        .unwrap();
+    f.service.list_devices().await.unwrap();
+    let state = f.service.state();
+    let device = serde_json::to_string(&f.service.list_devices().await.unwrap()).unwrap();
+    for text in [
+        format!("{state:?}"),
+        serde_json::to_string(&state).unwrap(),
+        device,
+    ] {
+        assert!(!text.contains("TKN-"), "{text}");
+    }
+    // The HTTP calls carried a bearer token, and nothing else was asked of the port.
+    let http = std::fs::read_to_string(f.config.data_dir.join("http.log")).unwrap();
+    assert!(http.lines().all(|l| l.ends_with("with-token")), "{http}");
+    assert!(http
+        .lines()
+        .all(|l| l.starts_with("/v1/devices") || l.starts_with("/v1/states")));
+    f.service.stop().await;
+}
+
+#[tokio::test]
+async fn a_service_that_is_still_signed_in_after_a_restart_gives_the_shell_a_token_when_asked() {
+    // `ready.signed_in` is true, the shell never signed in during this run: no token yet.
+    let f = fixture("other_account", "test", "test");
+    f.service.start(f.config.clone()).await.unwrap();
+    until("ready", || f.service.state().state == "ready").await;
+    assert_eq!(f.service.list_devices().await.unwrap().len(), 3);
+    f.service.stop().await;
+}
+
+#[tokio::test]
+async fn sign_out_revokes_the_shells_token_before_signing_out_and_the_list_then_fails() {
+    let f = fixture("ok", "test", "test");
+    f.service.start(f.config.clone()).await.unwrap();
+    until("ready", || f.service.state().state == "ready").await;
+    f.service
+        .sign_in_as("co.lan@example.com", "pw")
+        .await
+        .unwrap();
+    f.service.list_devices().await.unwrap();
+    f.service.sign_out_or_owe().await;
+    let log = std::fs::read_to_string(f.config.data_dir.join("stdin.log")).unwrap();
+    let order: Vec<_> = log.lines().skip_while(|l| *l != "list_paired").collect();
+    assert_eq!(order, ["list_paired", "revoke", "sign_out"], "{log}");
+    assert_eq!(
+        f.service.list_devices().await.unwrap_err(),
+        BridgeError::NotSignedIn
+    );
+    f.service.stop().await;
 }

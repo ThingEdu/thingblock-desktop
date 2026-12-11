@@ -526,3 +526,19 @@ button {
   color: var(--error);
   font-weight: 700;
 }
+
+.device-list {
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.device-list li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.device-power {
+  float: right;
+  font-weight: 600;
+}
