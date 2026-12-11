@@ -1,9 +1,12 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import { App } from '../App';
 import { called, handlers } from '../test/tauriMock';
+
+/** The dialog laid over the home screen (the home box behind it has the same labels). */
+const inDialog = () => within(screen.getByRole('dialog'));
 
 type User = ReturnType<typeof userEvent.setup>;
 
@@ -31,7 +34,7 @@ describe('B2 code from the mail', () => {
     expect(screen.getByText('Chép mã trong thư rồi dán vào đây.')).toBeInTheDocument();
     expect(screen.getByText('Không thấy thư?').closest('details')).toHaveAttribute('open');
     expect(screen.getByLabelText('Mã 6 ký tự')).toHaveFocus();
-    expect(screen.queryByLabelText('Mật khẩu')).toBeNull();
+    expect(inDialog().queryByLabelText('Mật khẩu')).toBeNull();
   });
 
   it('turns pasted text into upper case without spaces or hyphens and signs in', async () => {
@@ -45,7 +48,6 @@ describe('B2 code from the mail', () => {
     expect(called('identity_verify_email')[0].args).toEqual({
       email: 'co.lan@example.com',
       code: 'ABC123',
-      remember: false,
     });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
@@ -115,15 +117,15 @@ describe('B2 code from the mail', () => {
     await user.type(screen.getByLabelText('Mã 6 ký tự'), 'ABC123');
     await user.click(screen.getByRole('button', { name: 'Xác nhận' }));
     expect(await screen.findByText('Email đã nhập mã. Đăng nhập bằng mật khẩu của bạn.')).toBeInTheDocument();
-    expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveValue('co.lan@example.com');
-    expect(screen.getByLabelText('Mật khẩu')).toHaveFocus();
+    expect(inDialog().getByLabelText('Email hoặc mã học sinh')).toHaveValue('co.lan@example.com');
+    expect(inDialog().getByLabelText('Mật khẩu')).toHaveFocus();
   });
 
   it('"Quay lại" and "Sửa email" return to sign-in with the email kept', async () => {
     const user = await openLogin();
     await toCodeScreen(user);
     await user.click(screen.getByRole('button', { name: 'Quay lại' }));
-    expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveValue('co.lan@example.com');
+    expect(inDialog().getByLabelText('Email hoặc mã học sinh')).toHaveValue('co.lan@example.com');
   });
 });
 
@@ -152,7 +154,6 @@ describe('B3 forgot password', () => {
       email: 'co.lan@example.com',
       code: 'ABC123',
       newPassword: 'mat-khau-moi',
-      remember: false,
     });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
@@ -244,7 +245,6 @@ describe('B4 temporary student password', () => {
     await user.click(screen.getByRole('button', { name: 'Lưu mật khẩu mới' }));
     expect(called('identity_complete_password_change')[0].args).toEqual({
       newPassword: 'mat-khau-moi',
-      remember: false,
     });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
@@ -327,7 +327,7 @@ describe('B6 create an account on the web', () => {
   it('has no sign-up form and no embedded browser', async () => {
     const user = await openLogin();
     await toCreate(user);
-    expect(screen.queryByLabelText('Mật khẩu')).toBeNull();
+    expect(inDialog().queryByLabelText('Mật khẩu')).toBeNull();
     expect(document.querySelector('iframe, webview')).toBeNull();
   });
 

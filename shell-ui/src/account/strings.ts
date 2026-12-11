@@ -36,13 +36,15 @@ function common(e: IdentityError): string | null {
 export function loginError(e: IdentityError, hasAt: boolean): string {
   switch (e.code) {
     case 'invalid_credentials':
-      return hasAt ? 'Email hoặc mật khẩu chưa đúng.' : 'Tên đăng nhập hoặc mật khẩu chưa đúng.';
+      return hasAt ? 'Email hoặc mật khẩu chưa đúng.' : 'Mã học sinh hoặc mật khẩu chưa đúng.';
     case 'locked':
       return `Đăng nhập bị tạm khoá vì nhập sai nhiều lần. Thử lại sau ${minutes(e.retryAfterSec)} phút${
         hasAt ? '' : ', hoặc nhờ mentor mở khoá'
       }.`;
     case 'rate_limited':
       return `Bạn đã thử nhiều lần. Hãy chờ ${minutes(e.retryAfterSec)} phút rồi thử lại.`;
+    case 'offline':
+      return 'Chưa có mạng. Đăng nhập khi có mạng.';
     default:
       return common(e) ?? SERVICE_BUSY;
   }

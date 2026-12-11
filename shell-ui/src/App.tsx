@@ -86,7 +86,7 @@ export function App() {
     if (!signedIn) {
       pending.current = 'notebook';
       setHint(true);
-      document.getElementById('login-id')?.focus();
+      document.getElementById('home-login-id')?.focus();
       return;
     }
     void runNotebook();
@@ -101,7 +101,7 @@ export function App() {
         {showStrip && (
           <SessionStrip
             state={identityState}
-            onSignIn={() => document.getElementById('login-id')?.focus()}
+            onSignIn={() => document.getElementById('home-login-id')?.focus()}
             onDismiss={() => setStripDismissed(true)}
           />
         )}
@@ -172,6 +172,7 @@ export function App() {
                 )}
                 <LoginView
                   key="home-login"
+                  inputId="home-login-id"
                   initialLogin=""
                   onSignedIn={() => undefined}
                   onNeedCode={(email) => {

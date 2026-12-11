@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import {
   identity,
@@ -20,6 +20,8 @@ import { clock, useCall, useCountdown } from './useCall';
 
 export interface LoginProps {
   initialLogin: string;
+  /** Id of the email box, so the home screen can send the cursor there (the dialog's copy has its own). */
+  inputId?: string;
   notice?: string;
   onSignedIn: (login: string) => void;
   onNeedCode: (email: string) => void;
@@ -29,6 +31,8 @@ export interface LoginProps {
 }
 
 export function LoginView(props: LoginProps) {
+  const ownId = useId();
+  const loginId = props.inputId ?? ownId;
   const [login, setLogin] = useState(props.initialLogin);
   const [password, setPassword] = useState('');
   const [error, setError] = useState<IdentityError | null>(null);
@@ -44,7 +48,7 @@ export function LoginView(props: LoginProps) {
       // Say which box is empty and put the cursor there.
       const which = login.trim() ? 'password' : 'login';
       setMissing(which);
-      (which === 'login' ? document.getElementById('login-id') : passwordBox.current)?.focus();
+      (which === 'login' ? document.getElementById(loginId) : passwordBox.current)?.focus();
       return;
     }
     setMissing(null);
@@ -67,9 +71,9 @@ export function LoginView(props: LoginProps) {
     <form onSubmit={submit} noValidate>
       {props.notice && <Notice>{props.notice}</Notice>}
       <div className="field">
-        <label htmlFor="login-id">Email hoặc mã học sinh</label>
+        <label htmlFor={loginId}>Email hoặc mã học sinh</label>
         <input
-          id="login-id"
+          id={loginId}
           value={login}
           autoFocus={!props.initialLogin}
           autoComplete="username"
