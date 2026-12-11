@@ -1,15 +1,25 @@
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::path::BaseDirectory;
 use tauri::{Manager, WindowEvent};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
 mod confirm_dialog;
+mod device_service;
+mod identity;
+mod link_launcher;
+mod navigation;
+mod notebook;
+mod pair;
 mod project_file;
+#[cfg(target_os = "macos")]
+mod terminate_guard;
+mod windows;
 
 /// WS port the bundled `thingblock-link` sidecar listens on. Contract with the
 /// editor, which connects to `ws://localhost:<this>` — keep both sides in lockstep.
@@ -25,25 +35,65 @@ const SIDECAR_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 struct LinkSidecarState {
     child: Mutex<Option<CommandChild>>,
     exited_rx: Mutex<Option<tauri::async_runtime::Receiver<()>>>,
-    /// Set once we've started our own shutdown sequence, so the `window.close()`
-    /// it ends with isn't mistaken for a fresh user close request.
+    /// Set once the shutdown sequence has started: the exit it ends with must not be
+    /// mistaken for a fresh user request to quit.
     closing: AtomicBool,
+    /// Set while a quit is being decided (the editor may still ask about unsaved work), so the
+    /// editor window going away does not bring the home window back for a moment.
+    quitting: AtomicBool,
+    /// Automatic restarts of the sidecar since it last ran healthily (see `link_launcher`).
+    restarts_in_a_row: AtomicU32,
 }
+
+/// Everything needed to start the sidecar, kept so it can be started again if it dies.
+#[derive(Clone)]
+struct LinkLaunch {
+    resource_root: PathBuf,
+    arduino_cli: PathBuf,
+    config_dir: PathBuf,
+}
+
+const LINK_STOPPED_MESSAGE: &str = "Bộ nạp robot của ThingBlock đã dừng và không khởi động lại được. Bạn vẫn dùng được trình kéo thả, nhưng chưa nạp được cho robot. Hãy đóng ThingEdu rồi mở lại.";
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Must be first: a second copy of the app has to reach this callback before anything
+        // else starts (the sidecar owns port 3030, so two copies would fight for it).
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            windows::bring_forward(app);
+        }))
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(LinkSidecarState::default())
         .manage(project_file::ProjectFileState::default())
+        .manage(windows::CloseGuardState::default())
         .invoke_handler(tauri::generate_handler![
             project_file::pick_save_path,
             project_file::pick_open_path,
             project_file::write_project_file,
             project_file::read_project_file,
             project_file::set_window_title,
-            confirm_dialog::confirm_dialog
+            confirm_dialog::confirm_dialog,
+            windows::open_editor,
+            windows::editor_close_answer,
+            windows::editor_is_open,
+            windows::close_editor_for_sign_out,
+            identity::commands::identity_state,
+            identity::commands::identity_login,
+            identity::commands::identity_verify_email,
+            identity::commands::identity_resend_code,
+            identity::commands::identity_forgot,
+            identity::commands::identity_reset,
+            identity::commands::identity_complete_password_change,
+            identity::commands::identity_logout,
+            identity::commands::identity_cancel,
+            identity::commands::identity_open_web,
+            notebook::notebook_open,
+            identity::commands::shell_capabilities,
+            device_service::commands::devices_state,
+            device_service::commands::devices_list
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {
@@ -57,34 +107,109 @@ pub fn run() {
             // reports project-load failures through a generic alert and puts the real
             // exception on the console. Opening the inspector is opt-in via the
             // environment so support can ask for it without shipping it to every user.
+            // It opens on the home window; the editor window does the same when created.
             if std::env::var_os("THINGBLOCK_DEVTOOLS").is_some() {
-                // The window carries the config's default label; take whichever one
-                // exists rather than hard-coding it.
-                if let Some(window) = app.webview_windows().values().next() {
+                if let Some(window) = app.get_webview_window(windows::HOME) {
                     window.open_devtools();
                 }
             }
+            if let Some(home) = app.get_webview_window(windows::HOME) {
+                let _ = home.set_title(windows::home_title());
+            }
+            windows::install_menu(app.handle())?;
+            #[cfg(target_os = "macos")]
+            terminate_guard::install(app.handle());
+            identity::commands::install(app.handle(), &app.path().app_data_dir()?);
+            device_service::commands::install(
+                app.handle(),
+                &app.path().app_data_dir()?,
+                option_env!("THINGEDU_API_BASE"),
+            );
             spawn_link_sidecar(app.handle())?;
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                let state = window.state::<LinkSidecarState>();
-                if state.closing.swap(true, Ordering::SeqCst) {
-                    // This is the close we triggered ourselves after stopping the
-                    // sidecar; let it proceed instead of looping.
-                    return;
+            let app = window.app_handle();
+            match (window.label(), event) {
+                (windows::EDITOR, WindowEvent::CloseRequested { api, .. }) => {
+                    // The editor's own unsaved-work guard decides; see `windows`.
+                    api.prevent_close();
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        windows::close_editor_with_guard(&app).await;
+                    });
                 }
-                api.prevent_close();
-                let window = window.clone();
-                tauri::async_runtime::spawn(async move {
-                    stop_link_sidecar(&window.state::<LinkSidecarState>()).await;
-                    let _ = window.close();
-                });
+                (windows::EDITOR, WindowEvent::Destroyed) => {
+                    windows::announce_editor_open(app, false);
+                    if !app
+                        .state::<LinkSidecarState>()
+                        .quitting
+                        .load(Ordering::SeqCst)
+                    {
+                        windows::show_home(app);
+                    }
+                }
+                (windows::HOME, WindowEvent::CloseRequested { api, .. }) => {
+                    // Home is the app's main window: closing it ends the app.
+                    api.prevent_close();
+                    request_quit(app);
+                }
+                _ => {}
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| match event {
+            tauri::RunEvent::ExitRequested { api, .. } => {
+                if !app
+                    .state::<LinkSidecarState>()
+                    .closing
+                    .load(Ordering::SeqCst)
+                {
+                    // Cmd+Q, menu Quit, last window closed: stop the sidecar first.
+                    api.prevent_exit();
+                    request_quit(app);
+                }
+            }
+            // Whatever ended the app without going through `request_quit` (Dock > Quit, log out,
+            // restart): the sidecar must not outlive it.
+            tauri::RunEvent::Exit => {
+                let state = app.state::<LinkSidecarState>();
+                state.closing.store(true, Ordering::SeqCst);
+                tauri::async_runtime::block_on(stop_link_sidecar(&state));
+                device_service::commands::stop_blocking(app);
+            }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => windows::bring_forward(app),
+            _ => {}
+        });
+}
+
+/// Quit the app: let the editor ask about unsaved work, then stop the sidecar and exit.
+pub(crate) fn request_quit(app: &tauri::AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if quit_sequence(&app).await {
+            app.exit(0);
+        }
+    });
+}
+
+/// The steps shared by every way of quitting: let the editor ask about unsaved work, then stop
+/// the sidecar. `false` means the user chose to stay (or a quit is already under way); the app
+/// then keeps running and nothing has been stopped.
+pub(crate) async fn quit_sequence(app: &tauri::AppHandle) -> bool {
+    let state = app.state::<LinkSidecarState>();
+    state.quitting.store(true, Ordering::SeqCst);
+    if !windows::close_editor_with_guard(app).await {
+        state.quitting.store(false, Ordering::SeqCst);
+        return false;
+    }
+    if state.closing.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    stop_link_sidecar(&state).await;
+    true
 }
 
 /// Request the sidecar to shut down gracefully (see `watch_stdin_for_shutdown` on
@@ -194,7 +319,12 @@ fn spawn_link_sidecar(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::
         {
             return;
         }
-        if let Err(e) = start_link_sidecar(&app, &resource_root, &arduino_cli, &config_dir) {
+        let launch = LinkLaunch {
+            resource_root,
+            arduino_cli,
+            config_dir,
+        };
+        if let Err(e) = start_link_sidecar(&app, &launch) {
             log::error!("failed to start thingblock-link: {e}");
         }
     });
@@ -205,24 +335,21 @@ fn spawn_link_sidecar(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::
 /// Spawn the sidecar process and wire its lifecycle into `LinkSidecarState`.
 fn start_link_sidecar(
     app: &tauri::AppHandle,
-    resource_root: &Path,
-    arduino_cli: &Path,
-    config_dir: &Path,
+    launch: &LinkLaunch,
 ) -> Result<(), tauri_plugin_shell::Error> {
-    let (mut rx, child) = app
-        .shell()
-        .sidecar("thingblock-link")?
+    let (mut rx, child) = link_command(app, &launch.config_dir)?
         .args([
             "--port",
             &LINK_WS_PORT.to_string(),
             "--resource-root",
-            &resource_root.to_string_lossy(),
+            &launch.resource_root.to_string_lossy(),
             "--arduino-cli",
-            &arduino_cli.to_string_lossy(),
+            &launch.arduino_cli.to_string_lossy(),
             "--config-dir",
-            &config_dir.to_string_lossy(),
+            &launch.config_dir.to_string_lossy(),
         ])
         .spawn()?;
+    let started = Instant::now();
 
     let (exited_tx, exited_rx) = tauri::async_runtime::channel::<()>(1);
     let state = app.state::<LinkSidecarState>();
@@ -230,6 +357,7 @@ fn start_link_sidecar(
     state.exited_rx.lock().unwrap().replace(exited_rx);
 
     let app = app.clone();
+    let launch = launch.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(event) = rx.recv().await {
             match event {
@@ -247,6 +375,9 @@ fn start_link_sidecar(
                         log::error!("[thingblock-link] exited unexpectedly: {payload:?}");
                     }
                     let _ = exited_tx.send(()).await;
+                    if !state.closing.load(Ordering::SeqCst) {
+                        recover_link(&app, &launch, started.elapsed());
+                    }
                     break;
                 }
                 _ => {}
@@ -255,6 +386,59 @@ fn start_link_sidecar(
     });
 
     Ok(())
+}
+
+/// The command that starts the sidecar. On macOS it goes through a symlink outside the app
+/// bundle so LaunchServices does not take the helper for a second copy of the app (see
+/// `link_launcher`); if that link cannot be made the bundled binary is used as it is.
+fn link_command(
+    app: &tauri::AppHandle,
+    config_dir: &Path,
+) -> Result<tauri_plugin_shell::process::Command, tauri_plugin_shell::Error> {
+    #[cfg(target_os = "macos")]
+    {
+        let real = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|dir| dir.join("thingblock-link")));
+        if let Some(real) = real {
+            match link_launcher::outside_bundle(&real, config_dir) {
+                Ok(path) => return Ok(app.shell().command(path)),
+                Err(e) => {
+                    log::warn!("could not start thingblock-link from outside the bundle: {e}")
+                }
+            }
+        }
+    }
+    let _ = config_dir;
+    app.shell().sidecar("thingblock-link")
+}
+
+/// The sidecar died while the app is running. Start it once more; if it keeps dying, say so
+/// rather than leave a window that looks fine but cannot flash anything.
+fn recover_link(app: &tauri::AppHandle, launch: &LinkLaunch, ran_for: Duration) {
+    let state = app.state::<LinkSidecarState>();
+    if ran_for >= link_launcher::HEALTHY_RUN {
+        state.restarts_in_a_row.store(0, Ordering::SeqCst);
+    }
+    let before = state.restarts_in_a_row.fetch_add(1, Ordering::SeqCst);
+    match link_launcher::recovery(before) {
+        link_launcher::Recovery::Restart => {
+            log::warn!("restarting thingblock-link");
+            if let Err(e) = start_link_sidecar(app, launch) {
+                log::error!("failed to restart thingblock-link: {e}");
+                tell_user_link_stopped(app);
+            }
+        }
+        link_launcher::Recovery::TellUser => tell_user_link_stopped(app),
+    }
+}
+
+fn tell_user_link_stopped(app: &tauri::AppHandle) {
+    app.dialog()
+        .message(LINK_STOPPED_MESSAGE)
+        .title("ThingEdu")
+        .kind(MessageDialogKind::Error)
+        .show(|_| {});
 }
 
 /// Materialize the writable arduino config dir from the bundled seed. The yaml

@@ -1,0 +1,1060 @@
+//! The ThingEdges device service as a child process (T-380).
+//!
+//! The service is a separate program (own runtime, closed Rogo SDK) that the shell starts with
+//! `--control stdio`, talks to in JSON lines and stops by closing its stdin. It is a separate
+//! process that only exchanges data with the shell, never linked into it. Rules kept here:
+//! - the profile in `ready` must be the one this build expects (`test` build: `test`, `release`
+//!   build: `release`); anything else stops the service and the Devices tile stays hidden;
+//! - Rogo keys travel only in the child's environment, never on the command line, never logged;
+//! - a password is written to the service only at the moment the person types it and is wiped
+//!   after the write; it is never stored;
+//! - nothing outlives the app: stdin is closed, the exit awaited for `stop_wait` (10 s), then
+//!   SIGTERM, 3 s, then SIGKILL; if the shell dies the service sees EOF on its stdin and stops by itself;
+//! - no raw stdin or stdout line is ever logged.
+
+pub mod bridge;
+pub mod commands;
+pub mod manifest;
+pub mod protocol;
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::{mpsc, oneshot, watch, Mutex as AsyncMutex};
+use zeroize::Zeroizing;
+
+use protocol::{Event, Ready};
+
+use bridge::Device;
+
+/// Where the service's executable sits inside its package.
+pub const EXECUTABLE: &str = "bin/thingedges-device-service";
+
+#[derive(Debug, Clone)]
+pub struct Timing {
+    /// How long to wait for `ready` (the service's own limit is 45 s; contract section 9: 60 s).
+    pub ready_wait: Duration,
+    /// How long to wait for the service to exit after its stdin was closed. The service waits up
+    /// to 6 s for a running `sign_out`, so less than 8 s would cut it short.
+    pub stop_wait: Duration,
+    /// How long to wait after SIGTERM, before SIGKILL.
+    pub term_wait: Duration,
+    /// How long to wait after SIGKILL.
+    pub kill_wait: Duration,
+    /// After the service says another one runs on its data dir (exit 11): wait this long, then
+    /// start once more. That only happens while an orphan is shutting itself down.
+    pub retry_wait: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            ready_wait: Duration::from_secs(60),
+            stop_wait: Duration::from_secs(10),
+            term_wait: Duration::from_secs(3),
+            kill_wait: Duration::from_secs(3),
+            retry_wait: Duration::from_secs(10),
+        }
+    }
+}
+
+/// The Rogo partner key set, in memory only.
+#[derive(Clone)]
+pub struct Keys {
+    pub app_id: Zeroizing<String>,
+    pub app_secret: Zeroizing<String>,
+}
+
+impl std::fmt::Debug for Keys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Keys(<redacted>)")
+    }
+}
+
+impl Keys {
+    /// From the shell's own environment first, then from an untracked file the person or the
+    /// installer put in the app data dir (`KEY=VALUE` lines; `#` comments). Never from the repo.
+    pub fn load(env: &dyn Fn(&str) -> Option<String>, file: Option<&Path>) -> Option<Self> {
+        let pick = |values: &HashMap<String, String>, names: &[&str]| {
+            names
+                .iter()
+                .find_map(|n| values.get(*n).filter(|v| !v.is_empty()).cloned())
+        };
+        let mut values: HashMap<String, String> = HashMap::new();
+        for name in ["THINGEDGES_APP_ID", "THINGEDGES_APP_SECRET"] {
+            if let Some(v) = env(name) {
+                values.insert(name.into(), v);
+            }
+        }
+        if values.len() < 2 {
+            if let Some(text) = file
+                .filter(|p| keys_file_is_private(p))
+                .and_then(|p| std::fs::read_to_string(p).ok())
+            {
+                for line in text.lines() {
+                    let line = line.trim();
+                    if line.starts_with('#') {
+                        continue;
+                    }
+                    if let Some((k, v)) = line.split_once('=') {
+                        let v = v.trim().trim_matches(|c| c == '"' || c == '\'');
+                        values
+                            .entry(k.trim().to_string())
+                            .or_insert_with(|| v.to_string());
+                    }
+                }
+            }
+        }
+        let id = pick(&values, &["THINGEDGES_APP_ID", "APP_ID", "APP_KEY"])?;
+        let secret = pick(&values, &["THINGEDGES_APP_SECRET", "APP_SECRET"])?;
+        Some(Self {
+            app_id: Zeroizing::new(id),
+            app_secret: Zeroizing::new(secret),
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// File holding the `sub` the service is signed in as (0600); see `DeviceService::account_marker`.
+    pub account_marker: Option<PathBuf>,
+    /// The package folder (the one holding `MANIFEST.sha256`).
+    pub package_dir: PathBuf,
+    pub executable: PathBuf,
+    pub data_dir: PathBuf,
+    /// The profile this build must be paired with: `test` or `release`.
+    pub expected_profile: &'static str,
+    /// Only for the test pair: the ThingEdu API the TEST artifact is pointed at.
+    pub thingedu_url: Option<String>,
+    pub keys: Option<Keys>,
+    /// Fake devices and account, no network (debug builds only).
+    pub demo: bool,
+}
+
+impl Config {
+    /// The command line: no secret ever goes here.
+    pub fn args(&self) -> Vec<String> {
+        let mut args = vec![
+            "--control".into(),
+            "stdio".into(),
+            "--data-dir".into(),
+            self.data_dir.display().to_string(),
+        ];
+        if self.demo {
+            args.push("--demo".into());
+        }
+        if let Some(url) = &self.thingedu_url {
+            args.push("--thingedu-url".into());
+            args.push(url.clone());
+        }
+        args
+    }
+
+    /// The child's environment additions: the key set, and the production Rogo server.
+    pub fn env(&self) -> Vec<(&'static str, Zeroizing<String>)> {
+        let mut env = Vec::new();
+        if let (false, Some(keys)) = (self.demo, &self.keys) {
+            env.push(("THINGEDGES_APP_ID", keys.app_id.clone()));
+            env.push(("THINGEDGES_APP_SECRET", keys.app_secret.clone()));
+            env.push(("THINGEDGES_PRODUCTION", Zeroizing::new("true".into())));
+        }
+        env
+    }
+}
+
+/// What the home screen may know. Never a token, a code, a password or a key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicState {
+    /// `absent` (no package or no keys), `starting`, `ready`, `mismatch`, `failed`, `stopped`.
+    pub state: &'static str,
+    /// Why it is not ready: `no_package`, `no_keys`, `unsupported`, a service error code, ...
+    pub reason: Option<String>,
+    pub signed_in: bool,
+    /// `none`, `opening`, `active` or `error`.
+    pub thingedu_state: String,
+    pub profile: Option<String>,
+}
+
+impl PublicState {
+    pub fn absent(reason: &str) -> Self {
+        Self {
+            state: "absent",
+            reason: Some(reason.into()),
+            signed_in: false,
+            thingedu_state: "none".into(),
+            profile: None,
+        }
+    }
+
+    /// The Devices tile exists only for a service that is up with the profile this build expects.
+    pub fn tile_visible(&self) -> bool {
+        self.state == "ready"
+    }
+}
+
+pub trait Notify: Send + Sync {
+    fn changed(&self, state: &PublicState);
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CallError {
+    /// No running service.
+    NotRunning,
+    Timeout,
+    /// The service ended while the call was waiting.
+    Closed,
+}
+
+/// The shell's own token for the service's local HTTP port (`local_token`). Memory only.
+#[derive(Default)]
+struct Bridge {
+    token: Option<Zeroizing<String>>,
+    /// The service's handle of the entry (for `revoke`).
+    paired_id: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum BridgeError {
+    NotReady,
+    /// Nobody is signed in to the service (`not_signed_in`, `no_location`, HTTP 503).
+    NotSignedIn,
+    /// The service answered something that is not what the contract says.
+    Http,
+}
+
+struct Inner {
+    bridge: Mutex<Bridge>,
+    http: reqwest::Client,
+    state: Mutex<PublicState>,
+    port: Mutex<Option<u16>>,
+    stdin: AsyncMutex<Option<ChildStdin>>,
+    pending: Mutex<HashMap<u64, oneshot::Sender<Value>>>,
+    next_req: AtomicU64,
+    stopping: AtomicBool,
+    exited: watch::Sender<bool>,
+    kill: Mutex<Option<mpsc::UnboundedSender<()>>>,
+    pid: Mutex<Option<u32>>,
+    /// Bumped by every `start`: what an older child's tasks report no longer counts.
+    generation: AtomicU64,
+    /// One request for a local token at a time.
+    token_gate: AsyncMutex<()>,
+    /// Where the account marker lives (see `account_marker`).
+    marker_path: Mutex<Option<PathBuf>>,
+    /// A sign-out the service still owes (the shell signed out before the service was ready).
+    owed_signout: AtomicBool,
+    /// The config of the running start, for the one restart after `already_running`.
+    config: Mutex<Option<Config>>,
+    retried: AtomicBool,
+    /// Every child this shell started, and those it told to stop.
+    children: Mutex<HashSet<u32>>,
+    told_to_stop: Mutex<HashSet<u32>>,
+    notify: Arc<dyn Notify>,
+    timing: Timing,
+}
+
+#[derive(Clone)]
+pub struct DeviceService {
+    inner: Arc<Inner>,
+}
+
+impl DeviceService {
+    pub fn new(notify: Arc<dyn Notify>, timing: Timing) -> Self {
+        let (exited, _) = watch::channel(true);
+        Self {
+            inner: Arc::new(Inner {
+                bridge: Mutex::new(Bridge::default()),
+                http: reqwest::Client::builder()
+                    .no_proxy()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .timeout(Duration::from_secs(15))
+                    .build()
+                    .expect("a plain client builds"),
+                state: Mutex::new(PublicState::absent("not_started")),
+                port: Mutex::new(None),
+                stdin: AsyncMutex::new(None),
+                pending: Mutex::new(HashMap::new()),
+                next_req: AtomicU64::new(1),
+                stopping: AtomicBool::new(false),
+                exited,
+                kill: Mutex::new(None),
+                pid: Mutex::new(None),
+                generation: AtomicU64::new(0),
+                token_gate: AsyncMutex::new(()),
+                marker_path: Mutex::new(None),
+                owed_signout: AtomicBool::new(false),
+                config: Mutex::new(None),
+                retried: AtomicBool::new(false),
+                children: Mutex::new(HashSet::new()),
+                told_to_stop: Mutex::new(HashSet::new()),
+                notify,
+                timing,
+            }),
+        }
+    }
+
+    pub fn state(&self) -> PublicState {
+        self.inner.state.lock().unwrap().clone()
+    }
+
+    /// Port of the service's local HTTP API, once ready.
+    #[allow(dead_code)] // the read-only device list (T-381) calls it
+    pub fn port(&self) -> Option<u16> {
+        *self.inner.port.lock().unwrap()
+    }
+
+    fn set(&self, change: impl FnOnce(&mut PublicState)) {
+        let snapshot = {
+            let mut state = self.inner.state.lock().unwrap();
+            let before = state.clone();
+            change(&mut state);
+            (*state != before).then(|| state.clone())
+        };
+        if let Some(snapshot) = snapshot {
+            self.inner.notify.changed(&snapshot);
+        }
+    }
+
+    /// Record that there is nothing to start (no package, no keys, a platform without one).
+    pub fn mark_absent(&self, reason: &str) {
+        self.set(|s| *s = PublicState::absent(reason));
+    }
+
+    /// Start the service. Returns once the process is spawned; readiness comes through `state`.
+    pub async fn start(&self, config: Config) -> std::io::Result<()> {
+        self.inner.stopping.store(false, Ordering::SeqCst);
+        let mut command = Command::new(&config.executable);
+        command
+            .args(config.args())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            // Last line of defence: if the shell is dropped without `stop`, the child is killed.
+            .kill_on_drop(true);
+        // A stale key set in the shell's own environment must not leak into a demo run, and the
+        // names below are always set by us.
+        for name in [
+            "THINGEDGES_APP_ID",
+            "THINGEDGES_APP_SECRET",
+            "THINGEDGES_PRODUCTION",
+        ] {
+            command.env_remove(name);
+        }
+        for (name, value) in config.env() {
+            command.env(name, value.as_str());
+        }
+        ensure_private_dir(&config.data_dir)?;
+        let mut child: Child = command.spawn()?;
+        *self.inner.pid.lock().unwrap() = child.id();
+        if let Some(pid) = child.id() {
+            self.inner.children.lock().unwrap().insert(pid);
+        }
+        *self.inner.config.lock().unwrap() = Some(config.clone());
+        *self.inner.marker_path.lock().unwrap() = config.account_marker.clone();
+        let generation = self.inner.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let current =
+            move |this: &DeviceService| this.inner.generation.load(Ordering::SeqCst) == generation;
+        let child_pid = child.id();
+        let stdin = child.stdin.take().expect("stdin was piped");
+        let stdout = child.stdout.take().expect("stdout was piped");
+        let stderr = child.stderr.take().expect("stderr was piped");
+        *self.inner.stdin.lock().await = Some(stdin);
+        self.inner.exited.send_replace(false);
+        self.set(|s| {
+            *s = PublicState {
+                state: "starting",
+                reason: None,
+                signed_in: false,
+                thingedu_state: "none".into(),
+                profile: None,
+            }
+        });
+
+        // Owner of the child: waits for its exit, or kills it when asked.
+        let (kill_tx, mut kill_rx) = mpsc::unbounded_channel::<()>();
+        *self.inner.kill.lock().unwrap() = Some(kill_tx);
+        let this = self.clone();
+        tokio::spawn(async move {
+            let status = tokio::select! {
+                status = child.wait() => status,
+                _ = kill_rx.recv() => {
+                    let _ = child.start_kill();
+                    child.wait().await
+                }
+            };
+            log::info!("device service exited: {status:?}");
+            // A reaped pid can be handed out again: it is nobody's "own child" any more.
+            if let Some(pid) = child_pid {
+                this.inner.children.lock().unwrap().remove(&pid);
+                this.inner.told_to_stop.lock().unwrap().remove(&pid);
+            }
+            if current(&this) {
+                this.inner.exited.send_replace(true);
+                this.ended();
+            }
+        });
+
+        // stderr is for humans: the service never writes secrets there, but it is kept out of the log
+        // at info level anyway (request lines carry device ids).
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                log::debug!("device service: {line}");
+            }
+        });
+
+        let this = self.clone();
+        let expected = config.expected_profile;
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if let Some(event) = protocol::parse_line(&line) {
+                    if current(&this) {
+                        this.on_event(event, expected).await;
+                    }
+                }
+            }
+            if current(&this) {
+                this.ended();
+            }
+        });
+
+        // `ready` must come in time.
+        let this = self.clone();
+        let wait = self.inner.timing.ready_wait;
+        tokio::spawn(async move {
+            tokio::time::sleep(wait).await;
+            if current(&this) && this.state().state == "starting" && !*this.inner.exited.borrow() {
+                log::warn!("device service gave no ready line in {wait:?}");
+                this.set(|s| {
+                    s.state = "failed";
+                    s.reason = Some("ready_timeout".into());
+                });
+                this.stop().await;
+            }
+        });
+        Ok(())
+    }
+
+    async fn on_event(&self, event: Event, expected: &'static str) {
+        match event {
+            Event::Ready(Ready {
+                port,
+                profile,
+                signed_in,
+                thingedu_state,
+                ..
+            }) => {
+                if profile != expected {
+                    // A production shell must treat "test" as fatal, and the reverse: the pairs
+                    // never mix (a hand-off code of one API means nothing to the other Notebook).
+                    log::error!("device service profile is {profile}, this build expects {expected}: stopping it");
+                    self.set(|s| {
+                        s.state = "mismatch";
+                        s.reason = Some(format!("profile_{profile}"));
+                        s.profile = Some(profile.clone());
+                    });
+                    let this = self.clone();
+                    tokio::spawn(async move { this.stop().await });
+                    return;
+                }
+                *self.inner.port.lock().unwrap() = Some(port);
+                self.inner.retried.store(false, Ordering::SeqCst);
+                if self.inner.owed_signout.swap(false, Ordering::SeqCst) {
+                    // The shell signed out while the service was still starting: whoever it
+                    // had signed in must not stay signed in.
+                    let this = self.clone();
+                    tokio::spawn(async move {
+                        let _ = this.sign_out().await;
+                    });
+                }
+                self.set(|s| {
+                    s.state = "ready";
+                    s.reason = None;
+                    s.signed_in = signed_in;
+                    s.thingedu_state = thingedu_state;
+                    s.profile = Some(profile);
+                });
+            }
+            Event::Reply {
+                req: Some(req),
+                body,
+                ..
+            } => {
+                if let Some(sender) = self.inner.pending.lock().unwrap().remove(&req) {
+                    let _ = sender.send(body.clone());
+                }
+                if let Some(signed_in) = body.get("signed_in").and_then(Value::as_bool) {
+                    self.set(|s| s.signed_in = signed_in);
+                }
+                if let Some(state) = body.pointer("/thingedu/state").and_then(Value::as_str) {
+                    let state = state.to_string();
+                    self.set(|s| s.thingedu_state = state);
+                }
+            }
+            Event::Status(body) => {
+                if let Some(state) = body.pointer("/thingedu/state").and_then(Value::as_str) {
+                    let state = state.to_string();
+                    self.set(|s| s.thingedu_state = state);
+                }
+                if let Some(signed_in) = body.get("signed_in").and_then(Value::as_bool) {
+                    self.set(|s| s.signed_in = signed_in);
+                }
+            }
+            Event::Error { code } if self.state().state == "starting" => {
+                let code = code.unwrap_or_else(|| "error".into());
+                self.set(|s| {
+                    s.state = "failed";
+                    s.reason = Some(code.to_lowercase());
+                });
+            }
+            Event::AlreadyRunning { pid } => self.on_already_running(pid),
+            _ => {}
+        }
+    }
+
+    /// Ask the service for a token for the shell itself (`local_token`, stdio only, no pairing
+    /// window). `replace:true` removes every earlier entry of this app, also the dormant one of
+    /// another account. The token appears in exactly one reply line and goes into memory only.
+    pub async fn issue_token(&self) -> Result<(), BridgeError> {
+        let _one_at_a_time = self.inner.token_gate.lock().await;
+        self.issue_token_locked().await
+    }
+
+    /// A token, asked for only when there is none: callers that arrive together share one request
+    /// (a second `replace:true` would kill the token the first one just got).
+    async fn ensure_token(&self) -> Result<Zeroizing<String>, BridgeError> {
+        let _one_at_a_time = self.inner.token_gate.lock().await;
+        if let Some(token) = self.inner.bridge.lock().unwrap().token.clone() {
+            return Ok(token);
+        }
+        self.issue_token_locked().await?;
+        self.inner
+            .bridge
+            .lock()
+            .unwrap()
+            .token
+            .clone()
+            .ok_or(BridgeError::Http)
+    }
+
+    async fn issue_token_locked(&self) -> Result<(), BridgeError> {
+        let reply = self
+            .request(
+                |req| {
+                    Zeroizing::new(protocol::command_line(
+                        "local_token",
+                        req,
+                        json!({"app": bridge::APP_NAME, "replace": true}),
+                    ))
+                },
+                Duration::from_secs(5),
+            )
+            .await
+            .map_err(|e| match e {
+                CallError::NotRunning => BridgeError::NotReady,
+                _ => BridgeError::Http,
+            })?;
+        if reply.get("ok").and_then(Value::as_bool) != Some(true) {
+            return Err(match protocol::error_of(&reply) {
+                Some("not_signed_in" | "no_location") => BridgeError::NotSignedIn,
+                _ => BridgeError::Http,
+            });
+        }
+        let token = reply
+            .get("token")
+            .and_then(Value::as_str)
+            .map(|t| Zeroizing::new(t.to_string()))
+            .ok_or(BridgeError::Http)?;
+        let paired_id = reply
+            .get("paired_id")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let mut bridge = self.inner.bridge.lock().unwrap();
+        bridge.token = Some(token);
+        bridge.paired_id = paired_id;
+        Ok(())
+    }
+
+    /// `(app, id)` of every paired client of the signed-in account.
+    async fn list_paired(&self) -> Result<Vec<(String, String)>, CallError> {
+        let reply = self
+            .request(
+                |req| Zeroizing::new(protocol::command_line("list_paired", req, json!({}))),
+                Duration::from_secs(5),
+            )
+            .await?;
+        Ok(reply
+            .get("paired")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|p| {
+                        Some((
+                            p.get("app")?.as_str()?.to_string(),
+                            p.get("id")?.as_str()?.to_string(),
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    /// Revoke the entries named `ThingEdu Desktop*` (this app's own pairings, never anyone
+    /// else's). With `forget_token` the shell's token goes too.
+    async fn revoke_entries(&self, forget_token: bool) {
+        if forget_token {
+            let mut bridge = self.inner.bridge.lock().unwrap();
+            bridge.token = None;
+            bridge.paired_id = None;
+        }
+        let Ok(paired) = self.list_paired().await else {
+            return;
+        };
+        for (app, id) in paired {
+            if app.starts_with(bridge::APP_PREFIX) {
+                let _ = self
+                    .request(
+                        |req| {
+                            Zeroizing::new(protocol::command_line("revoke", req, json!({"id": id})))
+                        },
+                        Duration::from_secs(5),
+                    )
+                    .await;
+            }
+        }
+    }
+
+    /// The device list (read-only): `GET /v1/devices` and `GET /v1/states` with the shell's own
+    /// token. It asks for a token when it has none (after a restart the service may still be
+    /// signed in, the shell's token is gone), and once more when the token was refused.
+    pub async fn list_devices(&self) -> Result<Vec<Device>, BridgeError> {
+        if self.state().state != "ready" {
+            return Err(BridgeError::NotReady);
+        }
+        for attempt in 0..2 {
+            let token = self.ensure_token().await?;
+            let port = self.port().ok_or(BridgeError::NotReady)?;
+            let get = |path: &'static str| {
+                let request = self
+                    .inner
+                    .http
+                    .get(format!("http://127.0.0.1:{port}{path}"))
+                    .bearer_auth(token.as_str());
+                async move { request.send().await }
+            };
+            let (devices, states) = (get("/v1/devices").await, get("/v1/states").await);
+            let (Ok(devices), Ok(states)) = (devices, states) else {
+                return Err(BridgeError::Http);
+            };
+            if devices.status().as_u16() == 401 && attempt == 0 {
+                // The token is not valid for the account that is signed in now: ask for a new one
+                // (unless somebody else already replaced it).
+                let mut bridge = self.inner.bridge.lock().unwrap();
+                if bridge
+                    .token
+                    .as_ref()
+                    .is_some_and(|t| t.as_str() == token.as_str())
+                {
+                    bridge.token = None;
+                }
+                continue;
+            }
+            return match (devices.status().as_u16(), states.status().as_u16()) {
+                (200, 200) => {
+                    let devices: Value = devices.json().await.map_err(|_| BridgeError::Http)?;
+                    let states: Value = states.json().await.map_err(|_| BridgeError::Http)?;
+                    Ok(bridge::join(&devices, &states))
+                }
+                (503, _) | (_, 503) => Err(BridgeError::NotSignedIn),
+                _ => Err(BridgeError::Http),
+            };
+        }
+        Err(BridgeError::Http)
+    }
+
+    /// Exit 11: a live process holds the data dir. If it is this shell's own previous child, wait
+    /// until it is gone (at most `retry_wait`; SIGKILL at the limit only if this shell told it to
+    /// stop) and start ONCE more. A second 11, or a pid that is not ours: no loop, no kill; the
+    /// screen says the service is already running (pid N).
+    fn on_already_running(&self, pid: Option<u32>) {
+        let own = pid.is_some_and(|p| self.inner.children.lock().unwrap().contains(&p));
+        self.set(|s| {
+            s.state = "failed";
+            s.reason = Some(match pid {
+                Some(p) => format!("already_running_{p}"),
+                None => "already_running".into(),
+            });
+        });
+        let first_time = !self.inner.retried.swap(true, Ordering::SeqCst);
+        // Own previous child or an orphan of an earlier run of the app that is shutting itself down:
+        // wait for that pid to go, start once. Only the shell's own child, and only after the
+        // shell told it to stop, is ever killed.
+        if let (Some(pid), true) = (pid, first_time) {
+            self.clone().start_after_exit_of(pid, own);
+        }
+    }
+
+    /// A plain function (not `async`) so that `start` and `on_event` do not contain each other's
+    /// futures.
+    fn start_after_exit_of(self, pid: u32, own: bool) {
+        tokio::spawn(async move {
+            let limit = tokio::time::Instant::now() + self.inner.timing.retry_wait;
+            while process_alive(pid) && tokio::time::Instant::now() < limit {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            if process_alive(pid) {
+                if own && self.inner.told_to_stop.lock().unwrap().contains(&pid) {
+                    log::warn!("the previous device service did not exit in time; killing it");
+                    kill_hard(pid);
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                } else {
+                    return; // not ours to kill: the failure stays on screen
+                }
+            }
+            let config = self.inner.config.lock().unwrap().clone();
+            if let (Some(config), false) = (config, self.inner.stopping.load(Ordering::SeqCst)) {
+                if let Err(e) = self.start(config).await {
+                    log::warn!("second start of the device service failed: {e}");
+                }
+            }
+        });
+    }
+
+    /// The process is gone or its stdout ended: whatever was waiting is released.
+    fn ended(&self) {
+        self.inner.pending.lock().unwrap().clear();
+        *self.inner.port.lock().unwrap() = None;
+        *self.inner.bridge.lock().unwrap() = Bridge::default();
+        self.set(|s| {
+            if s.state == "ready" || s.state == "starting" {
+                s.state = if self.inner.stopping.load(Ordering::SeqCst) {
+                    "stopped"
+                } else {
+                    "failed"
+                };
+                if s.state == "failed" {
+                    s.reason = Some("exited".into());
+                }
+            } else if s.state == "mismatch" || s.state == "failed" {
+                // keep the reason
+            }
+            s.signed_in = false;
+            s.thingedu_state = "none".into();
+        });
+    }
+
+    /// One command with a `req`, answered by its reply.
+    pub async fn request(
+        &self,
+        line_for: impl FnOnce(u64) -> Zeroizing<String>,
+        timeout: Duration,
+    ) -> Result<Value, CallError> {
+        let req = self.inner.next_req.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        self.inner.pending.lock().unwrap().insert(req, tx);
+        {
+            let mut stdin = self.inner.stdin.lock().await;
+            let Some(stdin) = stdin.as_mut() else {
+                self.inner.pending.lock().unwrap().remove(&req);
+                return Err(CallError::NotRunning);
+            };
+            let line = line_for(req);
+            if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+                self.inner.pending.lock().unwrap().remove(&req);
+                return Err(CallError::Closed);
+            }
+        }
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(body)) => Ok(body),
+            Ok(Err(_)) => Err(CallError::Closed),
+            Err(_) => {
+                self.inner.pending.lock().unwrap().remove(&req);
+                Err(CallError::Timeout)
+            }
+        }
+    }
+
+    /// Hand the typed email and password to the service, once, now. The line holding the password
+    /// is wiped after it is written; the shell never keeps the password.
+    pub async fn sign_in(&self, email: &str, password: &str) -> Result<Value, CallError> {
+        #[derive(Serialize)]
+        struct SignIn<'a> {
+            cmd: &'static str,
+            req: u64,
+            email: &'a str,
+            password: &'a str,
+        }
+        self.request(
+            |req| {
+                let mut line = serde_json::to_string(&SignIn {
+                    cmd: "sign_in",
+                    req,
+                    email,
+                    password,
+                })
+                .expect("strings serialize");
+                line.push('\n');
+                Zeroizing::new(line)
+            },
+            Duration::from_secs(100),
+        )
+        .await
+    }
+
+    /// Sign out of the service and wait for its reply (at most 12 s; `pending` is a valid answer).
+    pub async fn sign_out(&self) -> Result<Value, CallError> {
+        let reply = self
+            .request(
+                |req| Zeroizing::new(protocol::command_line("sign_out", req, json!({}))),
+                Duration::from_secs(12),
+            )
+            .await?;
+        if reply.get("ok").and_then(Value::as_bool) == Some(true)
+            && reply.get("signed_in").and_then(Value::as_bool) == Some(false)
+        {
+            self.clear_marker();
+        }
+        Ok(reply)
+    }
+
+    /// The `sub` of the shell account the service is signed in as, or `None`. Written after the
+    /// password was handed over, removed after a confirmed sign-out. A service that reports
+    /// `signed_in` while this is missing or is not the shell's own `sub` is signed out.
+    pub fn account_marker(&self) -> Option<String> {
+        let path = self.inner.marker_path.lock().unwrap().clone()?;
+        let text = std::fs::read_to_string(path).ok()?;
+        Some(text.trim().to_string()).filter(|t| !t.is_empty())
+    }
+
+    fn write_marker(&self, sub: &str) {
+        let Some(path) = self.inner.marker_path.lock().unwrap().clone() else {
+            return;
+        };
+        let tmp = path.with_extension("tmp");
+        let _ = std::fs::remove_file(&tmp);
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let written = options
+            .open(&tmp)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, sub.as_bytes()))
+            .and_then(|()| std::fs::rename(&tmp, &path));
+        if let Err(e) = written {
+            log::warn!("could not write the device service account marker: {e}");
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+
+    fn clear_marker(&self) {
+        if let Some(path) = self.inner.marker_path.lock().unwrap().clone() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// The shell has no session: the service must not stay signed in as anyone. Signs it out when
+    /// it is ready, remembers the debt when it is still starting, does nothing when there is no
+    /// service. Returns when the reply (or the 12 s limit) is in.
+    pub async fn sign_out_or_owe(&self) {
+        match self.state().state {
+            // No process (never started, no package): nothing is signed in anywhere.
+            "absent" => {}
+            "ready" => {
+                // This app's own pairings end with the person's session.
+                self.revoke_entries(true).await;
+                if let Err(e) = self.sign_out().await {
+                    log::warn!("device service sign-out: {e:?}");
+                    self.inner.owed_signout.store(true, Ordering::SeqCst);
+                }
+            }
+            // Starting, failed, stopped, mismatch: the service may still hold an account that the
+            // marker names; it is signed out as soon as it is ready (and at the next launch if
+            // it never gets there: the marker no longer matches the shell's `sub`).
+            _ => self.inner.owed_signout.store(true, Ordering::SeqCst),
+        }
+    }
+
+    /// Hand the typed password to the service for THIS account. If the service is still signed
+    /// in as somebody else (`already_signed_in`, `same_account:false`) it is signed out first and
+    /// the sign-in sent once more; the password is wiped after the last write. A service that is
+    /// already signed in as the same account is left alone.
+    pub async fn sign_in_as(
+        &self,
+        email: &str,
+        password: &str,
+        sub: &str,
+    ) -> Result<Value, CallError> {
+        let mut reply = self.sign_in(email, password).await?;
+        let already = reply.get("error").and_then(Value::as_str) == Some("already_signed_in");
+        if already && reply.get("same_account").and_then(Value::as_bool) == Some(false) {
+            self.sign_out().await?;
+            reply = self.sign_in(email, password).await?;
+        }
+        // After EVERY successful sign-in a new token with replace:true: the token of an earlier
+        // sign-in of the same account would come back to life otherwise.
+        let same_account = reply.get("same_account").and_then(Value::as_bool) == Some(true);
+        if reply.get("ok").and_then(Value::as_bool) == Some(true) || (already && same_account) {
+            // Whose account the service now holds: the shell's `sub`, kept in a 0600 file.
+            self.write_marker(sub);
+            if let Err(e) = self.issue_token().await {
+                log::warn!("no local token for the device list: {e:?}");
+            }
+        }
+        Ok(reply)
+    }
+
+    /// Close the service's stdin and wait for it to exit; SIGKILL after `stop_wait`. Safe to call
+    /// at any time, any number of times.
+    pub async fn stop(&self) {
+        self.inner.stopping.store(true, Ordering::SeqCst);
+        if let Some(pid) = *self.inner.pid.lock().unwrap() {
+            self.inner.told_to_stop.lock().unwrap().insert(pid);
+        }
+        // Closing stdin is the normal stop ("exitOnEof"): the service finishes a running
+        // sign_out (at most 6 s) and prints `shutdown`.
+        *self.inner.stdin.lock().await = None;
+        let mut exited = self.inner.exited.subscribe();
+        if *exited.borrow() {
+            return;
+        }
+        let graceful = tokio::time::timeout(self.inner.timing.stop_wait, exited.wait_for(|e| *e))
+            .await
+            .is_ok();
+        if graceful {
+            return;
+        }
+        log::warn!(
+            "device service did not exit within {:?}; sending SIGTERM",
+            self.inner.timing.stop_wait
+        );
+        let pid = *self.inner.pid.lock().unwrap();
+        if let Some(pid) = pid {
+            terminate(pid);
+        }
+        let terminated = tokio::time::timeout(self.inner.timing.term_wait, exited.wait_for(|e| *e))
+            .await
+            .is_ok();
+        if terminated {
+            return;
+        }
+        log::warn!("device service ignored SIGTERM; killing it");
+        if let Some(kill) = self.inner.kill.lock().unwrap().as_ref() {
+            let _ = kill.send(());
+        }
+        let _ = tokio::time::timeout(self.inner.timing.kill_wait, exited.wait_for(|e| *e)).await;
+    }
+}
+
+/// The data dir holds the Rogo SDK's tokens and app key: created 0700 (also the parents we
+/// create), never a symlink, owned by this user, forced to 0700 when it already exists.
+#[cfg(unix)]
+fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err(std::io::Error::other(
+                    "the device service data dir is not a plain folder",
+                ));
+            }
+            if meta.uid() != effective_uid() {
+                return Err(std::io::Error::other(
+                    "the device service data dir belongs to someone else",
+                ));
+            }
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(not(unix))]
+fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)
+}
+
+#[cfg(unix)]
+extern "C" {
+    fn geteuid() -> u32;
+    fn kill(pid: i32, sig: i32) -> i32;
+}
+
+#[cfg(unix)]
+fn effective_uid() -> u32 {
+    // SAFETY: geteuid has no arguments and cannot fail.
+    unsafe { geteuid() }
+}
+
+#[cfg(unix)]
+fn process_alive(pid: u32) -> bool {
+    // SAFETY: signal 0 only checks that the process exists.
+    i32::try_from(pid).is_ok_and(|pid| unsafe { kill(pid, 0) } == 0)
+}
+
+#[cfg(not(unix))]
+fn process_alive(_pid: u32) -> bool {
+    false
+}
+
+#[cfg(unix)]
+fn kill_hard(pid: u32) {
+    if let Ok(pid) = i32::try_from(pid) {
+        // SAFETY: SIGKILL to a child this shell started and told to stop.
+        unsafe { kill(pid, 9) };
+    }
+}
+
+#[cfg(not(unix))]
+fn kill_hard(_pid: u32) {}
+
+/// SIGTERM to the service (it then waits up to 6 s for a running sign-out, as for stdin close).
+#[cfg(unix)]
+fn terminate(pid: u32) {
+    if let Ok(pid) = i32::try_from(pid) {
+        // SAFETY: plain signal to a child we started.
+        unsafe { kill(pid, 15) };
+    }
+}
+
+#[cfg(not(unix))]
+fn terminate(_pid: u32) {}
+
+/// The keys file is read only when it is a plain file of this user that nobody else can read.
+#[cfg(unix)]
+pub fn keys_file_is_private(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match std::fs::symlink_metadata(path) {
+        Ok(m) => m.is_file() && m.uid() == effective_uid() && m.mode() & 0o077 == 0,
+        Err(_) => false,
+    }
+}
+
+#[cfg(not(unix))]
+pub fn keys_file_is_private(path: &Path) -> bool {
+    path.is_file()
+}
+
+/// The service's package: `<dir>/bin/thingedges-device-service`, a regular file.
+pub fn executable_in(dir: &Path) -> Option<PathBuf> {
+    let exe = dir.join(EXECUTABLE);
+    exe.is_file().then_some(exe)
+}
+
+#[cfg(test)]
+mod tests;

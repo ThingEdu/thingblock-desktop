@@ -1,0 +1,18 @@
+{
+  "comment": "Pinned components that are not built from this repo. Scripts refuse anything that does not match; never 'latest'.",
+  "deviceService": {
+    "source": "ThingEdges device service round 8 (local_token), macOS arm64 (ThingEdges-Desktop, branch lab/thingedu-session)",
+    "sourceCommit": "ee44876",
+    "filesSha256": "e5957eccb6beeb6693f7683875814d19cd5b4214f73d5c6ac70f0827af59aae5",
+    "profiles": {
+      "test": {
+        "zipSha256": "e20927019103db4b122927c93b1b302f9f5152d9b933a63aaddcf018b1295253",
+        "pair": "test"
+      },
+      "release": {
+        "zipSha256": "3d43005698fc8c6f4b1492b66e8c1d478573a9377568188a2efcec6bd9ebfb98",
+        "pair": "release"
+      }
+    }
+  }
+}

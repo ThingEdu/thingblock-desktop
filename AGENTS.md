@@ -90,6 +90,13 @@ released independently; this shell pins to built artifacts.
   copy and sidecar spawn run on a background task so first launch doesn't block window creation.
 - The link owns its own tray icon and event loop as a standalone helper. When run as a sidecar it
   is a separate process from the Tauri window; that is expected.
+- On macOS the sidecar is started through a symlink under `local_data_dir()/ThingBlock/` that
+  points at the bundled binary (`link_launcher.rs`), not from `Contents/MacOS/` directly.
+  LaunchServices files a process started from inside the bundle under the app's bundle id, and
+  then `tell application id "com.thingblock.desktop" to quit` (what log out / shut down send) can
+  reach the helper instead of the app. `scripts/check-quit-clean.sh` fails when more than one
+  app is registered under the bundle id. If the sidecar dies while the app runs it is restarted
+  once; a second death in a row (within 60 s of running) shows an error box instead of looping.
 - On window close, the shell requests a graceful sidecar shutdown by writing to its stdin (content
   is irrelevant — any stdin activity is the signal) and waits briefly for it to exit before falling
   back to a hard kill. This rides stdin rather than the WS server so it keeps working even if the
@@ -98,10 +105,31 @@ released independently; this shell pins to built artifacts.
 
 ## The frontend contract (don't drift from it)
 
-- `scripts/stage-frontend.{sh,ps1}` copies the editor's production build into `frontend/`
-  (gitignored) and drops the `thingblock-resource` pack in beside it, so the packs are served from
-  the editor's **own origin** — no CORS, no address-space check, on any platform. It runs *after*
-  `build:editor` in `beforeBuildCommand`, because it consumes that build's output.
+- `scripts/stage-frontend.{sh,ps1}` assembles `frontend/` (gitignored): the shell UI's build
+  (`shell-ui/dist`, the home screen) at the root, the editor's production build under `editor/`,
+  and the `thingblock-resource` pack in `thingblock-resource/`, so the packs are served from the
+  editor's **own origin** — no CORS, no address-space check, on any platform. It runs *after*
+  `build:editor` and `build:shell-ui` in `beforeBuildCommand`, because it consumes their output.
+- Two windows, both created by the shell: `home` (declared in `tauri.conf.json`, loads
+  `index.html`) and `editor` (created by the `open_editor` command, loads `editor/index.html`; in
+  `tauri dev` it loads the editor dev server on 8601). Home hides while the editor is open and
+  returns when it closes; closing home ends the app. Every webview command is listed in
+  `build.rs` and granted per window in `capabilities/home.json` / `capabilities/editor.json` —
+  a new command must be added to both places, and home must never get file or dialog access.
+- Quitting: the standard Quit menu entry (Cmd+Q) ends a macOS app straight from the system (tao
+  only implements `applicationWillTerminate`), so `ExitRequested` never fires and cannot be
+  prevented. `windows::install_menu` therefore swaps it for our own Quit entry that goes through
+  `request_quit` (unsaved-work question, then sidecar stop), the same path as closing the home
+  window. `RunEvent::Exit` stops the sidecar as well, for exits we cannot intercept (Dock > Quit,
+  log out). The link quits when its stdin closes, so it also goes when the shell is killed.
+  `scripts/check-quit-clean.sh <ThingBlock.app>` quits the packaged app four ways, five times each,
+  and checks nothing is left (macOS, opens real windows).
+- A native window close never runs the editor's `onbeforeunload` guard, so on a close request the
+  shell runs that guard itself (`windows::close_editor_with_guard`) and asks before dropping
+  unsaved work. Links that leave the app origin open in the system browser
+  (`navigation::decide`); they never replace an app page or open an app window.
+- `shell-ui/` is the home screen: Vite + React 18 + TypeScript, tested with Vitest + Testing
+  Library (`npm run test:shell-ui`, `invoke` mocked). It never imports editor code.
 - Never stage into the editor's own tree. `thingblock-editor` is a backend-agnostic client that also
   fronts the cloud service; a pack baked into its build would make the pack editor-versioned instead
   of service-versioned and leave desktop-only bytes in an artifact meant to be reused. This repo
@@ -113,6 +141,61 @@ released independently; this shell pins to built artifacts.
   the link's own `/resources` route, which works there because the dev origin
   (`http://localhost:8601`) is itself loopback.
 
+## Device service (ThingEdges, child process)
+
+`src-tauri/src/device_service/`: the shell starts the ThingEdges service with `--control stdio`, reads
+`ready.profile` (test build: `test`, release build: `release`; anything else stops it), passes the
+Rogo keys only in the child's environment (from the shell's environment or a 0600 `device-service.env`
+in the app data dir, never in the repo or the bundle), hands the typed password over once after an
+adult sign-in, asks for `local_token` (replace:true) after every service sign-in and reads
+`/v1/devices` + `/v1/states` with it (read-only; no pairing code in the shell), signs the service out
+whenever the shell has no session, and stops it on every quit path (stdin closed, 10 s, SIGTERM, 3 s,
+SIGKILL). The package is pinned in `components.lock.json`, staged by `scripts/stage-device-service.sh`
+and checked against `MANIFEST.sha256` at start-up. Build: `scripts/build-macos.sh --profile test|release`.
+
+## Names (ThingEdu app, ThingBlock tool)
+
+The app's product name and the home window title are **ThingEdu** (`productName`, so the bundle is
+`ThingEdu.app` and the dmg `ThingEdu_<ver>_<arch>.dmg`); **ThingBlock** stays the name of the
+programming tile and of the editor window. Deliberately unchanged: the bundle identifier
+`com.thingblock.desktop` (single-instance lock, app data dir, `tell application id` quit path),
+`mainBinaryName` `ThingBlock` (process name, `check-quit-clean.sh`), the Keychain service
+`vn.thingedu.thingblock` and the link data dir `local_data_dir()/ThingBlock`.
+
+## Sign-in (home window only)
+
+- `src-tauri/src/identity/` holds the whole sign-in: `client` (the account service API), `store`
+  (Keychain / Credential Manager, service `vn.thingedu.thingblock`, account = `sub`; the item is one
+  JSON blob: refresh token, `refreshRetryWindowSec`, first-send time of an unanswered refresh; plus a
+  profile file with `{sub, kind, displayName}`. The session is always kept; no "Ghi nhớ tôi"), `commands` (the `identity_*`
+  webview commands and the `identity://changed` event) and `mod` (session, refresh, offline).
+  Tokens never reach the webview. The app is a **public client**: no secret, no
+  `Authorization: Client`, no `clientIp`; `client` is `thingblock-desktop/<version>`; every call is
+  made from Rust (the service's public door allows no browser origin).
+- `identity_*` commands are granted to the `home` window only (`capabilities/home.json`); the editor
+  window cannot call them. Do not add them to `editor.json`.
+- A refresh whose answer may have been lost is sent again with the SAME token at 2, 8, 30, 75 s after
+  the first send (`identity/refresh.rs`), never at or after first send + window - 5 s; then the session
+  is dropped (`refresh_uncertain`). Only a 503 with the service's `UNAVAILABLE` envelope counts as
+  "not rotated". Do not add any HTTP-level retry of a POST (`ApiClient` keeps no idle connections).
+- Server pair: `THINGEDU_PROFILE=test|release` (or both `THINGEDU_API_BASE` and `THINGEDU_WEB_BASE`)
+  at build time. `src/pair.rs` is shared with `build.rs`, which fails the build for a mixed pair
+  (test API + real Notebook or the reverse). test = `tn-api-test.bapbean.com` + `tn-test.bapbean.com`;
+  release = `id.thing.ai.vn` + `notebook.thing.ai.vn`. Never mix them. `capabilities.pair` reports it.
+- Addresses are fixed at build time: `THINGEDU_API_BASE` (the service's **public door**, https) and
+  `THINGEDU_WEB_BASE` (Thing Notebook, for "Tạo tài khoản" and "Vào lớp bằng mã lớp"). Unset means
+  the app runs as a guest. A release build accepts https addresses only. Debug builds also read both
+  from the environment and accept http for this computer. In development with a
+  local service, `THINGEDU_DEV_CLIENT_IP_HEADER="CF-Connecting-IP: 127.0.0.1"` makes the app send the
+  header that the real proxy would add; it exists in debug builds only (compiled out with
+  `#[cfg(debug_assertions)]`) and only applies to a service on this computer. A release build
+  never sends it.
+- The home page carries a strict Content-Security-Policy as a `<meta>` tag (`shell-ui/index.html`);
+  keep inline scripts and inline styles out of `shell-ui`.
+- Tests: `cargo test` (mock HTTP server, fake secret store). Against a real local service:
+  `cargo test live_ -- --ignored` (see the test's doc comment). `cargo test real_keychain -- --ignored`
+  touches the real macOS login Keychain.
+
 ## Build, run, lint
 
 Standard Rust toolchain (edition 2024) for the shell; npm for the Tauri CLI and frontend glue.
@@ -121,6 +204,7 @@ Standard Rust toolchain (edition 2024) for the shell; npm for the Tauri CLI and 
 npm run tauri dev        # run the desktop app against the editor dev server + link sidecar
 npm run dist             # production installer (= tauri build): stages sidecar, builds the editor
 npm run dist:debug       # faster unoptimized bundle for local testing
+npm run test:shell-ui    # unit tests of the home screen
 cargo fmt --manifest-path src-tauri/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
@@ -144,7 +228,10 @@ CI: `.github/workflows/release.yml` builds macOS (`aarch64-apple-darwin`), Windo
 (`x86_64-pc-windows-msvc`), and Linux (`x86_64-unknown-linux-gnu` → deb, rpm) on a version
 tag (`v*`) and drafts a GitHub Release with the installers (`workflow_dispatch` builds without
 releasing and uploads them as artifacts). The Linux job apt-installs webkit2gtk/GTK.
-Artifacts are currently **unsigned** (Gatekeeper/SmartScreen warnings expected).
+macOS bundles are signed ad-hoc (`signingIdentity: "-"`, no hardened runtime) so the signature seals the
+resources and passes `codesign --verify --deep --strict`; without it Gatekeeper reports "is damaged".
+There is no Developer ID or notarization yet (Gatekeeper/SmartScreen warnings expected; open with
+right-click > Open). `Info.plist` carries the camera, local-network and Bluetooth usage texts.
 
 ## Agent defaults
 

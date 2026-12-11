@@ -1,0 +1,28 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "home",
+  "description": "The home window: starts the editor window and owns sign-in (`identity_*` commands exist only here). No file or dialog access.",
+  "windows": [
+    "home"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-close-editor-for-sign-out",
+    "allow-devices-list",
+    "allow-devices-state",
+    "allow-editor-is-open",
+    "allow-identity-cancel",
+    "allow-identity-complete-password-change",
+    "allow-identity-forgot",
+    "allow-identity-login",
+    "allow-identity-logout",
+    "allow-identity-open-web",
+    "allow-identity-resend-code",
+    "allow-identity-reset",
+    "allow-identity-state",
+    "allow-identity-verify-email",
+    "allow-notebook-open",
+    "allow-open-editor",
+    "allow-shell-capabilities"
+  ]
+}

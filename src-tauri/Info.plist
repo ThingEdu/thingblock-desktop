@@ -4,5 +4,9 @@
 <dict>
 	<key>NSCameraUsageDescription</key>
 	<string>ThingBlock dùng camera cho các khối Camera AI (nhận diện bàn tay). Hình ảnh chỉ xử lý trên máy, không gửi đi đâu.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>ThingBlock tìm bo mạch robot và kết nối với bộ nạp chạy ngay trên máy này để nạp chương trình vào robot.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>ThingBlock dùng Bluetooth để tìm và nạp chương trình cho robot kết nối không dây. Chỉ dùng khi bạn nạp robot.</string>
 </dict>
 </plist>

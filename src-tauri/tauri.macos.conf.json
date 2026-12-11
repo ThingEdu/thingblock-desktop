@@ -3,6 +3,11 @@
   "bundle": {
     "targets": [
       "dmg"
-    ]
-  }
+    ],
+    "macOS": {
+      "signingIdentity": "-",
+      "hardenedRuntime": false
+    }
+  },
+  "mainBinaryName": "ThingBlock"
 }

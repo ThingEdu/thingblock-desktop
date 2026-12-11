@@ -1,0 +1,110 @@
+import { invoke } from '@tauri-apps/api/core';
+import type { Capabilities } from '../tiles';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+
+/** Everything the home screen may know about the session. Never a token. */
+export interface IdentityState {
+  state: 'guest' | 'signed_in' | 'offline' | 'expired';
+  sub?: string | null;
+  kind?: 'adult' | 'student' | null;
+  displayName?: string | null;
+  remembered: boolean;
+  /** `disabled` when the account was switched off while signed in. */
+  reason?: string | null;
+}
+
+export const GUEST: IdentityState = { state: 'guest', remembered: false };
+
+export interface IdentityError {
+  code: string;
+  retryAfterSec?: number | null;
+  scope?: string | null;
+  attemptsLeft?: number | null;
+  rule?: string | null;
+}
+
+export type LoginOutcome =
+  | { next: 'signed_in' }
+  | { next: 'need_code'; email: string }
+  | { next: 'password_change'; expiresAt: number };
+
+export type VerifyResult = { next: 'signed_in' } | { next: 'sign_in' };
+export type ResetResult = { next: 'signed_in' } | { next: 'verify_email' } | { next: 'sign_in' };
+export interface ResendResult {
+  nextResendInSec?: number | null;
+  resendsLeftThisHour?: number | null;
+}
+/** One device of the read-only list. No token, no control. */
+export interface DeviceRow {
+  id: string;
+  name: string;
+  kind: string;
+  room?: string | null;
+  power: 'on' | 'off' | 'unknown';
+}
+
+export interface DevicesList {
+  devices: DeviceRow[];
+}
+
+/** The device service, as the home screen may know it. */
+export interface DevicesState {
+  state: 'absent' | 'starting' | 'ready' | 'mismatch' | 'failed' | 'stopped';
+  reason?: string | null;
+  signedIn: boolean;
+  thingeduState: 'none' | 'opening' | 'active' | 'error';
+  profile?: string | null;
+}
+
+export interface NotebookResult {
+  opened: 'handoff' | 'login' | 'none';
+  notice?: 'rate_limited' | 'try_later' | 'signed_out' | 'not_configured' | 'browser' | null;
+  retryAfterSec?: number | null;
+}
+export interface OpenedWeb {
+  url: string;
+  opened: boolean;
+}
+
+/** What a failed command rejects with, as a plain error object. */
+export function toIdentityError(e: unknown): IdentityError {
+  if (e && typeof e === 'object' && typeof (e as IdentityError).code === 'string') {
+    return e as IdentityError;
+  }
+  return { code: 'unknown' };
+}
+
+export const identity = {
+  state: () => invoke<IdentityState>('identity_state'),
+  login: (login: string, password: string) =>
+    invoke<LoginOutcome>('identity_login', { login, password }),
+  verifyEmail: (email: string, code: string) =>
+    invoke<VerifyResult>('identity_verify_email', { email, code }),
+  resendCode: (email: string) => invoke<ResendResult>('identity_resend_code', { email }),
+  forgot: (email: string) => invoke<void>('identity_forgot', { email }),
+  reset: (email: string, code: string, newPassword: string) =>
+    invoke<ResetResult>('identity_reset', { email, code, newPassword }),
+  completePasswordChange: (newPassword: string) =>
+    invoke<void>('identity_complete_password_change', { newPassword }),
+  logout: () => invoke<void>('identity_logout'),
+  cancel: () => invoke<void>('identity_cancel'),
+  devicesList: () => invoke<DevicesList>('devices_list'),
+  devicesState: () => invoke<DevicesState>('devices_state'),
+  capabilities: () => invoke<Capabilities>('shell_capabilities'),
+  openNotebook: () => invoke<NotebookResult>('notebook_open'),
+  openWeb: (page: 'register' | 'join') => invoke<OpenedWeb>('identity_open_web', { page }),
+  editorIsOpen: () => invoke<boolean>('editor_is_open'),
+  closeEditorForSignOut: () => invoke<boolean>('close_editor_for_sign_out'),
+};
+
+export function onIdentityChanged(handler: (state: IdentityState) => void): Promise<UnlistenFn> {
+  return listen<IdentityState>('identity://changed', (event) => handler(event.payload));
+}
+
+export function onDevicesChanged(handler: (state: DevicesState) => void): Promise<UnlistenFn> {
+  return listen<DevicesState>('devices://changed', (event) => handler(event.payload));
+}
+
+export function onEditorOpen(handler: (open: boolean) => void): Promise<UnlistenFn> {
+  return listen<boolean>('shell://editor-open', (event) => handler(event.payload));
+}
