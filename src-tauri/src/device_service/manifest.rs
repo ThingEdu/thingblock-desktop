@@ -193,6 +193,7 @@ mod bundle_tests {
     #[ignore = "needs a built bundle (THINGEDU_BUNDLE_DIR)"]
     fn real_bundle_passes_its_manifest() {
         let dir = std::env::var_os("THINGEDU_BUNDLE_DIR").expect("THINGEDU_BUNDLE_DIR");
-        assert_eq!(verify(Path::new(&dir), "test"), Ok(()));
+        let profile = std::env::var("THINGEDU_EXPECT_PROFILE").unwrap_or_else(|_| "test".into());
+        assert_eq!(verify(Path::new(&dir), &profile), Ok(()));
     }
 }

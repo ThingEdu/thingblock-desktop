@@ -717,14 +717,25 @@ fn real_dir() -> Option<PathBuf> {
     std::env::var_os("THINGEDU_DEVICE_SERVICE_DIR").map(PathBuf::from)
 }
 
+/// The profile the real package under test must report: `test` by default; set
+/// `THINGEDU_EXPECT_PROFILE=release` when the folder is the production package.
+fn expected_profile() -> &'static str {
+    match std::env::var("THINGEDU_EXPECT_PROFILE").as_deref() {
+        Ok("release") => "release",
+        _ => "test",
+    }
+}
+
 fn real_config(dir: &Path, data: &Path, demo: bool, keys: Option<Keys>) -> Config {
     Config {
         account_marker: None,
         package_dir: dir.to_path_buf(),
         executable: executable_in(dir).expect("package has bin/thingedges-device-service"),
         data_dir: data.to_path_buf(),
-        expected_profile: "test",
-        thingedu_url: Some("https://tn-api-test.bapbean.com".into()),
+        expected_profile: expected_profile(),
+        // Only the test pair passes the ThingEdu URL; the release package refuses the test host.
+        thingedu_url: (expected_profile() == "test")
+            .then(|| "https://tn-api-test.bapbean.com".into()),
         keys,
         demo,
     }
@@ -748,7 +759,7 @@ async fn real_package_demo_is_ready_with_the_test_profile_and_stops_clean() {
         until("real ready", || service.state().state == "ready").await;
         let state = service.state();
         println!("round {round}: {state:?}, port {:?}", service.port());
-        assert_eq!(state.profile.as_deref(), Some("test"));
+        assert_eq!(state.profile.as_deref(), Some(expected_profile()));
         let started = Instant::now();
         service.stop().await;
         println!("round {round}: stopped in {:?}", started.elapsed());
@@ -828,7 +839,7 @@ async fn real_package_with_keys_reaches_ready_and_the_profile_matches() {
     let state = service.state();
     println!("state: {state:?}");
     assert_eq!(state.state, "ready", "{state:?}");
-    assert_eq!(state.profile.as_deref(), Some("test"));
+    assert_eq!(state.profile.as_deref(), Some(expected_profile()));
     assert!(!state.signed_in, "a fresh data dir has no account");
     service.stop().await;
     assert!(leftover_java(&dir).is_empty());
