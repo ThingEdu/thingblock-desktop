@@ -10,6 +10,7 @@ const COMMANDS: &[&str] = &[
     "devices_state",
     "editor_close_answer",
     "editor_is_open",
+    "home_language",
     "identity_cancel",
     "identity_complete_password_change",
     "identity_forgot",

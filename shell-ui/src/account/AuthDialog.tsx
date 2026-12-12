@@ -5,7 +5,6 @@ import { identity } from './identity';
 import {
   ChangePasswordView,
   CodeView,
-  CreateAccountView,
   ForgotView,
   LoginView,
   ResetView,
@@ -16,8 +15,7 @@ type View =
   | { name: 'code'; email: string; initialWait: number; notice?: string }
   | { name: 'forgot'; email: string }
   | { name: 'reset'; email: string }
-  | { name: 'change' }
-  | { name: 'create' };
+  | { name: 'change' };
 
 const TITLES: Record<View['name'], string> = {
   login: 'Đăng nhập',
@@ -25,14 +23,13 @@ const TITLES: Record<View['name'], string> = {
   forgot: 'Quên mật khẩu?',
   reset: 'Đặt mật khẩu mới',
   change: 'Đặt mật khẩu mới',
-  create: 'Tạo tài khoản trên trang web',
 };
 
 interface Props {
   /** Email or login to fill in (a remembered person whose session ran out). */
   initialLogin?: string;
   /** Which screen to start on (the home box hands over to the others). */
-  initialView?: 'login' | 'code' | 'forgot' | 'change' | 'create';
+  initialView?: 'login' | 'code' | 'forgot' | 'change';
   onClose: () => void;
   /** Called once the person is signed in; the dialog is closed by the caller. */
   onSignedIn: (login: string) => void;
@@ -48,8 +45,6 @@ export function AuthDialog({ initialLogin = '', initialView = 'login', onClose, 
         return { name: 'forgot', email: initialLogin };
       case 'change':
         return { name: 'change' };
-      case 'create':
-        return { name: 'create' };
       default:
         return { name: 'login', login: initialLogin };
     }
@@ -87,7 +82,6 @@ export function AuthDialog({ initialLogin = '', initialView = 'login', onClose, 
             setView({ name: 'change' });
           }}
           onForgot={(typed) => setView({ name: 'forgot', email: typed })}
-          onCreate={() => setView({ name: 'create' })}
         />
       );
       break;
@@ -148,15 +142,6 @@ export function AuthDialog({ initialLogin = '', initialView = 'login', onClose, 
           onDone={() => signedIn(login)}
           onExpired={() => toLogin(login, 'Đã quá 10 phút. Đăng nhập lại bằng mật khẩu tạm.')}
           onCancel={() => toLogin(login)}
-        />
-      );
-      break;
-    case 'create':
-      body = (
-        <CreateAccountView
-          key="create"
-          onBack={() => toLogin(login)}
-          onSignIn={() => toLogin(login)}
         />
       );
       break;

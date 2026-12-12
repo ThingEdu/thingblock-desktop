@@ -28,7 +28,6 @@ export interface LoginProps {
   onNeedCode: (email: string) => void;
   onPasswordChange: (login: string) => void;
   onForgot: (email: string) => void;
-  onCreate: () => void;
 }
 
 export function LoginView(props: LoginProps) {
@@ -38,6 +37,8 @@ export function LoginView(props: LoginProps) {
   const [login, setLogin] = useState(props.initialLogin);
   const [password, setPassword] = useState('');
   const [error, setError] = useState<IdentityError | null>(null);
+  // After "Tạo tài khoản": the browser was opened (say so), or its address when it could not be.
+  const [browser, setBrowser] = useState<{ opened: boolean; address: string } | null>(null);
   const [missing, setMissing] = useState<'login' | 'password' | null>(null);
   const passwordBox = useRef<HTMLInputElement>(null);
   const call = useCall();
@@ -66,6 +67,16 @@ export function LoginView(props: LoginProps) {
       if (outcome.next === 'signed_in') props.onSignedIn(login.trim());
       else if (outcome.next === 'need_code') props.onNeedCode(outcome.email);
       else props.onPasswordChange(login.trim());
+    }
+  };
+
+  const create = async () => {
+    setBrowser(null);
+    try {
+      const result = await identity.openWeb('register');
+      setBrowser({ opened: result.opened, address: result.opened ? '' : result.url });
+    } catch {
+      setBrowser({ opened: false, address: '' });
     }
   };
 
@@ -104,13 +115,6 @@ export function LoginView(props: LoginProps) {
         error={missing === 'password' ? t('login.missingPassword') : undefined}
       />
       <ErrorLine>{error && loginError(error, hasAt)}</ErrorLine>
-      {error?.code === 'invalid_credentials' && hasAt && (
-        <p>
-          <button type="button" className="link-button" onClick={() => props.onForgot(login)}>
-            {t('login.forgot')}
-          </button>
-        </p>
-      )}
       <SubmitRow
         label={t('login.submit')}
         busyLabel={t('login.submitting')}
@@ -122,11 +126,15 @@ export function LoginView(props: LoginProps) {
         <button type="button" className="link-button" onClick={() => props.onForgot(login)}>
           {t('login.forgot')}
         </button>
-        <span>{t('login.noaccount')}</span>
-        <button type="button" className="link-button" onClick={props.onCreate}>
+      </div>
+      <p className="no-account">
+        <span>{t('login.noaccount')}</span>{' '}
+        <button type="button" className="link-button" onClick={create}>
           {t('login.create')}
         </button>
-      </div>
+      </p>
+      {browser?.opened && <Notice>{t('login.browserOpened')}</Notice>}
+      {browser && !browser.opened && <AddressFallback address={browser.address} />}
     </form>
   );
 }
@@ -457,61 +465,5 @@ export function ChangePasswordView(
         </button>
       </p>
     </form>
-  );
-}
-
-// ---- B6 ---------------------------------------------------------------------------------------
-
-export function CreateAccountView(props: { onBack: () => void; onSignIn: () => void }) {
-  const [problem, setProblem] = useState<string | null>(null);
-  const [opening, setOpening] = useState(false);
-  const [opened, setOpened] = useState(false);
-  const { onSignIn } = props;
-
-  // Back from the browser: the box goes back to the sign-in.
-  useEffect(() => {
-    if (!opened) return;
-    const back = () => onSignIn();
-    window.addEventListener('focus', back, { once: true });
-    return () => window.removeEventListener('focus', back);
-  }, [opened, onSignIn]);
-
-  const open = async () => {
-    setProblem(null);
-    setOpening(true);
-    try {
-      const result = await identity.openWeb('register');
-      if (result.opened) setOpened(true);
-      else setProblem(result.url);
-    } catch {
-      setProblem('');
-    } finally {
-      setOpening(false);
-    }
-  };
-
-  return (
-    <div>
-      <p>
-        Chúng tôi mở trang tạo tài khoản trong trình duyệt. Tạo xong, quay lại ThingBlock và bấm Đăng nhập.
-      </p>
-      <div className="submit-row">
-        <button type="button" className="primary" autoFocus onClick={open} disabled={opening}>
-          Mở trang tạo tài khoản
-        </button>
-      </div>
-      {problem !== null && <AddressFallback address={problem} />}
-      <p className="hint">
-        Đã tạo xong?{' '}
-        <button type="button" className="link-button" onClick={props.onSignIn}>
-          Đăng nhập
-        </button>
-      </p>
-      <p className="links">
-        <button type="button" className="link-button" onClick={props.onBack}>
-          Quay lại
-        </button>
-      </p>
-    </div>
   );
 }

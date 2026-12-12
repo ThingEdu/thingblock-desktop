@@ -11,6 +11,7 @@
     "allow-devices-list",
     "allow-devices-state",
     "allow-editor-is-open",
+    "allow-home-language",
     "allow-identity-cancel",
     "allow-identity-complete-password-change",
     "allow-identity-forgot",

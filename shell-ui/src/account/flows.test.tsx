@@ -293,48 +293,44 @@ describe('B4 temporary student password', () => {
 });
 
 describe('B6 create an account on the web', () => {
-  async function toCreate(user: User) {
-    await user.click(screen.getByRole('button', { name: /Tạo tài khoản/ }));
-  }
+  const create = (user: User) => user.click(screen.getByRole('button', { name: /Tạo tài khoản/ }));
 
-  it('opens the browser, and the box goes back to sign-in when the person returns', async () => {
+  it('opens the web page at once, with no box in between, and says so', async () => {
     handlers.set('identity_open_web', () => ({ url: 'https://tn.example.com/register?from=thingblock', opened: true }));
     const user = await openLogin();
-    await toCreate(user);
-    expect(screen.getByRole('dialog', { name: 'Tạo tài khoản trên trang web' })).toBeInTheDocument();
-    expect(
-      screen.getByText('Chúng tôi mở trang tạo tài khoản trong trình duyệt. Tạo xong, quay lại ThingBlock và bấm Đăng nhập.'),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Mở trang tạo tài khoản' }));
+    await create(user);
     expect(called('identity_open_web')[0].args).toEqual({ page: 'register' });
-    await act(async () => {
-      window.dispatchEvent(new Event('focus'));
-    });
-    expect(screen.getByRole('dialog', { name: 'Đăng nhập' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(await screen.findByText('Đã mở trình duyệt. Làm xong thì quay lại đây.')).toBeInTheDocument();
   });
 
   it('shows the address with a copy button when the browser cannot be opened', async () => {
     handlers.set('identity_open_web', () => ({ url: 'https://tn.example.com/register?from=thingblock', opened: false }));
     const user = await openLogin();
     const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
-    await toCreate(user);
-    await user.click(screen.getByRole('button', { name: 'Mở trang tạo tài khoản' }));
+    await create(user);
     expect(await screen.findByText('Không mở được trình duyệt. Hãy gõ địa chỉ này vào trình duyệt:')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Sao chép' }));
     expect(writeText).toHaveBeenCalledWith('https://tn.example.com/register?from=thingblock');
+    expect(screen.queryByText('Đã mở trình duyệt. Làm xong thì quay lại đây.')).toBeNull();
   });
 
   it('has no sign-up form and no embedded browser', async () => {
     const user = await openLogin();
-    await toCreate(user);
-    expect(inDialog().queryByLabelText('Mật khẩu')).toBeNull();
+    await create(user);
+    expect(screen.getAllByLabelText('Mật khẩu')).toHaveLength(1);
     expect(document.querySelector('iframe, webview')).toBeNull();
   });
+});
 
-  it('a way back at every step', async () => {
-    const user = await openLogin();
-    await toCreate(user);
-    await user.click(screen.getByRole('button', { name: 'Quay lại' }));
-    expect(screen.getByRole('dialog', { name: 'Đăng nhập' })).toBeInTheDocument();
+describe('the links under the sign-in box', () => {
+  it('"Chưa có tài khoản?" and "Tạo tài khoản ↗" are one line; "Quên mật khẩu?" has its own', async () => {
+    await openLogin();
+    const question = screen.getByText('Chưa có tài khoản?');
+    const link = screen.getByRole('button', { name: /Tạo tài khoản/ });
+    expect(question.parentElement).toBe(link.parentElement);
+    expect(question.parentElement?.className).toContain('no-account');
+    const forgot = screen.getByRole('button', { name: 'Quên mật khẩu?' });
+    expect(forgot.parentElement).not.toBe(question.parentElement);
   });
 });

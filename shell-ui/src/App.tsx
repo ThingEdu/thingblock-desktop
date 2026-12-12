@@ -7,7 +7,7 @@ import { useEditorOpen, useIdentity } from './account/useIdentity';
 import { LoginView } from './account/views';
 import { setLang, t, useLang, type Lang } from './i18n';
 import { DevicesPanel } from './devices';
-import { openEditor } from './host';
+import { openEditor, setHomeLanguage } from './host';
 import { visibleTiles, type Capabilities } from './tiles';
 
 type Dest = 'notebook' | 'devices';
@@ -29,9 +29,12 @@ function notebookNotice(result: NotebookResult): string | null {
 export function App() {
   const lang = useLang();
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setHomeLanguage(lang).catch(() => undefined);
+  }, [lang]);
   const identityState = useIdentity();
   const editorOpen = useEditorOpen();
-  const [dialog, setDialog] = useState<null | 'code' | 'forgot' | 'change' | 'create'>(null);
+  const [dialog, setDialog] = useState<null | 'code' | 'forgot' | 'change'>(null);
   const [dialogLogin, setDialogLogin] = useState('');
   const [stripDismissed, setStripDismissed] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
@@ -261,7 +264,6 @@ export function App() {
                     setDialogLogin(email);
                     setDialog('forgot');
                   }}
-                  onCreate={() => setDialog('create')}
                 />
               </>
             )}

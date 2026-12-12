@@ -202,6 +202,7 @@ pub fn read_project_file(
 /// Show the project's file name in the window title, e.g. "Xe dò line.tb — ThingBlock".
 #[tauri::command]
 pub fn set_window_title(window: tauri::WebviewWindow, title: String) -> Result<(), String> {
+    let title = crate::windows::editor_title_for(&title, crate::windows::test_build());
     window.set_title(&title).map_err(|e| e.to_string())
 }
 

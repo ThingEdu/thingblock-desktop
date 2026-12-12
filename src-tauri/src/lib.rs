@@ -77,6 +77,7 @@ pub fn run() {
             project_file::set_window_title,
             confirm_dialog::confirm_dialog,
             windows::open_editor,
+            windows::home_language,
             windows::editor_close_answer,
             windows::editor_is_open,
             windows::close_editor_for_sign_out,
@@ -114,7 +115,7 @@ pub fn run() {
                 }
             }
             if let Some(home) = app.get_webview_window(windows::HOME) {
-                let _ = home.set_title(windows::home_title());
+                let _ = home.set_title(windows::home_title("vi", windows::test_build()));
             }
             windows::install_menu(app.handle())?;
             #[cfg(target_os = "macos")]

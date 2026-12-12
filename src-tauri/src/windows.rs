@@ -34,12 +34,34 @@ fn editor_title() -> &'static str {
     }
 }
 
-pub fn home_title() -> &'static str {
-    if test_build() {
-        "ThingEdu (bản thử)"
-    } else {
-        "ThingEdu"
+/// The home window's title in the language the person chose (`vi` or `en`).
+pub fn home_title(lang: &str, test: bool) -> &'static str {
+    match (test, lang) {
+        (true, "en") => "ThingEdu (test build)",
+        (true, _) => "ThingEdu (bản thử)",
+        (false, _) => "ThingEdu",
     }
+}
+
+/// The editor sets its own title ("<project> — ThingBlock"); a test build adds its label to it.
+pub fn editor_title_for(title: &str, test: bool) -> String {
+    const LABEL: &str = " (bản thử)";
+    if test && !title.ends_with(LABEL) {
+        format!("{title}{LABEL}")
+    } else {
+        title.to_string()
+    }
+}
+
+/// The home screen tells the shell which language it shows: the window title follows.
+#[tauri::command]
+pub fn home_language(app: AppHandle, lang: String) -> Result<(), String> {
+    if lang != "vi" && lang != "en" {
+        return Err("unknown language".into());
+    }
+    let home = app.get_webview_window(HOME).ok_or("no home window")?;
+    home.set_title(home_title(&lang, test_build()))
+        .map_err(|e| e.to_string())
 }
 
 const EDITOR_PAGE: &str = "editor/index.html";
@@ -381,6 +403,23 @@ mod tests {
         // Enter and Esc both mean the first button, "Ở lại".
         assert!(!leaves_after_question(true));
         assert!(leaves_after_question(false));
+    }
+
+    #[test]
+    fn titles_follow_the_language_and_say_test_on_a_test_build() {
+        assert_eq!(home_title("vi", true), "ThingEdu (bản thử)");
+        assert_eq!(home_title("en", true), "ThingEdu (test build)");
+        assert_eq!(home_title("vi", false), "ThingEdu");
+        assert_eq!(home_title("en", false), "ThingEdu");
+        assert_eq!(
+            editor_title_for("Xe dò line.tb — ThingBlock", true),
+            "Xe dò line.tb — ThingBlock (bản thử)"
+        );
+        assert_eq!(
+            editor_title_for("Xe dò line.tb — ThingBlock (bản thử)", true),
+            "Xe dò line.tb — ThingBlock (bản thử)"
+        );
+        assert_eq!(editor_title_for("ThingBlock", false), "ThingBlock");
     }
 
     #[test]

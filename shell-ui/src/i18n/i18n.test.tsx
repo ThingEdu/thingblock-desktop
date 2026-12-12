@@ -42,6 +42,21 @@ describe('i18n', () => {
     expect(screen.getByLabelText('Email hoặc mã học sinh')).toBeInTheDocument();
   });
 
+  it('tells the shell the language so the window title follows', async () => {
+    const { called } = await import('../test/tauriMock');
+    render(<App />);
+    await userEvent.selectOptions(screen.getByLabelText('Ngôn ngữ'), 'en');
+    const langs = called('home_language').map((c) => c.args.lang);
+    expect(langs[0]).toBe('vi');
+    expect(langs.at(-1)).toBe('en');
+  });
+
+  it('the empty-box error says "mã học sinh", not "tên đăng nhập", in both languages', () => {
+    expect(TABLES.vi['login.missingEmail']).toBe('Nhập email hoặc mã học sinh.');
+    expect(TABLES.en['login.missingEmail']).toContain('student ID');
+    expect(JSON.stringify(TABLES.vi)).not.toContain('tên đăng nhập');
+  });
+
   it('the English sign-in box has at most 22 visible words', async () => {
     setLang('en');
     render(<App />);

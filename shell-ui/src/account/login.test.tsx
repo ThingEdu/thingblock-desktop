@@ -52,7 +52,7 @@ describe('B1 sign-in box on the home screen', () => {
   it('says which box is empty instead of doing nothing, and sends nothing', async () => {
     const user = openLogin();
     await submit(user);
-    expect(screen.getByText('Nhập email hoặc tên đăng nhập.')).toBeInTheDocument();
+    expect(screen.getByText('Nhập email hoặc mã học sinh.')).toBeInTheDocument();
     expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveFocus();
 
     await user.type(screen.getByLabelText('Email hoặc mã học sinh'), 'tb100001');
@@ -101,7 +101,7 @@ describe('B1 sign-in box on the home screen', () => {
     expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveValue(login);
   });
 
-  it('offers "Quên mật khẩu?" next to a wrong-email error', async () => {
+  it('shows "Quên mật khẩu?" once, also after a wrong password', async () => {
     handlers.set('identity_login', () => {
       throw { code: 'invalid_credentials' };
     });
@@ -109,7 +109,7 @@ describe('B1 sign-in box on the home screen', () => {
     await fill(user, 'co.lan@example.com');
     await submit(user);
     await screen.findByRole('alert');
-    expect(screen.getAllByRole('button', { name: 'Quên mật khẩu?' })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Quên mật khẩu?' })).toHaveLength(1);
   });
 
   it('offers Huỷ after five seconds and drops the answer when pressed', async () => {
