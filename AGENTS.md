@@ -153,6 +153,19 @@ whenever the shell has no session, and stops it on every quit path (stdin closed
 SIGKILL). The package is pinned in `components.lock.json`, staged by `scripts/stage-device-service.sh`
 and checked against `MANIFEST.sha256` at start-up. Build: `scripts/build-macos.sh --profile test|release`.
 
+### Diagnosing the device service on a real account
+
+Opt-in, off by default: set `THINGEDU_DEVICE_TRACE=1` in the environment of the app, or create the
+empty file `device-service-trace.flag` in the app data dir
+(`~/Library/Application Support/com.thingblock.desktop/`). The shell then writes
+`device-service-trace.log` there (mode 0600, cut past 1 MiB): the command names and request numbers
+sent (`> sign_in req=7`), the replies and events reduced to `ok`, `error`, `rogo_status`, `signed_in`,
+`same_account`, the ThingEdu state/code, back-off seconds (`< reply cmd=sign_in req=7 ok=yes
+signed_in=yes thingedu_state=opening`), every `sign_out` the shell sends with its reason
+(`shell_logout`, `reconcile`, `owed`, `other_account`), and the reconcile decisions in fixed words.
+Never a password, token, code, e-mail (not even the local part), name or account id: the fields are
+whitelisted in `device_service/trace.rs` and tested. Turn it off by deleting the flag file.
+
 ## Names (ThingEdu app, ThingBlock tool)
 
 The app's product name and the home window title are **ThingEdu** (`productName`, so the bundle is

@@ -38,12 +38,15 @@ if mode in ("exit11_pid", "exit11_always"):
         sys.exit(11)
 if mode == "noready":
     time.sleep(600)
-state = {"signed": mode == "other_account", "tokens": set(), "n": 0}
+state = {"signed": mode in ("other_account", "restored"), "tokens": set(), "n": 0}
 DEVICES = {"devices": [
     {"id": "l1", "name": "Den ban", "kind": "light", "room": "Lab", "channels": [{"element": 1, "label": "x"}], "capabilities": ["power"]},
     {"id": "s2", "name": "Cong tac", "kind": "switch", "room": None, "channels": [{"element": 1}, {"element": 2}], "capabilities": ["power"]},
     {"id": "t3", "name": "Cam bien", "kind": "sensor", "room": "Lab", "channels": [], "capabilities": ["sensor"]}]}
 STATES = {"states": {"l1": {"on": {"1": True}}, "s2": {"on": {"1": False, "2": False}}, "t3": {"temperature": 27.5}}}
+if mode in ("qa_account", "restored"):
+    DEVICES = {"devices": []}
+    STATES = {"states": {}}
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -83,11 +86,15 @@ for line in sys.stdin:
     elif cmd == "sign_in":
         if mode == "slow_in":
             time.sleep(0.3)
+        if mode == "qa_account":
+            time.sleep(0.5)  # the real run: Rogo answers after ~4 s of 7 s total
         ok = c.get("password") != "wrong-password"
         state["signed"] = ok
         if ok:
             out({"event": "reply", "cmd": cmd, "req": req, "ok": True, "signed_in": True,
                  "thingedu": {"state": "opening"}})
+            if mode == "qa_account":
+                time.sleep(0.15)  # ThingEdu answers ~1.3 s later, as an event
             out({"event": "thingedu", "thingedu": {"state": "active", "display_name": "Co Lan"}})
         else:
             out({"event": "reply", "cmd": cmd, "req": req, "ok": False, "signed_in": False,
@@ -100,6 +107,8 @@ for line in sys.stdin:
             out({"event": "reply", "cmd": cmd, "ok": False, "error": "needs req"})
         elif not state["signed"]:
             out({"event": "reply", "cmd": cmd, "req": req, "ok": False, "error": "not_signed_in"})
+        elif mode == "no_location":
+            out({"event": "reply", "cmd": cmd, "req": req, "ok": False, "error": "no_location"})
         elif c.get("app") != "ThingEdu Desktop" or c.get("replace") is not True:
             out({"event": "reply", "cmd": cmd, "req": req, "ok": False, "error": "already_paired"})
         else:
@@ -499,7 +508,7 @@ async fn exit_11_with_a_foreign_pid_waits_for_it_without_killing_and_never_loops
 async fn a_sign_out_owed_while_the_service_was_starting_is_done_as_soon_as_it_is_ready() {
     let f = fixture("slow_in", "test", "test");
     f.service.start(f.config.clone()).await.unwrap();
-    f.service.sign_out_or_owe().await; // still "starting": remembered
+    f.service.sign_out_or_owe("test").await; // still "starting": remembered
     until("ready", || f.service.state().state == "ready").await;
     until("the owed sign-out", || {
         std::fs::read_to_string(f.config.data_dir.join("stdin.log"))
@@ -639,7 +648,7 @@ async fn a_wrong_password_is_an_error_reply_and_sign_out_clears_the_state() {
         .await
         .unwrap();
     assert_eq!(ok["ok"], true);
-    let out = f.service.sign_out().await.unwrap();
+    let out = f.service.sign_out("test").await.unwrap();
     assert_eq!(out["signed_in"], false);
     assert!(!f.service.state().signed_in);
     assert_eq!(f.service.state().thingedu_state, "none");
@@ -650,14 +659,14 @@ async fn a_wrong_password_is_an_error_reply_and_sign_out_clears_the_state() {
 async fn commands_before_the_start_and_after_the_stop_say_so() {
     let f = fixture("ok", "test", "test");
     assert_eq!(
-        f.service.sign_out().await.unwrap_err(),
+        f.service.sign_out("test").await.unwrap_err(),
         CallError::NotRunning
     );
     f.service.start(f.config.clone()).await.unwrap();
     until("ready", || f.service.state().state == "ready").await;
     f.service.stop().await;
     assert_eq!(
-        f.service.sign_out().await.unwrap_err(),
+        f.service.sign_out("test").await.unwrap_err(),
         CallError::NotRunning
     );
 }
@@ -784,7 +793,7 @@ async fn real_package_demo_lists_devices_through_local_token_and_stops_clean() {
             .collect::<Vec<_>>()
     );
     assert!(paired.iter().any(|(app, _)| app == "ThingEdu Desktop"));
-    service.sign_out_or_owe().await;
+    service.sign_out_or_owe("test").await;
     let after = service.list_paired().await.map(|p| p.len()).unwrap_or(0);
     println!("paired after sign-out: {after}");
     assert_eq!(after, 0);
@@ -920,7 +929,7 @@ async fn a_service_restored_by_its_own_keychain_serves_the_list_only_for_the_mar
     // The marker says it is the shell's own account: the token is asked for when needed.
     std::fs::write(f.config.account_marker.as_ref().unwrap(), "tu_a").unwrap();
     assert_eq!(f.service.account_marker().as_deref(), Some("tu_a"));
-    assert!(!commands::needs_sign_out(
+    assert!(!commands::needs_sign_out_idle(
         &f.service.state(),
         Some("tu_a"),
         f.service.account_marker().as_deref()
@@ -951,12 +960,12 @@ async fn the_next_person_never_sees_the_previous_persons_devices() {
     // The Devices screen refuses A's request while the service holds B ...
     assert!(!commands::may_list(&a, marker.as_deref()));
     // ... and the reconcile rule signs the service out.
-    assert!(commands::needs_sign_out(
+    assert!(commands::needs_sign_out_idle(
         &f.service.state(),
         Some("tu_a"),
         marker.as_deref()
     ));
-    f.service.sign_out_or_owe().await;
+    f.service.sign_out_or_owe("test").await;
     assert_eq!(
         f.service.account_marker(),
         None,
@@ -1000,7 +1009,7 @@ async fn the_marker_is_private_and_a_sign_out_owed_in_any_state_but_ready_is_rem
     );
     f.service.stop().await;
     // Stopped: nothing to ask, but the debt is written down.
-    f.service.sign_out_or_owe().await;
+    f.service.sign_out_or_owe("test").await;
     assert!(f.service.inner.owed_signout.load(Ordering::SeqCst));
     assert_eq!(
         f.service.account_marker().as_deref(),
@@ -1010,7 +1019,7 @@ async fn the_marker_is_private_and_a_sign_out_owed_in_any_state_but_ready_is_rem
     // A service that was never there owes nothing.
     let none = DeviceService::new(Arc::new(Recorder::default()), fast());
     none.mark_absent("no_package");
-    none.sign_out_or_owe().await;
+    none.sign_out_or_owe("test").await;
     assert!(!none.inner.owed_signout.load(Ordering::SeqCst));
 }
 
@@ -1055,7 +1064,7 @@ async fn sign_out_revokes_the_shells_token_before_signing_out_and_the_list_then_
         .await
         .unwrap();
     f.service.list_devices().await.unwrap();
-    f.service.sign_out_or_owe().await;
+    f.service.sign_out_or_owe("test").await;
     let log = std::fs::read_to_string(f.config.data_dir.join("stdin.log")).unwrap();
     let order: Vec<_> = log.lines().skip_while(|l| *l != "list_paired").collect();
     assert_eq!(order, ["list_paired", "revoke", "sign_out"], "{log}");
@@ -1133,5 +1142,133 @@ async fn the_services_own_back_off_reaches_the_screen() {
         )
         .await;
     assert_eq!(f.service.state().retry_after_sec, None);
+    f.service.stop().await;
+}
+
+/// The shell's decision to sign the service out, run on every change of the service's state as the
+/// real app does (`commands::reconcile`), with the shell signed in as `tu_a`.
+struct Reconciling {
+    service: std::sync::OnceLock<DeviceService>,
+}
+
+impl Notify for Reconciling {
+    fn changed(&self, _state: &PublicState) {
+        let Some(service) = self.service.get().cloned() else {
+            return;
+        };
+        tokio::spawn(async move {
+            let marker = service.account_marker();
+            let needs = commands::needs_sign_out(
+                &service.state(),
+                Some("tu_a"),
+                marker.as_deref(),
+                service.sign_in_in_flight(),
+            );
+            if needs {
+                service.sign_out_or_owe("reconcile").await;
+            }
+        });
+    }
+}
+
+fn live_service(config_mode: &str) -> (Fixture, Arc<Reconciling>) {
+    let mut f = fixture(config_mode, "test", "test");
+    let live = Arc::new(Reconciling {
+        service: std::sync::OnceLock::new(),
+    });
+    f.service = DeviceService::new(live.clone(), fast());
+    let _ = live.service.set(f.service.clone());
+    (f, live)
+}
+
+fn sent_commands(config: &Config) -> Vec<String> {
+    std::fs::read_to_string(config.data_dir.join("stdin.log"))
+        .map(|l| l.lines().map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn the_real_qa_run_replayed_never_signs_the_service_out_and_ends_in_the_empty_state() {
+    // The service team's real sequence with the QA account (location "Nha thu QA", no devices):
+    // sign_in -> reply ok (thingedu opening) -> later event active -> local_token ok -> devices [].
+    // The shell's reconcile runs on every change, as in the app.
+    let (f, _live) = live_service("qa_account");
+    f.service.start(f.config.clone()).await.unwrap();
+    until("ready", || f.service.state().state == "ready").await;
+    assert!(!f.service.state().signed_in);
+
+    let reply = f
+        .service
+        .sign_in_as("qa@example.com", "pw", "tu_a")
+        .await
+        .unwrap();
+    assert_eq!(commands::sign_in_result(&reply), Ok(()));
+    until("thingedu active", || {
+        f.service.state().thingedu_state == "active"
+    })
+    .await;
+    // Let every reconcile that the changes triggered run.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+
+    assert_eq!(f.service.account_marker().as_deref(), Some("tu_a"));
+    assert!(
+        f.service.state().signed_in,
+        "still signed in after the reconciles"
+    );
+    let sent = sent_commands(&f.config);
+    assert!(
+        !sent.iter().any(|c| c == "sign_out"),
+        "no sign_out was ever sent: {sent:?}"
+    );
+    assert_eq!(sent.first().map(String::as_str), Some("sign_in"));
+    assert!(sent.iter().any(|c| c == "local_token"));
+    // No devices: an empty list, not an error and not the password box.
+    assert_eq!(f.service.list_devices().await.unwrap(), vec![]);
+    f.service.stop().await;
+    assert!(
+        !sent_commands(&f.config).iter().any(|c| c == "sign_out"),
+        "a quit does not sign out either"
+    );
+
+    // Relaunch: the service comes back signed in (it restored its own session), the marker is
+    // still the shell's account: no password box, no sign-out, the list is served.
+    std::fs::remove_file(f.config.data_dir.join("stdin.log")).unwrap();
+    std::fs::write(f.config.data_dir.join("mode"), "restored").unwrap();
+    let (g, _live) = live_service("restored");
+    let again = Config {
+        data_dir: f.config.data_dir.clone(),
+        account_marker: f.config.account_marker.clone(),
+        ..g.config.clone()
+    };
+    g.service.start(again.clone()).await.unwrap();
+    until("ready again", || g.service.state().state == "ready").await;
+    assert!(g.service.state().signed_in);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(g.service.state().signed_in, "not signed out at relaunch");
+    assert!(!sent_commands(&again).iter().any(|c| c == "sign_out"));
+    assert_eq!(g.service.list_devices().await.unwrap(), vec![]);
+    g.service.stop().await;
+}
+
+#[tokio::test]
+async fn an_account_without_a_location_is_an_empty_state_not_a_sign_in_problem() {
+    let f = fixture("no_location", "test", "test");
+    f.service.start(f.config.clone()).await.unwrap();
+    until("ready", || f.service.state().state == "ready").await;
+    let reply = f
+        .service
+        .sign_in_as("qa@example.com", "pw", "tu_a")
+        .await
+        .unwrap();
+    assert_eq!(
+        commands::sign_in_result(&reply),
+        Ok(()),
+        "the sign-in itself worked"
+    );
+    assert!(f.service.state().signed_in);
+    assert_eq!(
+        f.service.list_devices().await.unwrap_err(),
+        BridgeError::NoLocation
+    );
     f.service.stop().await;
 }

@@ -125,7 +125,11 @@ export function DevicesPanel({ onClose }: { onClose: () => void }) {
     identity
       .devicesList()
       .then((list) => alive && setRows({ kind: 'rows', rows: list.devices }))
-      .catch((code) => alive && setRows({ kind: 'error', code: String(code) }));
+      .catch((code) =>
+        alive &&
+        // An account without a location (home) has nothing to list: the empty state, not an error.
+        setRows(String(code) === 'no_location' ? { kind: 'rows', rows: [] } : { kind: 'error', code: String(code) }),
+      );
     return () => {
       alive = false;
     };

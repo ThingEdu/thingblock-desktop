@@ -16,11 +16,12 @@ pub mod bridge;
 pub mod commands;
 pub mod manifest;
 pub mod protocol;
+pub mod trace;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -228,6 +229,8 @@ struct Bridge {
 #[derive(Debug, PartialEq, Eq)]
 pub enum BridgeError {
     NotReady,
+    /// Signed in, but the account has no location (home) open: nothing to list.
+    NoLocation,
     /// Nobody is signed in to the service (`not_signed_in`, `no_location`, HTTP 503).
     NotSignedIn,
     /// The service answered something that is not what the contract says.
@@ -250,6 +253,9 @@ struct Inner {
     generation: AtomicU64,
     /// One request for a local token at a time.
     token_gate: AsyncMutex<()>,
+    /// Sign-ins to the service that are running right now (the shell must not read "signed in but
+    /// not marked yet" as somebody else's account in that moment).
+    signing_in: AtomicUsize,
     /// Where the account marker lives (see `account_marker`).
     marker_path: Mutex<Option<PathBuf>>,
     /// A sign-out the service still owes (the shell signed out before the service was ready).
@@ -292,6 +298,7 @@ impl DeviceService {
                 pid: Mutex::new(None),
                 generation: AtomicU64::new(0),
                 token_gate: AsyncMutex::new(()),
+                signing_in: AtomicUsize::new(0),
                 marker_path: Mutex::new(None),
                 owed_signout: AtomicBool::new(false),
                 config: Mutex::new(None),
@@ -449,6 +456,7 @@ impl DeviceService {
     }
 
     async fn on_event(&self, event: Event, expected: &'static str) {
+        trace::event(&event);
         match event {
             Event::Ready(Ready {
                 port,
@@ -477,7 +485,7 @@ impl DeviceService {
                     // had signed in must not stay signed in.
                     let this = self.clone();
                     tokio::spawn(async move {
-                        let _ = this.sign_out().await;
+                        let _ = this.sign_out("owed").await;
                     });
                 }
                 self.set(|s| {
@@ -575,7 +583,8 @@ impl DeviceService {
             })?;
         if reply.get("ok").and_then(Value::as_bool) != Some(true) {
             return Err(match protocol::error_of(&reply) {
-                Some("not_signed_in" | "no_location") => BridgeError::NotSignedIn,
+                Some("not_signed_in") => BridgeError::NotSignedIn,
+                Some("no_location") => BridgeError::NoLocation,
                 _ => BridgeError::Http,
             });
         }
@@ -778,6 +787,7 @@ impl DeviceService {
                 return Err(CallError::NotRunning);
             };
             let line = line_for(req);
+            trace::sent(&line);
             if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
                 self.inner.pending.lock().unwrap().remove(&req);
                 return Err(CallError::Closed);
@@ -821,7 +831,9 @@ impl DeviceService {
     }
 
     /// Sign out of the service and wait for its reply (at most 12 s; `pending` is a valid answer).
-    pub async fn sign_out(&self) -> Result<Value, CallError> {
+    pub async fn sign_out(&self, reason: &'static str) -> Result<Value, CallError> {
+        // Every sign-out the shell sends is traced with its reason (fixed words, no account data).
+        trace::note("sending sign_out", &[("reason", reason)]);
         let reply = self
             .request(
                 |req| Zeroizing::new(protocol::command_line("sign_out", req, json!({}))),
@@ -877,14 +889,18 @@ impl DeviceService {
     /// The shell has no session: the service must not stay signed in as anyone. Signs it out when
     /// it is ready, remembers the debt when it is still starting, does nothing when there is no
     /// service. Returns when the reply (or the 12 s limit) is in.
-    pub async fn sign_out_or_owe(&self) {
+    pub async fn sign_out_or_owe(&self, reason: &'static str) {
+        trace::note(
+            "sign_out_or_owe",
+            &[("reason", reason), ("service", self.state().state)],
+        );
         match self.state().state {
             // No process (never started, no package): nothing is signed in anywhere.
             "absent" => {}
             "ready" => {
                 // This app's own pairings end with the person's session.
                 self.revoke_entries(true).await;
-                if let Err(e) = self.sign_out().await {
+                if let Err(e) = self.sign_out(reason).await {
                     log::warn!("device service sign-out: {e:?}");
                     self.inner.owed_signout.store(true, Ordering::SeqCst);
                 }
@@ -906,23 +922,70 @@ impl DeviceService {
         password: &str,
         sub: &str,
     ) -> Result<Value, CallError> {
+        // Until this returns the service may be "signed in" before the marker says whose it is:
+        // the shell's reconcile must wait (it would sign the new session out again).
+        let _in_flight = InFlight::start(&self.inner.signing_in);
+        // The marker is written BEFORE the password is sent and put back if the sign-in fails, so
+        // there is no moment in which the service holds the account without the marker naming it.
+        let before = self.account_marker();
+        self.write_marker(sub);
+        trace::note("sign_in_as: marker written, sending sign_in", &[]);
+        let result = self.sign_in_as_inner(email, password, sub).await;
+        let accepted = matches!(&result, Ok(reply) if sign_in_accepted(reply));
+        trace::note(
+            "sign_in_as: finished",
+            &[("accepted", trace::flag(accepted))],
+        );
+        if !accepted {
+            match before {
+                Some(previous) => self.write_marker(&previous),
+                None => self.clear_marker(),
+            }
+        }
+        result
+    }
+
+    async fn sign_in_as_inner(
+        &self,
+        email: &str,
+        password: &str,
+        sub: &str,
+    ) -> Result<Value, CallError> {
         let mut reply = self.sign_in(email, password).await?;
         let already = reply.get("error").and_then(Value::as_str) == Some("already_signed_in");
         if already && reply.get("same_account").and_then(Value::as_bool) == Some(false) {
-            self.sign_out().await?;
+            trace::note(
+                "sign_in_as: another account is in, signing it out first",
+                &[],
+            );
+            self.sign_out("other_account").await?;
+            // The confirmed sign-out removed the marker; the account about to be signed in is ours.
+            self.write_marker(sub);
             reply = self.sign_in(email, password).await?;
         }
         // After EVERY successful sign-in a new token with replace:true: the token of an earlier
         // sign-in of the same account would come back to life otherwise.
-        let same_account = reply.get("same_account").and_then(Value::as_bool) == Some(true);
-        if reply.get("ok").and_then(Value::as_bool) == Some(true) || (already && same_account) {
-            // Whose account the service now holds: the shell's `sub`, kept in a 0600 file.
-            self.write_marker(sub);
-            if let Err(e) = self.issue_token().await {
+        if sign_in_accepted(&reply) {
+            let issued = self.issue_token().await;
+            trace::note(
+                "sign_in_as: local_token",
+                &[(
+                    "result",
+                    &issued
+                        .as_ref()
+                        .map_or_else(|e| format!("{e:?}"), |()| "ok".to_string()),
+                )],
+            );
+            if let Err(e) = issued {
                 log::warn!("no local token for the device list: {e:?}");
             }
         }
         Ok(reply)
+    }
+
+    /// Is a sign-in to the service running right now?
+    pub fn sign_in_in_flight(&self) -> bool {
+        self.inner.signing_in.load(Ordering::SeqCst) > 0
     }
 
     /// Close the service's stdin and wait for it to exit; SIGKILL after `stop_wait`. Safe to call
@@ -1058,6 +1121,29 @@ pub fn keys_file_is_private(path: &Path) -> bool {
 #[cfg(not(unix))]
 pub fn keys_file_is_private(path: &Path) -> bool {
     path.is_file()
+}
+
+/// Counts a sign-in that is running; the count goes down when it is dropped.
+struct InFlight<'a>(&'a AtomicUsize);
+
+impl<'a> InFlight<'a> {
+    fn start(counter: &'a AtomicUsize) -> Self {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Self(counter)
+    }
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The service accepted the account: `ok:true`, or it already held this very account.
+fn sign_in_accepted(reply: &Value) -> bool {
+    reply.get("ok").and_then(Value::as_bool) == Some(true)
+        || (reply.get("error").and_then(Value::as_str) == Some("already_signed_in")
+            && reply.get("same_account").and_then(Value::as_bool) == Some(true))
 }
 
 /// The service's package: `<dir>/bin/thingedges-device-service`, a regular file.

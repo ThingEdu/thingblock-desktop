@@ -45,9 +45,18 @@ pub fn needs_sign_out(
     service: &PublicState,
     shell_sub: Option<&str>,
     marker: Option<&str>,
+    sign_in_in_flight: bool,
 ) -> bool {
+    // The shell is handing a password over right now: the marker is being written; wait.
+    if sign_in_in_flight {
+        return false;
+    }
+    // Still starting: with no shell session the sign-out is owed (done as soon as it is ready).
+    // With a session NOTHING is owed: the service may be restoring that very account, and it is
+    // judged by the marker once it says `ready` (owing it here signed the person out of the
+    // device service at every launch).
     if service.state == "starting" {
-        return true;
+        return shell_sub.is_none();
     }
     if service.state != "ready" {
         return false;
@@ -57,6 +66,16 @@ pub fn needs_sign_out(
         None => holds_account,
         Some(sub) => service.signed_in && marker != Some(sub),
     }
+}
+
+/// The same rule with no sign-in running (tests).
+#[cfg(test)]
+pub fn needs_sign_out_idle(
+    service: &PublicState,
+    shell_sub: Option<&str>,
+    marker: Option<&str>,
+) -> bool {
+    needs_sign_out(service, shell_sub, marker, false)
 }
 
 /// The device list is for an adult whose `sub` is the one the service is signed in as.
@@ -87,13 +106,37 @@ pub fn reconcile(app: &AppHandle) {
             .then(|| shell.sub.clone())
             .flatten();
         let marker = devices.service.account_marker();
+        let in_flight = devices.service.sign_in_in_flight();
+        let service_state = devices.service.state();
         let needs = needs_sign_out(
-            &devices.service.state(),
+            &service_state,
             shell_sub.as_deref(),
             marker.as_deref(),
+            in_flight,
+        );
+        super::trace::note(
+            "reconcile",
+            &[
+                ("service", service_state.state),
+                (
+                    "service_signed_in",
+                    super::trace::flag(service_state.signed_in),
+                ),
+                ("shell_session", super::trace::flag(shell_sub.is_some())),
+                (
+                    "marker",
+                    match (marker.as_deref(), shell_sub.as_deref()) {
+                        (None, _) => "none",
+                        (Some(m), Some(s)) if m == s => "match",
+                        _ => "differs",
+                    },
+                ),
+                ("sign_in_in_flight", super::trace::flag(in_flight)),
+                ("decision", if needs { "sign_out" } else { "leave" }),
+            ],
         );
         if needs && !devices.reconciling.swap(true, Ordering::SeqCst) {
-            devices.service.sign_out_or_owe().await;
+            devices.service.sign_out_or_owe("reconcile").await;
             devices.reconciling.store(false, Ordering::SeqCst);
         }
     });
@@ -126,6 +169,7 @@ fn package_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
 
 /// Build the module, manage it, and start the service when this build can use one.
 pub fn install(app: &AppHandle, data_dir: &Path, api_base: Option<&str>) {
+    super::trace::init(data_dir);
     let service = DeviceService::new(Arc::new(TauriNotify(app.clone())), Timing::default());
     app.manage(DeviceState {
         service: service.clone(),
@@ -218,7 +262,7 @@ pub struct DevicesList {
     pub devices: Vec<super::bridge::Device>,
 }
 
-/// `Err` carries a stable code the screen maps to a message: `not_ready`, `not_signed_in`, `unavailable`.
+/// `Err` carries a stable code the screen maps to a message: `not_ready`, `no_location`, `not_signed_in`, `unavailable`.
 #[tauri::command]
 pub async fn devices_list(
     state: State<'_, DeviceState>,
@@ -240,6 +284,7 @@ pub async fn devices_list(
         .map(|devices| DevicesList { devices })
         .map_err(|e| match e {
             NotReady => "not_ready",
+            NoLocation => "no_location",
             NotSignedIn => "not_signed_in",
             Http => "unavailable",
         })
@@ -306,7 +351,12 @@ pub async fn devices_sign_in(
         .sign_in_as(&email, &password, &sub)
         .await
         .map_err(|_| "unavailable")?;
-    sign_in_result(&reply)
+    let result = sign_in_result(&reply);
+    super::trace::note(
+        "devices_sign_in",
+        &[("result", result.err().unwrap_or("ok"))],
+    );
+    result
 }
 
 #[tauri::command]
@@ -373,44 +423,73 @@ mod tests {
         assert_eq!(sign_in_result(&json!({"ok": false})), Err("unavailable"));
     }
 
+    use super::needs_sign_out_idle;
+
+    #[test]
+    fn nothing_is_signed_out_while_the_shell_is_handing_a_password_over() {
+        let ready_in = service("ready", true, "active");
+        // The service reports the account before the marker is written: without this guard the
+        // new session was signed out again (the correct password never led to a list).
+        assert!(needs_sign_out_idle(&ready_in, Some("tu_a"), None));
+        assert!(!needs_sign_out(&ready_in, Some("tu_a"), None, true));
+        assert!(!needs_sign_out(&ready_in, None, Some("tu_b"), true));
+        assert!(!needs_sign_out(
+            &service("starting", false, "none"),
+            None,
+            None,
+            true
+        ));
+    }
+
     #[test]
     fn the_service_is_signed_out_unless_it_holds_exactly_the_shells_account() {
         let ready_in = service("ready", true, "active");
         // No shell session: any account in the service goes.
-        assert!(needs_sign_out(&ready_in, None, Some("tu_a")));
-        assert!(needs_sign_out(
+        assert!(needs_sign_out_idle(&ready_in, None, Some("tu_a")));
+        assert!(needs_sign_out_idle(
             &service("ready", false, "active"),
             None,
             None
         ));
-        assert!(!needs_sign_out(
+        assert!(!needs_sign_out_idle(
             &service("ready", false, "none"),
             None,
             None
         ));
         // A shell session: only the matching marker keeps the service's account.
-        assert!(!needs_sign_out(&ready_in, Some("tu_a"), Some("tu_a")));
+        assert!(!needs_sign_out_idle(&ready_in, Some("tu_a"), Some("tu_a")));
         assert!(
-            needs_sign_out(&ready_in, Some("tu_a"), Some("tu_b")),
+            needs_sign_out_idle(&ready_in, Some("tu_a"), Some("tu_b")),
             "another person's marker"
         );
         assert!(
-            needs_sign_out(&ready_in, Some("tu_a"), None),
+            needs_sign_out_idle(&ready_in, Some("tu_a"), None),
             "no marker at all"
         );
         assert!(
-            !needs_sign_out(&service("ready", false, "none"), Some("tu_a"), None),
+            !needs_sign_out_idle(&service("ready", false, "none"), Some("tu_a"), None),
             "nobody in the service: nothing to do"
         );
-        // While it is starting the debt is recorded; in every other state there is no process to ask.
-        assert!(needs_sign_out(
+        // While it is starting the debt is recorded only when the shell has no session; with one,
+        // nothing is owed (the service may be restoring that very account).
+        assert!(needs_sign_out_idle(
+            &service("starting", false, "none"),
+            None,
+            None
+        ));
+        assert!(!needs_sign_out_idle(
             &service("starting", false, "none"),
             Some("tu_a"),
             Some("tu_a")
         ));
+        assert!(!needs_sign_out_idle(
+            &service("starting", false, "none"),
+            Some("tu_a"),
+            None
+        ));
         for state in ["absent", "failed", "stopped", "mismatch"] {
             assert!(
-                !needs_sign_out(&service(state, true, "active"), None, None),
+                !needs_sign_out_idle(&service(state, true, "active"), None, None),
                 "{state}"
             );
         }

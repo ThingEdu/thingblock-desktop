@@ -251,7 +251,7 @@ pub async fn identity_logout(
 ) -> Result<(), ()> {
     // The device service first (its reply takes about 3 s, never more than 12 s), then the shell.
     // Not running yet: the sign-out is owed and done as soon as it is ready.
-    devices.service.sign_out_or_owe().await;
+    devices.service.sign_out_or_owe("shell_logout").await;
     state.identity.logout().await;
     Ok(())
 }

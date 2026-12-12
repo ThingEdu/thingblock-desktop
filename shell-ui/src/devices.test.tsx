@@ -210,4 +210,16 @@ describe('the password box on the Devices screen', () => {
     await screen.findByRole('button', { name: /Sổ tay/ });
     expect(screen.queryByRole('button', { name: /Thiết bị/ })).toBeNull();
   });
+
+  it('an account with no location shows the empty state, not "sign in again"', async () => {
+    setup();
+    handlers.set('devices_state', () => ready);
+    handlers.set('devices_list', () => {
+      throw 'no_location';
+    });
+    const dialog = await open();
+    expect(await within(dialog).findByText('Chưa có thiết bị')).toBeInTheDocument();
+    expect(within(dialog).queryByText('Cần đăng nhập lại')).toBeNull();
+    expect(within(dialog).queryByLabelText('Mật khẩu')).toBeNull();
+  });
 });
