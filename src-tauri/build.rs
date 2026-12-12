@@ -28,6 +28,7 @@ const COMMANDS: &[&str] = &[
     "pick_save_path",
     "read_project_file",
     "set_window_title",
+    "show_home_window",
     "write_project_file",
 ];
 

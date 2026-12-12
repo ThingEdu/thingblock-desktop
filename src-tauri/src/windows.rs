@@ -64,6 +64,20 @@ pub fn home_language(app: AppHandle, lang: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// The shell's own "back to the home screen" button for the editor window.
+const EDITOR_BACK_SCRIPT: &str = include_str!("editor_back.js");
+
+/// Show the home window. Only the editor window may ask (`capabilities/editor.json`); the check
+/// here keeps it so even if the permission were granted elsewhere.
+#[tauri::command]
+pub fn show_home_window(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    if window.label() != EDITOR {
+        return Err("not the editor window".into());
+    }
+    show_home(&app);
+    Ok(())
+}
+
 const EDITOR_PAGE: &str = "editor/index.html";
 /// Where `tauri dev` serves the editor (its own dev server, see `npm run dev:ui`).
 const EDITOR_DEV_URL: &str = "http://localhost:8601";
@@ -207,6 +221,7 @@ fn create_editor(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let nav_app = app.clone();
     let new_window_app = app.clone();
     let builder = WebviewWindowBuilder::new(app, EDITOR, url)
+        .initialization_script(EDITOR_BACK_SCRIPT)
         .title(editor_title())
         .inner_size(1280.0, 800.0)
         .min_inner_size(900.0, 600.0)
@@ -403,6 +418,35 @@ mod tests {
         // Enter and Esc both mean the first button, "Ở lại".
         assert!(!leaves_after_question(true));
         assert!(leaves_after_question(false));
+    }
+
+    #[test]
+    fn only_the_editor_window_is_granted_the_way_back() {
+        let editor = include_str!("../capabilities/editor.json");
+        let home = include_str!("../capabilities/home.json");
+        assert!(editor.contains("allow-show-home-window"));
+        assert!(
+            !home.contains("allow-show-home-window"),
+            "home has no use for it"
+        );
+        let build = include_str!("../build.rs");
+        assert!(
+            build.contains("\"show_home_window\""),
+            "listed, so the capability files decide"
+        );
+    }
+
+    #[test]
+    fn the_injected_script_is_small_plain_and_calls_only_that_command() {
+        let script = EDITOR_BACK_SCRIPT;
+        assert!(script.len() < 4000);
+        assert!(
+            !script.contains("eval(")
+                && !script.contains("fetch(")
+                && !script.contains("XMLHttpRequest")
+        );
+        assert_eq!(script.matches("invoke(").count(), 1);
+        assert!(script.contains("invoke('show_home_window')"));
     }
 
     #[test]

@@ -78,6 +78,7 @@ pub fn run() {
             confirm_dialog::confirm_dialog,
             windows::open_editor,
             windows::home_language,
+            windows::show_home_window,
             windows::editor_close_answer,
             windows::editor_is_open,
             windows::close_editor_for_sign_out,

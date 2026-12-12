@@ -20,6 +20,7 @@
     "allow-pick-save-path",
     "allow-read-project-file",
     "allow-set-window-title",
+    "allow-show-home-window",
     "allow-write-project-file"
   ]
 }

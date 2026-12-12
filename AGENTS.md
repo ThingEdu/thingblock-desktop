@@ -173,6 +173,15 @@ language on the home screen, and at start-up only when the editor has none yet. 
 explicit choice wins, a restart never overwrites a language picked from the editor's own menu. The
 ThingBlock-specific strings stay English until T-384 (E2).
 
+## Way back from the editor
+
+`src-tauri/src/editor_back.js` is injected into the editor window (`initialization_script`): a 32 px
+shell-owned "Màn chính"/"Home" button in the empty right part of the editor's menu bar, left of the
+settings gear (fixed, `top: 10px; right: 56px`). It calls one command, `show_home_window`, granted to
+`capabilities/editor.json` only (the command also refuses any window but the editor). The editor
+code is untouched. Check it on screen whenever the editor's menu bar changes (900x600 and 1280x800,
+text at 200%): it must not cover a control.
+
 ## Sign-in (home window only)
 
 - `src-tauri/src/identity/` holds the whole sign-in: `client` (the account service API), `store`
