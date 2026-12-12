@@ -54,6 +54,8 @@ export interface DevicesState {
   signedIn: boolean;
   thingeduState: 'none' | 'opening' | 'active' | 'error';
   profile?: string | null;
+  /** The service's own back-off after too many sign-ins. */
+  retryAfterSec?: number | null;
 }
 
 export interface NotebookResult {
@@ -88,6 +90,8 @@ export const identity = {
     invoke<void>('identity_complete_password_change', { newPassword }),
   logout: () => invoke<void>('identity_logout'),
   cancel: () => invoke<void>('identity_cancel'),
+  devicesSignIn: (password: string, email?: string) =>
+    invoke<void>('devices_sign_in', { password, email: email ?? null }),
   devicesList: () => invoke<DevicesList>('devices_list'),
   devicesState: () => invoke<DevicesState>('devices_state'),
   capabilities: () => invoke<Capabilities>('shell_capabilities'),

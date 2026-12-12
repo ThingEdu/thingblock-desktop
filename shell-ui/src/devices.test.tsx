@@ -1,10 +1,10 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import { App } from './App';
 import { statusKey } from './devices';
-import { emit, handlers } from './test/tauriMock';
+import { called, emit, handlers } from './test/tauriMock';
 
 const ready = { state: 'ready', signedIn: true, thingeduState: 'active', profile: 'test' } as const;
 const adult = { state: 'signed_in', kind: 'adult', displayName: 'Cô Lan', remembered: true };
@@ -101,5 +101,113 @@ describe('Devices tile', () => {
     expect(statusKey({ ...ready, thingeduState: 'error' })).toBe('devices.status.relogin');
     expect(statusKey({ ...ready, state: 'mismatch' })).toBe('devices.status.mismatch');
     expect(statusKey({ ...ready, state: 'failed' })).toBe('devices.status.down');
+  });
+});
+
+describe('the password box on the Devices screen', () => {
+  const noSession = { ...ready, signedIn: false, thingeduState: 'none' } as const;
+
+  function setup(extra: Record<string, () => unknown> = {}) {
+    handlers.set('shell_capabilities', () => ({ devices: true, notebook: true, pair: 'test' }));
+    handlers.set('identity_state', () => adult);
+    handlers.set('devices_state', () => noSession);
+    for (const [cmd, fn] of Object.entries(extra)) handlers.set(cmd, fn);
+  }
+
+  const open = async () => {
+    render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: /Thiết bị/ }));
+    return screen.findByRole('dialog', { name: 'Thiết bị' });
+  };
+
+  it('asks for the password instead of a dead end, signs in, and then shows the list', async () => {
+    let signedIn = false;
+    setup({
+      devices_sign_in: () => {
+        signedIn = true;
+      },
+      devices_list: () => ({ devices: [{ id: 'l1', name: 'Đèn bàn', kind: 'light', room: 'Lab', power: 'on' }] }),
+    });
+    const dialog = await open();
+    expect(await within(dialog).findByText('Nhập mật khẩu để dùng thiết bị')).toBeInTheDocument();
+    expect(within(dialog).queryByText('Cần đăng nhập lại')).toBeNull();
+    await userEvent.type(within(dialog).getByLabelText('Mật khẩu'), 'mat-khau-1');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Tiếp tục' }));
+
+    expect(called('devices_sign_in')[0].args).toEqual({ password: 'mat-khau-1', email: null });
+    expect(within(dialog).getByLabelText('Mật khẩu')).toHaveValue('');
+    // The service reports it is signed in: the list replaces the box.
+    handlers.set('devices_state', () => ready);
+    await act(async () => emit('devices://changed', ready));
+    expect(signedIn).toBe(true);
+    expect(await screen.findByText('Đèn bàn')).toBeInTheDocument();
+    expect(screen.queryByText('Nhập mật khẩu để dùng thiết bị')).toBeNull();
+  });
+
+  it('says "Mật khẩu chưa đúng." for a wrong password, keeps the box, and does not touch the session', async () => {
+    setup({
+      devices_sign_in: () => {
+        throw 'wrong_password';
+      },
+    });
+    const dialog = await open();
+    await userEvent.type(await within(dialog).findByLabelText('Mật khẩu'), 'sai');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Tiếp tục' }));
+    expect(await within(dialog).findByText('Mật khẩu chưa đúng.')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Mật khẩu')).toBeInTheDocument();
+    expect(called('identity_logout')).toHaveLength(0);
+    expect(called('identity_login')).toHaveLength(0);
+    // The home screen still shows the person signed in.
+    expect(screen.getAllByText('Cô Lan').length).toBeGreaterThan(0);
+  });
+
+  it('shows the service\'s own wait after too many tries', async () => {
+    setup();
+    handlers.set('devices_state', () => ({ ...noSession, thingeduState: 'error', retryAfterSec: 17 }));
+    const dialog = await open();
+    expect(await within(dialog).findByText('Thử lại sau 17 giây.')).toBeInTheDocument();
+  });
+
+  it('Huỷ closes the screen and sends nothing', async () => {
+    setup();
+    const dialog = await open();
+    await userEvent.type(await within(dialog).findByLabelText('Mật khẩu'), 'x');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Huỷ' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(called('devices_sign_in')).toHaveLength(0);
+  });
+
+  it('asks for the e-mail once when an older session does not have it', async () => {
+    let attempts = 0;
+    setup({
+      devices_sign_in: () => {
+        attempts += 1;
+        if (attempts === 1) throw 'need_email';
+      },
+    });
+    const dialog = await open();
+    await userEvent.type(await within(dialog).findByLabelText('Mật khẩu'), 'mk');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Tiếp tục' }));
+    const email = await within(dialog).findByLabelText('Email');
+    await userEvent.type(email, 'co.lan@example.com');
+    await userEvent.type(within(dialog).getByLabelText('Mật khẩu'), 'mk');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Tiếp tục' }));
+    expect(called('devices_sign_in')[1].args).toEqual({ password: 'mk', email: 'co.lan@example.com' });
+  });
+
+  it('shows no box while the service is not ready, and none to a student', async () => {
+    setup();
+    handlers.set('devices_state', () => ({ ...noSession, state: 'starting' }));
+    const dialog = await open();
+    expect(await within(dialog).findByText('Đang kết nối…')).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText('Mật khẩu')).toBeNull();
+  });
+
+  it('a student has no Devices tile, so no box', async () => {
+    setup();
+    handlers.set('identity_state', () => ({ ...adult, kind: 'student' }));
+    render(<App />);
+    await screen.findByRole('button', { name: /Sổ tay/ });
+    expect(screen.queryByRole('button', { name: /Thiết bị/ })).toBeNull();
   });
 });

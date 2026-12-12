@@ -95,7 +95,8 @@ pub fn run() {
             notebook::notebook_open,
             identity::commands::shell_capabilities,
             device_service::commands::devices_state,
-            device_service::commands::devices_list
+            device_service::commands::devices_list,
+            device_service::commands::devices_sign_in
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {

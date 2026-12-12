@@ -130,6 +130,11 @@ pub struct Profile {
     pub sub: String,
     pub kind: Kind,
     pub display_name: Option<String>,
+    /// An adult's sign-in e-mail (not a secret, kept owner-only with the rest): the device service
+    /// needs it to sign in with the password the person types on the Devices screen. Older files
+    /// have none.
+    #[serde(default)]
+    pub email: Option<String>,
 }
 
 pub struct ProfileFile {

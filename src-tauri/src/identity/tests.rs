@@ -1564,6 +1564,7 @@ async fn kept_with_mark(f: &Fixture, first_send_ms: i64, window: u32) {
             sub: SUB.into(),
             kind: Kind::Adult,
             display_name: Some("Cô Lan".into()),
+            email: None,
         })
         .unwrap();
 }
@@ -1616,6 +1617,7 @@ async fn an_item_written_by_the_earlier_version_is_just_a_refresh_token() {
             sub: SUB.into(),
             kind: Kind::Adult,
             display_name: None,
+            email: None,
         })
         .unwrap();
     mock(
@@ -2056,4 +2058,57 @@ async fn two_sign_ins_racing_keep_the_first_and_close_the_second() {
         1,
         "the loser's session was closed at the service"
     );
+}
+
+#[tokio::test]
+async fn an_adults_email_is_kept_with_the_session_a_students_is_not_and_old_files_have_none() {
+    let f = fixture().await;
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/adult/login",
+        ok(tokens("adult", 900_000, REFRESH)),
+    )
+    .await;
+    f.identity
+        .login(" co.lan@example.com ", PASSWORD)
+        .await
+        .unwrap();
+    assert_eq!(
+        f.identity.email().await.as_deref(),
+        Some("co.lan@example.com")
+    );
+    let file = std::fs::read_to_string(f.dir.path().join("identity-profile.json")).unwrap();
+    assert!(file.contains("co.lan@example.com") && !file.contains(PASSWORD));
+    // A restart brings the e-mail back with the session.
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/refresh",
+        ok(pair("REFRESH-2", None)),
+    )
+    .await;
+    let restarted = new_identity(&f.server, &f.store, &f.events, &f.dir);
+    restarted.restore().await;
+    assert_eq!(
+        restarted.email().await.as_deref(),
+        Some("co.lan@example.com")
+    );
+
+    // A student has no e-mail to keep.
+    let g = fixture().await;
+    mock(
+        &g.server,
+        "POST",
+        "/v1/auth/student/login",
+        ok(tokens("student", 900_000, REFRESH)),
+    )
+    .await;
+    g.identity.login("tb100001", "pw").await.unwrap();
+    assert_eq!(g.identity.email().await, None);
+
+    // A profile file written before this field existed still reads.
+    let old: super::store::Profile =
+        serde_json::from_str(r#"{"sub":"tu_1","kind":"adult","displayName":"Cô Lan"}"#).unwrap();
+    assert_eq!(old.email, None);
 }

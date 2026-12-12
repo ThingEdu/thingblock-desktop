@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 
+import { PasswordField } from './account/PasswordField';
+import { ErrorLine } from './account/parts';
+
 import { Dialog } from './account/Dialog';
 import { identity, onDevicesChanged, type DeviceRow, type DevicesState } from './account/identity';
 import { t, useLang, type Key } from './i18n';
@@ -20,6 +23,77 @@ const POWER: Record<DeviceRow['power'], Key> = {
   off: 'devices.state.off',
   unknown: 'devices.state.unknown',
 };
+
+/**
+ * The shell is signed in but the device service has no account of its own (keys added later, the
+ * service restarted, a restored session): the adult types the password once, here. It goes to the
+ * service with the shell account's e-mail and is wiped; the shell's own session is never touched.
+ */
+function PasswordBox({ onCancel, retryAfter }: { onCancel: () => void; retryAfter?: number | null }) {
+  useLang();
+  const [password, setPassword] = useState('');
+  const [email, setEmail] = useState('');
+  const [askEmail, setAskEmail] = useState(false);
+  const [problem, setProblem] = useState<Key | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy || !password) return;
+    setBusy(true);
+    setProblem(null);
+    const sent = password;
+    setPassword('');
+    try {
+      await identity.devicesSignIn(sent, askEmail ? email : undefined);
+      // On success the service's state changes and the list replaces this box.
+    } catch (code) {
+      if (code === 'need_email') setAskEmail(true);
+      else setProblem(code === 'wrong_password' ? 'devices.password.wrong' : 'devices.status.down');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} noValidate>
+      <p>
+        <strong>{t('devices.password.title')}</strong>
+      </p>
+      {askEmail && (
+        <div className="field">
+          <label htmlFor="devices-email">{t('devices.password.email')}</label>
+          <input
+            id="devices-email"
+            type="email"
+            value={email}
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
+            onChange={(ev) => setEmail(ev.target.value)}
+          />
+        </div>
+      )}
+      <PasswordField
+        label={t('login.password')}
+        value={password}
+        onChange={setPassword}
+        autoComplete="current-password"
+        autoFocus={!askEmail}
+      />
+      <ErrorLine>{problem ? t(problem) : null}</ErrorLine>
+      {retryAfter ? <p className="hint">{t('devices.password.wait', { n: retryAfter })}</p> : null}
+      <div className="submit-row">
+        <button type="submit" className="primary" disabled={busy || !password || (askEmail && !email.includes('@'))}>
+          {t('devices.password.continue')}
+        </button>
+        <button type="button" className="secondary" onClick={onCancel}>
+          {t('login.cancel')}
+        </button>
+      </div>
+    </form>
+  );
+}
 
 /** The Devices screen: the state of the device service and the read-only list. */
 export function DevicesPanel({ onClose }: { onClose: () => void }) {
@@ -43,6 +117,7 @@ export function DevicesPanel({ onClose }: { onClose: () => void }) {
   }, []);
 
   const ready = state?.state === 'ready' && state.signedIn;
+  const needsPassword = state?.state === 'ready' && !state.signedIn;
   useEffect(() => {
     if (!ready) return;
     let alive = true;
@@ -61,7 +136,8 @@ export function DevicesPanel({ onClose }: { onClose: () => void }) {
     rows.kind === 'error' && rows.code === 'not_signed_in' ? 'devices.status.relogin' : statusKey(state);
   return (
     <Dialog title={t('devices.title')} onClose={onClose}>
-      <p role="status">{t(key)}</p>
+      {!needsPassword && <p role="status">{t(key)}</p>}
+      {needsPassword && <PasswordBox onCancel={onClose} retryAfter={state?.retryAfterSec} />}
       {ready && rows.kind === 'rows' && rows.rows.length === 0 && (
         <div>
           <p>
@@ -81,11 +157,13 @@ export function DevicesPanel({ onClose }: { onClose: () => void }) {
           ))}
         </ul>
       )}
-      <div className="submit-row">
-        <button type="button" className="secondary" autoFocus onClick={onClose}>
-          {t('common.close')}
-        </button>
-      </div>
+      {!needsPassword && (
+        <div className="submit-row">
+          <button type="button" className="secondary" autoFocus onClick={onClose}>
+            {t('common.close')}
+          </button>
+        </div>
+      )}
     </Dialog>
   );
 }

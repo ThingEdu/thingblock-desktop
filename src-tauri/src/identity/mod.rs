@@ -390,7 +390,7 @@ impl Identity {
         if login.contains('@') {
             match api.adult_login(login, password).await {
                 Ok(tokens) => {
-                    self.establish(tokens, epoch).await?;
+                    self.establish(tokens, Some(login), epoch).await?;
                     Ok(LoginOutcome::SignedIn)
                 }
                 Err(f) if f.code() == Some("EMAIL_NOT_VERIFIED") => Ok(LoginOutcome::NeedCode {
@@ -405,7 +405,7 @@ impl Identity {
                 .map_err(IdentityError::from_api)?
             {
                 StudentLogin::Ok(tokens) => {
-                    self.establish(tokens, epoch).await?;
+                    self.establish(tokens, None, epoch).await?;
                     Ok(LoginOutcome::SignedIn)
                 }
                 StudentLogin::PasswordChangeRequired {
@@ -433,7 +433,7 @@ impl Identity {
             .complete_password_change(pending.token.expose(), new_password)
             .await
         {
-            Ok(tokens) => self.establish(tokens, epoch).await,
+            Ok(tokens) => self.establish(tokens, None, epoch).await,
             Err(f) => {
                 // A refused password can be fixed and sent again with the same ticket; a ticket
                 // the service no longer accepts cannot.
@@ -459,7 +459,7 @@ impl Identity {
             .map_err(IdentityError::from_api)?
         {
             VerifyOutcome::SignedIn(tokens) => {
-                self.establish(tokens, epoch).await?;
+                self.establish(tokens, Some(email), epoch).await?;
                 Ok(VerifyResult::SignedIn)
             }
             VerifyOutcome::Verified => Ok(VerifyResult::SignIn),
@@ -490,7 +490,7 @@ impl Identity {
             .await
             .map_err(IdentityError::from_api)?;
         if let Some(tokens) = tokens {
-            self.establish(tokens, epoch).await?;
+            self.establish(tokens, Some(email), epoch).await?;
         }
         Ok(match outcome {
             ResetOutcome::SignedIn => ResetResult::SignedIn,
@@ -548,7 +548,7 @@ impl Identity {
     // ---- session ---------------------------------------------------------------------------
 
     /// Install a new session from the service's answer.
-    async fn establish(&self, tokens: Tokens, epoch: u64) -> Outcome<()> {
+    async fn establish(&self, tokens: Tokens, email: Option<&str>, epoch: u64) -> Outcome<()> {
         let _one_at_a_time = self.shared.establish_gate.lock().await;
         if self.shared.epoch.load(Ordering::SeqCst) != epoch {
             // The person cancelled while this was in flight: do not sign in, and do not leave
@@ -569,6 +569,9 @@ impl Identity {
             sub: tokens.account.sub.clone(),
             kind: tokens.account.kind,
             display_name: tokens.account.display_name.clone(),
+            email: email
+                .filter(|_| tokens.account.kind == Kind::Adult)
+                .map(|e| e.trim().to_string()),
         };
         // A new sign-in replaces whoever was kept on this computer.
         self.forget_stored().await;
@@ -938,6 +941,12 @@ impl Identity {
             (Phase::SignedIn, Some(token)) if left(&session) => Some(token),
             _ => None,
         }
+    }
+
+    /// The e-mail the signed-in adult typed (or the one kept with the session), if known.
+    pub async fn email(&self) -> Option<String> {
+        let session = self.shared.session.lock().await;
+        session.profile.as_ref().and_then(|p| p.email.clone())
     }
 
     /// Whether start-up has finished looking for a kept session.

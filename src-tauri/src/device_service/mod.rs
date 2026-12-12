@@ -182,6 +182,8 @@ pub struct PublicState {
     /// `none`, `opening`, `active` or `error`.
     pub thingedu_state: String,
     pub profile: Option<String>,
+    /// The service's own back-off after too many ThingEdu sign-ins (`RATE_LIMITED`).
+    pub retry_after_sec: Option<u64>,
 }
 
 impl PublicState {
@@ -192,6 +194,7 @@ impl PublicState {
             signed_in: false,
             thingedu_state: "none".into(),
             profile: None,
+            retry_after_sec: None,
         }
     }
 
@@ -375,6 +378,7 @@ impl DeviceService {
                 signed_in: false,
                 thingedu_state: "none".into(),
                 profile: None,
+                retry_after_sec: None,
             }
         });
 
@@ -503,7 +507,13 @@ impl DeviceService {
             Event::Status(body) => {
                 if let Some(state) = body.pointer("/thingedu/state").and_then(Value::as_str) {
                     let state = state.to_string();
-                    self.set(|s| s.thingedu_state = state);
+                    let retry = body
+                        .pointer("/thingedu/retry_after_s")
+                        .and_then(Value::as_u64);
+                    self.set(|s| {
+                        s.thingedu_state = state;
+                        s.retry_after_sec = retry;
+                    });
                 }
                 if let Some(signed_in) = body.get("signed_in").and_then(Value::as_bool) {
                     self.set(|s| s.signed_in = signed_in);

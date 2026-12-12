@@ -245,6 +245,70 @@ pub async fn devices_list(
         })
 }
 
+/// The service's answer to `sign_in` as the Devices screen needs it: `Ok`, or a stable code.
+/// `wrong_password` (Rogo status 2102), `busy` (another sign-in or a sign-out is running),
+/// `unavailable` (anything else).
+pub fn sign_in_result(reply: &serde_json::Value) -> Result<(), &'static str> {
+    use serde_json::Value;
+    if reply.get("ok").and_then(Value::as_bool) == Some(true) {
+        return Ok(());
+    }
+    let error = super::protocol::error_of(reply);
+    if error == Some("already_signed_in")
+        && reply.get("same_account").and_then(Value::as_bool) == Some(true)
+    {
+        return Ok(());
+    }
+    match (error, reply.get("rogo_status").and_then(Value::as_i64)) {
+        (Some("rogo_sign_in_failed"), Some(2102)) => Err("wrong_password"),
+        (Some(e), _) if e.contains("already running") || e.contains("sign_out running") => {
+            Err("busy")
+        }
+        _ => Err("unavailable"),
+    }
+}
+
+/// The adult types the password once, here: the shell account's e-mail (kept with the session, or
+/// typed once if an older session has none) and that password go to the service's `sign_in`, then
+/// the service gives the shell its token and the marker is written. The password is wiped after
+/// the write and never stored. The shell's own session is not touched, whatever the answer:
+/// a wrong password changes nothing but this box.
+#[tauri::command]
+pub async fn devices_sign_in(
+    state: State<'_, DeviceState>,
+    identity: State<'_, IdentityState>,
+    password: String,
+    email: Option<String>,
+) -> Result<(), &'static str> {
+    let password = zeroize::Zeroizing::new(password);
+    let shell = identity.identity.state().await;
+    let adult = matches!(shell.state, Phase::SignedIn | Phase::Offline)
+        && shell.kind == Some(crate::identity::client::Kind::Adult);
+    if !adult {
+        return Err("not_allowed");
+    }
+    if state.service.state().state != "ready" {
+        return Err("not_ready");
+    }
+    let sub = shell.sub.clone().unwrap_or_default();
+    let email = match identity.identity.email().await {
+        Some(e) => e,
+        None => match email
+            .map(|e| e.trim().to_string())
+            .filter(|e| e.contains('@'))
+        {
+            Some(e) => e,
+            None => return Err("need_email"),
+        },
+    };
+    let reply = state
+        .service
+        .sign_in_as(&email, &password, &sub)
+        .await
+        .map_err(|_| "unavailable")?;
+    sign_in_result(&reply)
+}
+
 #[tauri::command]
 pub fn devices_state(state: State<'_, DeviceState>) -> PublicState {
     state.service.state()
@@ -269,7 +333,44 @@ mod tests {
             signed_in,
             thingedu_state: thingedu.into(),
             profile: Some("test".into()),
+            retry_after_sec: None,
         }
+    }
+
+    #[test]
+    fn the_services_answer_to_a_sign_in_maps_to_the_screens_codes() {
+        use serde_json::json;
+        assert_eq!(
+            sign_in_result(&json!({"ok": true, "signed_in": true})),
+            Ok(())
+        );
+        assert_eq!(
+            sign_in_result(
+                &json!({"ok": false, "error": "already_signed_in", "same_account": true})
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            sign_in_result(
+                &json!({"ok": false, "error": "rogo_sign_in_failed", "rogo_status": 2102})
+            ),
+            Err("wrong_password")
+        );
+        assert_eq!(
+            sign_in_result(
+                &json!({"ok": false, "error": "rogo_sign_in_failed", "rogo_status": -1})
+            ),
+            Err("unavailable")
+        );
+        assert_eq!(
+            sign_in_result(&json!({"ok": false, "error": "sign_out running"})),
+            Err("busy")
+        );
+        assert_eq!(
+            sign_in_result(&json!({"ok": false, "error": "sign_in already running"})),
+            Err("busy")
+        );
+        assert_eq!(sign_in_result(&json!({"ok": false})), Err("unavailable"));
     }
 
     #[test]

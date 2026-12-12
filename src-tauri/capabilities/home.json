@@ -9,6 +9,7 @@
     "core:default",
     "allow-close-editor-for-sign-out",
     "allow-devices-list",
+    "allow-devices-sign-in",
     "allow-devices-state",
     "allow-editor-is-open",
     "allow-home-language",

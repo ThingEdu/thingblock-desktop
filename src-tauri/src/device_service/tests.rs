@@ -85,12 +85,13 @@ for line in sys.stdin:
             time.sleep(0.3)
         ok = c.get("password") != "wrong-password"
         state["signed"] = ok
-        out({"event": "reply", "cmd": cmd, "req": req, "ok": ok, "signed_in": ok,
-             "thingedu": {"state": "opening" if ok else "none"}})
         if ok:
+            out({"event": "reply", "cmd": cmd, "req": req, "ok": True, "signed_in": True,
+                 "thingedu": {"state": "opening"}})
             out({"event": "thingedu", "thingedu": {"state": "active", "display_name": "Co Lan"}})
         else:
-            out({"event": "reply", "cmd": cmd, "req": req, "ok": False, "error": "rogo_sign_in_failed", "rogo_status": 2102})
+            out({"event": "reply", "cmd": cmd, "req": req, "ok": False, "signed_in": False,
+                 "error": "rogo_sign_in_failed", "rogo_status": 2102})
     elif cmd == "sign_out":
         state["signed"] = False
         out({"event": "reply", "cmd": cmd, "req": req, "ok": True, "signed_in": False, "thingedu": {"state": "none"}})
@@ -1062,5 +1063,75 @@ async fn sign_out_revokes_the_shells_token_before_signing_out_and_the_list_then_
         f.service.list_devices().await.unwrap_err(),
         BridgeError::NotSignedIn
     );
+    f.service.stop().await;
+}
+
+#[tokio::test]
+async fn the_devices_screens_password_box_signs_the_service_in_without_touching_anything_else() {
+    // The shell is signed in, the service has no session of its own.
+    let f = fixture("ok", "test", "test");
+    f.service.start(f.config.clone()).await.unwrap();
+    until("ready", || f.service.state().state == "ready").await;
+    assert!(!f.service.state().signed_in);
+    assert_eq!(f.service.account_marker(), None);
+
+    // A wrong password: the service's own answer, mapped to the screen's code; nothing is kept.
+    let wrong = f
+        .service
+        .sign_in_as("co.lan@example.com", "wrong-password", "tu_a")
+        .await
+        .unwrap();
+    assert_eq!(commands::sign_in_result(&wrong), Err("wrong_password"));
+    assert!(!f.service.state().signed_in);
+    assert_eq!(
+        f.service.account_marker(),
+        None,
+        "no marker for a failed sign-in"
+    );
+    assert_eq!(
+        f.service.list_devices().await.unwrap_err(),
+        BridgeError::NotSignedIn
+    );
+
+    // The right one: signed in, marker written, token issued, the list is served.
+    let right = f
+        .service
+        .sign_in_as("co.lan@example.com", "pw", "tu_a")
+        .await
+        .unwrap();
+    assert_eq!(commands::sign_in_result(&right), Ok(()));
+    assert!(f.service.state().signed_in);
+    assert_eq!(f.service.account_marker().as_deref(), Some("tu_a"));
+    assert_eq!(f.service.list_devices().await.unwrap().len(), 3);
+    // The password went out once per attempt and is nowhere in the state.
+    let log = std::fs::read_to_string(f.config.data_dir.join("stdin.log")).unwrap();
+    assert_eq!(log.lines().filter(|l| *l == "sign_in").count(), 2);
+    assert!(!format!("{:?}", f.service.state()).contains("wrong-password"));
+    f.service.stop().await;
+}
+
+#[tokio::test]
+async fn the_services_own_back_off_reaches_the_screen() {
+    let f = fixture("ok", "test", "test");
+    f.service.start(f.config.clone()).await.unwrap();
+    until("ready", || f.service.state().state == "ready").await;
+    f.service
+        .on_event(
+            protocol::parse_line(r#"{"event":"thingedu","thingedu":{"state":"error","code":"RATE_LIMITED","retry_after_s":17}}"#).unwrap(),
+            "test",
+        )
+        .await;
+    let state = f.service.state();
+    assert_eq!(
+        (state.thingedu_state.as_str(), state.retry_after_sec),
+        ("error", Some(17))
+    );
+    f.service
+        .on_event(
+            protocol::parse_line(r#"{"event":"thingedu","thingedu":{"state":"active"}}"#).unwrap(),
+            "test",
+        )
+        .await;
+    assert_eq!(f.service.state().retry_after_sec, None);
     f.service.stop().await;
 }

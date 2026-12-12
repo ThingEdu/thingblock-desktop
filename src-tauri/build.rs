@@ -7,6 +7,7 @@ const COMMANDS: &[&str] = &[
     "close_editor_for_sign_out",
     "confirm_dialog",
     "devices_list",
+    "devices_sign_in",
     "devices_state",
     "editor_close_answer",
     "editor_is_open",
