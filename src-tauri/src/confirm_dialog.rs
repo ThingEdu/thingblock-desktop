@@ -20,7 +20,7 @@ pub async fn confirm_dialog(
     let (ok, cancel) = labels(ok_label, cancel_label);
     app.dialog()
         .message(message)
-        .title(title.unwrap_or_else(|| "ThingBlock".into()))
+        .title(title.unwrap_or_else(|| "ThingEdu".into()))
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(ok, cancel))
         .blocking_show()
@@ -50,6 +50,9 @@ mod tests {
 
     #[test]
     fn falls_back_to_english_for_missing_or_blank_labels() {
-        assert_eq!(labels(None, Some(" ".into())), ("OK".into(), "Cancel".into()));
+        assert_eq!(
+            labels(None, Some(" ".into())),
+            ("OK".into(), "Cancel".into())
+        );
     }
 }

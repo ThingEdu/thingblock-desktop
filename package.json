@@ -3,19 +3,27 @@
   "version": "0.8.0-preview-20261112",
   "private": true,
   "license": "AGPL-3.0-only",
+  "workspaces": [
+    "shell-ui"
+  ],
   "scripts": {
     "build:editor": "cross-env NODE_ENV=production npm --prefix ../thingblock-editor/packages/thingblock-gui run build:dev",
+    "build:shell-ui": "npm run build --workspace thingblock-shell-ui",
     "dev:editor": "npm --prefix ../thingblock-editor/packages/thingblock-gui run start",
+    "dev:shell-ui": "npm run dev --workspace thingblock-shell-ui",
+    "dev:ui": "concurrently -k -n shell,editor \"npm run dev:shell-ui\" \"npm run dev:editor\"",
     "dist": "tauri build",
     "dist:debug": "tauri build --debug",
     "stage:frontend": "bash scripts/stage-frontend.sh",
     "stage:frontend:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/stage-frontend.ps1",
     "stage:sidecar": "bash scripts/stage-sidecar.sh",
     "stage:sidecar:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/stage-sidecar.ps1",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test:shell-ui": "npm test --workspace thingblock-shell-ui"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",
+    "concurrently": "^9",
     "cross-env": "^7"
   }
 }
