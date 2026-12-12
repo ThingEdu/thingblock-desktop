@@ -1,11 +1,14 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../App';
-import { TABLES, setLang, t } from './index';
+import { EDITOR_LOCALE_KEY, TABLES, getLang, setLang, t } from './index';
 
-afterEach(() => setLang('vi'));
+afterEach(() => {
+  setLang('vi');
+  window.localStorage.clear();
+});
 
 describe('i18n', () => {
   it('has every key in both languages, none empty', () => {
@@ -63,5 +66,33 @@ describe('i18n', () => {
     const box = document.querySelector('.signin-box') as HTMLElement;
     const words = (box.textContent ?? '').split(/\s+/).filter((w) => /\p{L}/u.test(w));
     expect(words.length).toBeLessThanOrEqual(22);
+  });
+
+  it('shares the language with the editor: written on a change, never over the editor\'s own choice at start', async () => {
+    window.localStorage.clear();
+    setLang('en');
+    expect(window.localStorage.getItem(EDITOR_LOCALE_KEY)).toBe('en');
+    setLang('vi');
+    expect(window.localStorage.getItem(EDITOR_LOCALE_KEY)).toBe('vi');
+    // The person picks another language from the editor's own menu; the app is restarted: the
+    // shell does not write at start-up when the editor already has one.
+    window.localStorage.setItem(EDITOR_LOCALE_KEY, 'en');
+    vi.resetModules();
+    await import('./index');
+    expect(window.localStorage.getItem(EDITOR_LOCALE_KEY)).toBe('en');
+    // First run (nothing stored): the shell's default is written once.
+    window.localStorage.clear();
+    vi.resetModules();
+    await import('./index');
+    expect(window.localStorage.getItem(EDITOR_LOCALE_KEY)).toBe('vi');
+    expect(getLang()).toBeDefined();
+  });
+
+  it('works when storage is not available', () => {
+    const spy = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    expect(() => setLang('en')).not.toThrow();
+    spy.mockRestore();
   });
 });

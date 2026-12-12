@@ -165,6 +165,14 @@ name must change. Deliberately unchanged: the bundle identifier `com.thingblock.
 (single-instance lock, app data dir, `tell application id` quit path), the Keychain service
 `vn.thingedu.thingblock` and the link data dir `local_data_dir()/ThingBlock`.
 
+## Editor language
+
+The editor reads its language from `localStorage` key `thingblock.locale` (then the browser's); both
+windows share the app's origin. `shell-ui/src/i18n` writes that key when the person changes the
+language on the home screen, and at start-up only when the editor has none yet. Rule: the last
+explicit choice wins, a restart never overwrites a language picked from the editor's own menu. The
+ThingBlock-specific strings stay English until T-384 (E2).
+
 ## Sign-in (home window only)
 
 - `src-tauri/src/identity/` holds the whole sign-in: `client` (the account service API), `store`

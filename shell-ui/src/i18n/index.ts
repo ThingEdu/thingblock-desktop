@@ -149,7 +149,26 @@ function load(): Lang {
   return 'vi';
 }
 
+/**
+ * The editor keeps its own language in `localStorage` (`thingblock.locale`, read by its
+ * `detect-locale`); both windows share the app's origin, so the home screen can set it. The rule:
+ * the person's last explicit choice wins. Changing the language here writes it; starting the app
+ * writes it only when the editor has none yet, so a language chosen from the editor's own menu is
+ * never overwritten by a restart.
+ */
+export const EDITOR_LOCALE_KEY = 'thingblock.locale';
+
+function shareWithEditor(lang: Lang, onlyIfMissing: boolean): void {
+  try {
+    if (onlyIfMissing && window.localStorage.getItem(EDITOR_LOCALE_KEY)) return;
+    window.localStorage.setItem(EDITOR_LOCALE_KEY, lang);
+  } catch {
+    // No storage: the editor keeps its own default.
+  }
+}
+
 let current: Lang = load();
+shareWithEditor(current, true);
 const listeners = new Set<() => void>();
 
 export function getLang(): Lang {
@@ -165,6 +184,7 @@ export function setLang(lang: Lang): void {
     // Not kept for next time; still applies now.
   }
   document.documentElement.lang = lang;
+  shareWithEditor(lang, false);
   listeners.forEach((l) => l());
 }
 
