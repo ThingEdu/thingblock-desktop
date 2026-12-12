@@ -157,9 +157,12 @@ and checked against `MANIFEST.sha256` at start-up. Build: `scripts/build-macos.s
 
 The app's product name and the home window title are **ThingEdu** (`productName`, so the bundle is
 `ThingEdu.app` and the dmg `ThingEdu_<ver>_<arch>.dmg`); **ThingBlock** stays the name of the
-programming tile and of the editor window. Deliberately unchanged: the bundle identifier
-`com.thingblock.desktop` (single-instance lock, app data dir, `tell application id` quit path),
-`mainBinaryName` `ThingBlock` (process name, `check-quit-clean.sh`), the Keychain service
+programming tile and of the editor window. The macOS executable is `Contents/MacOS/ThingEdu`
+(`mainBinaryName`, the process name; it was `ThingBlock` until 12/12, the likely source of the
+"ThingBlock" in the local-network prompt, to be confirmed on screen). `check-quit-clean.sh` reads
+the executable name from `Info.plist`, so it follows; anything else that matches the old process
+name must change. Deliberately unchanged: the bundle identifier `com.thingblock.desktop`
+(single-instance lock, app data dir, `tell application id` quit path), the Keychain service
 `vn.thingedu.thingblock` and the link data dir `local_data_dir()/ThingBlock`.
 
 ## Sign-in (home window only)

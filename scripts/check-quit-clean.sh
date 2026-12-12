@@ -22,7 +22,7 @@ APP="${1:?usage: check-quit-clean.sh /path/to/ThingEdu.app [rounds] [modes]}"
 ROUNDS="${2:-5}"
 MODES="${3:-cmdq menu button dock term appleevent}"
 # NAME is what people see (the bundle name: Dock item, "Quit <name>" menu entry); PROC is the
-# executable and process name, which can differ (ThingEdu.app runs a binary called ThingBlock).
+# executable and process name, read from Info.plist (they can differ from the bundle name).
 NAME="$(basename "$APP" .app)"
 PROC="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
 EXE="$APP/Contents/MacOS"
