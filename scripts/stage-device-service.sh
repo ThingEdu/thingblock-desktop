@@ -5,14 +5,19 @@
 # is checked against components.lock.json and ThingEdges' FILES.sha256 (every file), and the
 # staged folder gets MANIFEST.sha256, which the app checks again at start-up.
 #   - profile `test` needs lib/profile-test-*.jar, profile `release` must not have it;
-#   - no key, no .env, no data dir is ever copied: the Rogo key set is NOT part of the bundle.
+#   - the package itself never holds a key. With --keys-file (or THINGEDU_DEVICE_KEYS_FILE) the key set
+#     is written into the STAGED copy as default.env (scripts/write-default-env.py), before the
+#     manifest, so the integrity check covers it; the file comes from outside the repository and
+#     is never tracked. Without it the build is unkeyed: the Devices tile needs a user keys file.
 set -euo pipefail
 
 PROFILE=""
+KEYS_FILE="${THINGEDU_DEVICE_KEYS_FILE:-}"
 while [ $# -gt 0 ]; do
     case "$1" in
         --profile) PROFILE="${2:-}"; shift 2 ;;
-        *) echo "usage: $0 --profile test|release" >&2; exit 2 ;;
+        --keys-file) KEYS_FILE="${2:-}"; shift 2 ;;
+        *) echo "usage: $0 --profile test|release [--keys-file <file outside the repo>]" >&2; exit 2 ;;
     esac
 done
 case "$PROFILE" in test|release) ;; *) echo "usage: $0 --profile test|release" >&2; exit 2 ;; esac
@@ -74,6 +79,17 @@ cp -RpL "$SRC_DIR/." "$OUT/"
 # Owner-writable, so a later build can copy over its own earlier copy.
 chmod -R u+w "$OUT"
 chmod +x "$OUT/bin/thingedges-device-service" "$OUT"/runtime/bin/*
+
+# The build's key set (optional), from a file outside the repository.
+if [ -n "$KEYS_FILE" ]; then
+    [ -f "$KEYS_FILE" ] || { echo "stage-device-service: keys file not found" >&2; exit 1; }
+    case "$(cd "$(dirname "$KEYS_FILE")" && pwd -P)/" in
+        "$DESKTOP_DIR"/*) echo "stage-device-service: the keys file must be outside the repository" >&2; exit 1 ;;
+    esac
+    python3 -I "$DESKTOP_DIR/scripts/write-default-env.py" "$KEYS_FILE" "$OUT/default.env"
+else
+    echo "NO KEYS EMBEDDED: this build is unkeyed. The Devices tile stays hidden unless the user has a device-service.env (0600) in the app data dir." >&2
+fi
 
 # The Temurin runtime inside is already signed and must stay as shipped (library validation
 # needs all its parts from one signer); nothing here re-signs it.

@@ -236,10 +236,18 @@ fn prepare(
     let dir = package_dir(app).ok_or("no_package")?;
     let executable = super::executable_in(&dir).ok_or("no_package")?;
     let demo = cfg!(debug_assertions) && std::env::var_os("THINGEDU_DEVICE_DEMO").is_some();
-    let keys = Keys::load(
+    let resolved = Keys::resolve(
         &|name| std::env::var(name).ok(),
         Some(&data_dir.join(KEYS_FILE)),
+        Some(&dir.join(super::BUNDLED_KEYS)),
     );
+    if resolved.user_file_refused {
+        // The person's own file is not used (loose permissions, a symlink, no keys): the bundled
+        // defaults are, if there are any. Said once in the trace, never with a value.
+        super::trace::note("keys: the user file was refused", &[]);
+    }
+    super::trace::note("keys", &[("source", resolved.source.word())]);
+    let keys = resolved.keys;
     if keys.is_none() && !demo {
         return Err("no_keys");
     }

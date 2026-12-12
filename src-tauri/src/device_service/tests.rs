@@ -1283,3 +1283,342 @@ async fn an_account_without_a_location_is_an_empty_state_not_a_sign_in_problem()
     );
     f.service.stop().await;
 }
+
+// ---- the key set shipped inside the app (build-time defaults) -----------------------------------
+
+fn write_keys(path: &Path, id: &str, secret: &str, mode: u32) {
+    std::fs::write(
+        path,
+        format!(
+            "THINGEDGES_APP_ID={id}\nTHINGEDGES_APP_SECRET={secret}\nTHINGEDGES_PRODUCTION=true\n"
+        ),
+    )
+    .unwrap();
+    set_mode(path, mode);
+}
+
+fn ids(resolved: &Resolved) -> (KeySource, Option<String>) {
+    (
+        resolved.source,
+        resolved.keys.as_ref().map(|k| k.app_id.to_string()),
+    )
+}
+
+#[test]
+fn key_precedence_environment_then_a_valid_user_file_then_the_bundled_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let user = dir.path().join("device-service.env");
+    let bundled = dir.path().join("default.env");
+    write_keys(&bundled, "bundled-id", "bundled-secret", 0o644);
+    let none = |_: &str| None;
+
+    // No user file: the bundled defaults are used.
+    let r = Keys::resolve(&none, Some(&user), Some(&bundled));
+    assert_eq!(ids(&r), (KeySource::Bundled, Some("bundled-id".into())));
+    assert!(!r.user_file_refused);
+
+    // A valid user file (0600, plain, both keys) wins.
+    write_keys(&user, "user-id", "user-secret", 0o600);
+    let r = Keys::resolve(&none, Some(&user), Some(&bundled));
+    assert_eq!(ids(&r), (KeySource::UserFile, Some("user-id".into())));
+
+    // The environment wins over both.
+    let env = |n: &str| match n {
+        "THINGEDGES_APP_ID" => Some("env-id".to_string()),
+        "THINGEDGES_APP_SECRET" => Some("env-secret".to_string()),
+        _ => None,
+    };
+    assert_eq!(
+        ids(&Keys::resolve(&env, Some(&user), Some(&bundled))),
+        (KeySource::Env, Some("env-id".into()))
+    );
+    // Half an environment is no environment.
+    let half = |n: &str| (n == "THINGEDGES_APP_ID").then(|| "env-id".to_string());
+    assert_eq!(
+        ids(&Keys::resolve(&half, Some(&user), Some(&bundled))).0,
+        KeySource::UserFile
+    );
+}
+
+#[test]
+fn an_unusable_user_file_is_ignored_and_the_bundled_defaults_are_used() {
+    let dir = tempfile::tempdir().unwrap();
+    let user = dir.path().join("device-service.env");
+    let bundled = dir.path().join("default.env");
+    write_keys(&bundled, "bundled-id", "bundled-secret", 0o644);
+    let none = |_: &str| None;
+    // Readable by others, a symlink, a folder, no keys in it: each is refused, never half-used.
+    write_keys(&user, "user-id", "user-secret", 0o644);
+    let loose = Keys::resolve(&none, Some(&user), Some(&bundled));
+    assert_eq!(ids(&loose), (KeySource::Bundled, Some("bundled-id".into())));
+    assert!(loose.user_file_refused);
+
+    std::fs::remove_file(&user).unwrap();
+    let real = dir.path().join("real.env");
+    write_keys(&real, "user-id", "user-secret", 0o600);
+    std::os::unix::fs::symlink(&real, &user).unwrap();
+    let link = Keys::resolve(&none, Some(&user), Some(&bundled));
+    assert_eq!(
+        (link.source, link.user_file_refused),
+        (KeySource::Bundled, true)
+    );
+
+    std::fs::remove_file(&user).unwrap();
+    std::fs::write(&user, "APP_KEY=only-one\n").unwrap();
+    set_mode(&user, 0o600);
+    assert_eq!(
+        Keys::resolve(&none, Some(&user), Some(&bundled)).source,
+        KeySource::Bundled
+    );
+
+    // With no bundled defaults either (an unkeyed build): no keys, and the refusal is reported.
+    let nothing = Keys::resolve(&none, Some(&user), None);
+    assert_eq!(
+        (
+            nothing.source,
+            nothing.keys.is_none(),
+            nothing.user_file_refused
+        ),
+        (KeySource::None, true, true)
+    );
+}
+
+#[test]
+fn an_unkeyed_build_has_no_keys_unless_the_user_brings_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let none = |_: &str| None;
+    let r = Keys::resolve(
+        &none,
+        Some(&dir.path().join("device-service.env")),
+        Some(&dir.path().join("default.env")),
+    );
+    assert_eq!(
+        (r.source, r.keys.is_none(), r.user_file_refused),
+        (KeySource::None, true, false)
+    );
+    // A bundled file that is a symlink or has half a key set is not used.
+    let real = dir.path().join("real.env");
+    write_keys(&real, "id", "secret", 0o644);
+    std::os::unix::fs::symlink(&real, dir.path().join("default.env")).unwrap();
+    assert!(
+        Keys::resolve(&none, None, Some(&dir.path().join("default.env")))
+            .keys
+            .is_none()
+    );
+    let user = dir.path().join("device-service.env");
+    write_keys(&user, "user-id", "user-secret", 0o600);
+    assert_eq!(
+        Keys::resolve(&none, Some(&user), Some(&dir.path().join("default.env"))).source,
+        KeySource::UserFile
+    );
+}
+
+#[test]
+fn keys_stay_out_of_debug_output_the_command_line_and_the_trace() {
+    let keys = Keys::parse("THINGEDGES_APP_ID=SHOWN-NEVER-ID-1234567890\nTHINGEDGES_APP_SECRET=SHOWN-NEVER-SECRET-99\n").unwrap();
+    let resolved = Resolved {
+        keys: Some(keys.clone()),
+        source: KeySource::Bundled,
+        user_file_refused: false,
+    };
+    assert!(!format!("{:?}", resolved.keys).contains("SHOWN-NEVER"));
+    assert_eq!(resolved.source.word(), "bundled");
+    let config = Config {
+        account_marker: None,
+        package_dir: PathBuf::from("/p"),
+        executable: PathBuf::from("/p/bin/x"),
+        data_dir: PathBuf::from("/d"),
+        expected_profile: "test",
+        thingedu_url: None,
+        keys: Some(keys),
+        demo: false,
+    };
+    assert!(!format!("{config:?}").contains("SHOWN-NEVER"));
+    assert!(config.args().iter().all(|a| !a.contains("SHOWN-NEVER")));
+    let env: Vec<_> = config
+        .env()
+        .into_iter()
+        .map(|(k, v)| (k, v.to_string()))
+        .collect();
+    assert_eq!(
+        env.iter()
+            .filter(|(_, v)| v.contains("SHOWN-NEVER"))
+            .count(),
+        2,
+        "only the child's environment carries them"
+    );
+    assert!(env
+        .iter()
+        .any(|(k, v)| *k == "THINGEDGES_PRODUCTION" && v == "true"));
+}
+
+fn script() -> Option<PathBuf> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../scripts/write-default-env.py");
+    let python = std::process::Command::new("python3")
+        .arg("--version")
+        .output()
+        .ok()?;
+    (python.status.success() && path.exists()).then_some(path)
+}
+
+#[test]
+fn the_build_step_writes_the_defaults_file_privately_and_prints_only_a_masked_key() {
+    let Some(script) = script() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("keys");
+    // Built at run time so that no key-like literal sits in the source.
+    let (app_key, app_secret) = (
+        format!("{}{}", "ABCDEF", "0123456789abcdefWXYZ"),
+        format!("{}{}", "SECRET-", "0123456789-abcdef"),
+    );
+    std::fs::write(
+        &input,
+        format!("APP_KEY={app_key}\nAPP_SECRET={app_secret}\n"),
+    )
+    .unwrap();
+    let out = dir.path().join("default.env");
+    let run = std::process::Command::new("python3")
+        .args(["-I"])
+        .arg(&script)
+        .arg(&input)
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(run.status.success());
+    let said =
+        String::from_utf8_lossy(&run.stdout).to_string() + &String::from_utf8_lossy(&run.stderr);
+    assert!(said.contains("ABCDEF...WXYZ"), "{said}");
+    assert!(
+        !said.contains(&app_secret) && !said.contains(&app_key),
+        "no full value in the output: {said}"
+    );
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        std::fs::metadata(&out).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let written = std::fs::read_to_string(&out).unwrap();
+    let parsed = Keys::parse(&written).unwrap();
+    assert_eq!(
+        (parsed.app_id.as_str(), parsed.app_secret.as_str()),
+        (app_key.as_str(), app_secret.as_str())
+    );
+    assert!(written.contains("THINGEDGES_PRODUCTION=true"));
+
+    // The other spelling, a missing half, a short key (not shown), an unreadable file.
+    std::fs::write(&input, "THINGEDGES_APP_ID=short\nTHINGEDGES_APP_SECRET=s\n").unwrap();
+    let short = std::process::Command::new("python3")
+        .args(["-I"])
+        .arg(&script)
+        .arg(&input)
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(short.status.success() && String::from_utf8_lossy(&short.stdout).contains("not shown"));
+    assert!(!String::from_utf8_lossy(&short.stdout).contains("short\n"));
+    std::fs::write(&input, "APP_KEY=only-the-key-1234567890\n").unwrap();
+    let half = std::process::Command::new("python3")
+        .args(["-I"])
+        .arg(&script)
+        .arg(&input)
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(!half.status.success());
+    assert!(!String::from_utf8_lossy(&half.stderr).contains("only-the-key"));
+    let missing = std::process::Command::new("python3")
+        .args(["-I"])
+        .arg(&script)
+        .arg(dir.path().join("nope"))
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+}
+
+/// The repository stays key-free: no tracked file may be an env file or carry a key-like
+/// assignment, and (when the keys file of the build Mac is there) none may contain its values.
+#[test]
+fn no_key_material_is_tracked_in_git() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let Ok(listing) = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["ls-files", "-z"])
+        .output()
+    else {
+        return;
+    };
+    if !listing.status.success() {
+        return; // not a git checkout (a source archive)
+    }
+    let files: Vec<String> = String::from_utf8_lossy(&listing.stdout)
+        .split('\0')
+        .filter(|f| !f.is_empty())
+        .map(str::to_string)
+        .collect();
+    assert!(!files.is_empty());
+    // The values of the local keys file, when there is one.
+    let local: Vec<String> = std::env::var("HOME")
+        .ok()
+        .and_then(|h| {
+            std::fs::read_to_string(PathBuf::from(h).join(".config/rogo/thingedu_production")).ok()
+        })
+        .map(|t| {
+            t.lines()
+                .filter_map(|l| l.split_once('='))
+                .map(|(_, v)| v.trim().trim_matches(|c| c == '"' || c == '\'').to_string())
+                .filter(|v| v.len() >= 12)
+                .collect()
+        })
+        .unwrap_or_default();
+    let key_like = |line: &str| {
+        let Some((name, value)) = line.split_once('=') else {
+            return false;
+        };
+        let name = name.trim().trim_start_matches("export ").trim();
+        let named = [
+            "APP_KEY",
+            "APP_SECRET",
+            "APP_ID",
+            "THINGEDGES_APP_ID",
+            "THINGEDGES_APP_SECRET",
+        ]
+        .contains(&name);
+        let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
+        named
+            && value.len() >= 16
+            && value
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+/_-".contains(c))
+    };
+    for file in &files {
+        let name = file.rsplit('/').next().unwrap_or(file);
+        assert!(
+            !name.ends_with(".env") && name != ".env",
+            "an env file is tracked: {file}"
+        );
+        let path = root.join(file);
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if meta.len() > 2_000_000 {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        }; // binary files
+        for line in text.lines() {
+            assert!(
+                !key_like(line),
+                "a key-like assignment is tracked in {file}"
+            );
+        }
+        for value in &local {
+            assert!(
+                !text.contains(value.as_str()),
+                "a value of the local keys file is tracked in {file}"
+            );
+        }
+    }
+}

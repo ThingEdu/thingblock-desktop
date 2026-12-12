@@ -145,13 +145,38 @@ released independently; this shell pins to built artifacts.
 
 `src-tauri/src/device_service/`: the shell starts the ThingEdges service with `--control stdio`, reads
 `ready.profile` (test build: `test`, release build: `release`; anything else stops it), passes the
-Rogo keys only in the child's environment (from the shell's environment or a 0600 `device-service.env`
-in the app data dir, never in the repo or the bundle), hands the typed password over once after an
+Rogo keys only in the child's environment (never on the command line, never logged or traced; source order:
+the shell's environment, then a valid user file, then the bundled defaults, see "Keys" below), hands the typed password over once after an
 adult sign-in, asks for `local_token` (replace:true) after every service sign-in and reads
 `/v1/devices` + `/v1/states` with it (read-only; no pairing code in the shell), signs the service out
 whenever the shell has no session, and stops it on every quit path (stdin closed, 10 s, SIGTERM, 3 s,
 SIGKILL). The package is pinned in `components.lock.json`, staged by `scripts/stage-device-service.sh`
 and checked against `MANIFEST.sha256` at start-up. Build: `scripts/build-macos.sh --profile test|release`.
+
+### Keys (the Rogo key set of the device service)
+
+The repository holds no key. A build can embed the team's key set so the Thiết bị tile works with no
+manual file: `scripts/build-macos.sh --profile test|release --keys-file <file outside the repo>` (or
+`THINGEDU_DEVICE_KEYS_FILE`; on the build Mac `~/.config/rogo/thingedu_production`, lines `APP_KEY=` and
+`APP_SECRET=`). `scripts/write-default-env.py` writes `device-service/default.env` into the STAGED
+package (`THINGEDGES_APP_ID`, `THINGEDGES_APP_SECRET`, `THINGEDGES_PRODUCTION=true`) before the manifest
+is made, so `MANIFEST.sha256` covers it; the build prints only the first 6 and last 4 characters of the app
+key. Both profiles use the same production Rogo key set (test accounts exist only on Rogo production).
+Without `--keys-file` the build is unkeyed and says so (`NO KEYS EMBEDDED`): the tile stays hidden unless
+the user has a `device-service.env`.
+
+At run time (`Keys::resolve`): the shell's environment (both names) > the user's
+`~/Library/Application Support/com.thingblock.desktop/device-service.env` when it is a plain file of this user
+that nobody else can read and has both keys (it WINS) > the bundled `default.env`. A user file that is loose,
+a symlink or without keys is refused, noted in the trace ("keys: the user file was refused", never a value),
+and the bundled defaults are used. The trace names only the source word (`environment`, `user_file`,
+`bundled`, `none`).
+
+**A keyed dmg/.app contains an app secret** (readable by anyone who can read the app): for the team only,
+never published. `scripts/check-bundle-keys.sh <app> <keys-file>` checks that the key set is in exactly one
+file of the bundle (`default.env`); an unkeyed build must have none. Never in git: `.gitignore` covers `*.env`, and
+the test `no_key_material_is_tracked_in_git` fails on a tracked env file, a key-like assignment, or any value of
+the local keys file.
 
 ### Diagnosing the device service on a real account
 

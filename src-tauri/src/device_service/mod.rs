@@ -81,47 +81,131 @@ impl std::fmt::Debug for Keys {
 }
 
 impl Keys {
-    /// From the shell's own environment first, then from an untracked file the person or the
-    /// installer put in the app data dir (`KEY=VALUE` lines; `#` comments). Never from the repo.
-    pub fn load(env: &dyn Fn(&str) -> Option<String>, file: Option<&Path>) -> Option<Self> {
-        let pick = |values: &HashMap<String, String>, names: &[&str]| {
+    /// The key set from KEY=VALUE text (`#` comments; the names `THINGEDGES_APP_ID` / `APP_ID` /
+    /// `APP_KEY` and `THINGEDGES_APP_SECRET` / `APP_SECRET`). Both halves are needed.
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut values: HashMap<String, String> = HashMap::new();
+        for line in text.lines() {
+            let line = line.trim();
+            if line.starts_with('#') {
+                continue;
+            }
+            if let Some((k, v)) = line.split_once('=') {
+                let v = v.trim().trim_matches(|c| c == '"' || c == '\'');
+                values
+                    .entry(k.trim().to_string())
+                    .or_insert_with(|| v.to_string());
+            }
+        }
+        let pick = |names: &[&str]| {
             names
                 .iter()
                 .find_map(|n| values.get(*n).filter(|v| !v.is_empty()).cloned())
         };
-        let mut values: HashMap<String, String> = HashMap::new();
-        for name in ["THINGEDGES_APP_ID", "THINGEDGES_APP_SECRET"] {
-            if let Some(v) = env(name) {
-                values.insert(name.into(), v);
-            }
-        }
-        if values.len() < 2 {
-            if let Some(text) = file
-                .filter(|p| keys_file_is_private(p))
-                .and_then(|p| std::fs::read_to_string(p).ok())
-            {
-                for line in text.lines() {
-                    let line = line.trim();
-                    if line.starts_with('#') {
-                        continue;
-                    }
-                    if let Some((k, v)) = line.split_once('=') {
-                        let v = v.trim().trim_matches(|c| c == '"' || c == '\'');
-                        values
-                            .entry(k.trim().to_string())
-                            .or_insert_with(|| v.to_string());
-                    }
-                }
-            }
-        }
-        let id = pick(&values, &["THINGEDGES_APP_ID", "APP_ID", "APP_KEY"])?;
-        let secret = pick(&values, &["THINGEDGES_APP_SECRET", "APP_SECRET"])?;
+        let id = pick(&["THINGEDGES_APP_ID", "APP_ID", "APP_KEY"])?;
+        let secret = pick(&["THINGEDGES_APP_SECRET", "APP_SECRET"])?;
         Some(Self {
             app_id: Zeroizing::new(id),
             app_secret: Zeroizing::new(secret),
         })
     }
+
+    /// Where the key set comes from, strongest first:
+    /// 1. the shell's own environment (both names);
+    /// 2. the user's file in the app data dir, when it is a private plain file with both keys
+    ///    (it WINS over the bundled one);
+    /// 3. the defaults file inside the app (`default.env`, written at build time from a file outside
+    ///    the repository; it is covered by the package manifest).
+    ///
+    /// A user file that is not private, not a plain file, or has no usable keys is refused and
+    /// the bundled defaults are used instead (`user_file_refused` tells the caller, who traces it).
+    pub fn resolve(
+        env: &dyn Fn(&str) -> Option<String>,
+        user_file: Option<&Path>,
+        bundled: Option<&Path>,
+    ) -> Resolved {
+        if let (Some(id), Some(secret)) = (
+            env("THINGEDGES_APP_ID").filter(|v| !v.is_empty()),
+            env("THINGEDGES_APP_SECRET").filter(|v| !v.is_empty()),
+        ) {
+            return Resolved {
+                keys: Some(Self {
+                    app_id: Zeroizing::new(id),
+                    app_secret: Zeroizing::new(secret),
+                }),
+                source: KeySource::Env,
+                user_file_refused: false,
+            };
+        }
+        let mut user_file_refused = false;
+        if let Some(path) = user_file.filter(|p| std::fs::symlink_metadata(p).is_ok()) {
+            let keys = keys_file_is_private(path)
+                .then(|| std::fs::read_to_string(path).ok())
+                .flatten()
+                .and_then(|text| Self::parse(&text));
+            match keys {
+                Some(keys) => {
+                    return Resolved {
+                        keys: Some(keys),
+                        source: KeySource::UserFile,
+                        user_file_refused: false,
+                    }
+                }
+                None => user_file_refused = true,
+            }
+        }
+        let keys = bundled
+            .filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file()))
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|text| Self::parse(&text));
+        let source = if keys.is_some() {
+            KeySource::Bundled
+        } else {
+            KeySource::None
+        };
+        Resolved {
+            keys,
+            source,
+            user_file_refused,
+        }
+    }
+
+    /// The user's file or the environment only (no bundled defaults).
+    #[cfg(test)]
+    pub fn load(env: &dyn Fn(&str) -> Option<String>, file: Option<&Path>) -> Option<Self> {
+        Self::resolve(env, file, None).keys
+    }
 }
+
+/// Which source the key set came from (a word for the trace; never the keys).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeySource {
+    Env,
+    UserFile,
+    Bundled,
+    None,
+}
+
+impl KeySource {
+    pub fn word(self) -> &'static str {
+        match self {
+            KeySource::Env => "environment",
+            KeySource::UserFile => "user_file",
+            KeySource::Bundled => "bundled",
+            KeySource::None => "none",
+        }
+    }
+}
+
+pub struct Resolved {
+    pub keys: Option<Keys>,
+    pub source: KeySource,
+    /// A user file was there and was not usable (not private, not a plain file, no keys).
+    pub user_file_refused: bool,
+}
+
+/// The defaults file written into the package at build time.
+pub const BUNDLED_KEYS: &str = "default.env";
 
 #[derive(Debug, Clone)]
 pub struct Config {
