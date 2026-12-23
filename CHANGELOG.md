@@ -7,6 +7,16 @@ this file is the one place that says what changed across all of them.
 Entries name the PR that carries the change and whether it is merged or still open, because a
 preview installer can contain work that no `main`/`master` has yet.
 
+## 0.9.0-preview-20261223
+
+Desktop only, macOS arm64 trial build for the team, not published. Editor and link are the commits
+pinned in `components.lock.json`.
+
+- ThingEdu home window in the new design, on the 0.9 editor (draft PRs #16, #17, #18).
+- The home screen language is always the editor's language too.
+- A student who forgot the password is told to ask the mentor.
+- The build checks the finished app (`scripts/check-bundle.sh`).
+
 ## 0.9.0-preview-20261120
 
 Built from desktop `develop` against editor `develop` and link `develop`. Everything below is

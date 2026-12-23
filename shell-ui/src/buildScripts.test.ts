@@ -107,3 +107,29 @@ describe('the pinned components', () => {
     expect(scripts['build:editor']).toMatch(/-- --base=\/editor\/$/);
   });
 });
+
+describe('the version number', () => {
+  const read = (name: string) => readFileSync(join(DESKTOP, name), 'utf8');
+
+  it('is the same everywhere it is written', () => {
+    const { version } = JSON.parse(read('src-tauri/tauri.conf.json'));
+    const lock = JSON.parse(read('package-lock.json'));
+    expect({
+      package: JSON.parse(read('package.json')).version,
+      shellUi: JSON.parse(read('shell-ui/package.json')).version,
+      lock: lock.version,
+      lockRoot: lock.packages[''].version,
+      lockShellUi: lock.packages['shell-ui'].version,
+      cargo: read('src-tauri/Cargo.toml').match(/^version = "([^"]+)"/m)?.[1],
+      cargoLock: read('src-tauri/Cargo.lock').match(/name = "app"\nversion = "([^"]+)"/)?.[1],
+    }).toEqual({
+      package: version,
+      shellUi: version,
+      lock: version,
+      lockRoot: version,
+      lockShellUi: version,
+      cargo: version,
+      cargoLock: version,
+    });
+  });
+});
