@@ -43,6 +43,11 @@ pub fn outside_bundle(real: &Path, dir: &Path) -> std::io::Result<PathBuf> {
     match std::fs::read_link(&link) {
         Ok(current) if current == real => return Ok(link),
         Ok(_) => std::fs::remove_file(&link)?,
+        // Something that is not a symlink sits under the helper's name in the app's own folder.
+        // Starting from inside the bundle instead would lose the protection, so it is replaced.
+        Err(_) if link.symlink_metadata().is_ok_and(|m| m.is_file()) => {
+            std::fs::remove_file(&link)?
+        }
         Err(_) => {}
     }
     std::os::unix::fs::symlink(real, &link)?;
@@ -79,6 +84,18 @@ mod tests {
 
         let link = outside_bundle(&new, &dir).unwrap();
         assert_eq!(std::fs::read_link(&link).unwrap(), new);
+    }
+
+    #[test]
+    fn a_plain_file_in_the_way_is_replaced_by_the_symlink() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("data");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("thingblock-link"), b"left over").unwrap();
+        let real = tmp.path().join("bundle").join("thingblock-link");
+
+        let link = outside_bundle(&real, &dir).unwrap();
+        assert_eq!(std::fs::read_link(&link).unwrap(), real);
     }
 
     #[test]

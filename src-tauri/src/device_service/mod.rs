@@ -269,6 +269,9 @@ pub struct PublicState {
     pub profile: Option<String>,
     /// The service's own back-off after too many ThingEdu sign-ins (`RATE_LIMITED`).
     pub retry_after_sec: Option<u64>,
+    /// The shell is signing the service in right now: not the moment to ask for a password or
+    /// to read the list.
+    pub signing_in: bool,
 }
 
 impl PublicState {
@@ -280,6 +283,7 @@ impl PublicState {
             thingedu_state: "none".into(),
             profile: None,
             retry_after_sec: None,
+            signing_in: false,
         }
     }
 
@@ -470,6 +474,7 @@ impl DeviceService {
                 thingedu_state: "none".into(),
                 profile: None,
                 retry_after_sec: None,
+                signing_in: self.sign_in_in_flight(),
             }
         });
 
@@ -984,9 +989,17 @@ impl DeviceService {
             "ready" => {
                 // This app's own pairings end with the person's session.
                 self.revoke_entries(true).await;
-                if let Err(e) = self.sign_out(reason).await {
-                    log::warn!("device service sign-out: {e:?}");
-                    self.inner.owed_signout.store(true, Ordering::SeqCst);
+                // Done only when the service says `ok:true` (`pending` included: the service
+                // guarantees it). A refusal leaves the account in, so the sign-out stays owed.
+                match self.sign_out(reason).await {
+                    Ok(reply) if reply.get("ok").and_then(Value::as_bool) == Some(true) => {}
+                    other => {
+                        log::warn!(
+                            "device service sign-out not done: {:?}",
+                            other.map(|_| "refused")
+                        );
+                        self.inner.owed_signout.store(true, Ordering::SeqCst);
+                    }
                 }
             }
             // Starting, failed, stopped, mismatch: the service may still hold an account that the
@@ -1007,8 +1020,9 @@ impl DeviceService {
         sub: &str,
     ) -> Result<Value, CallError> {
         // Until this returns the service may be "signed in" before the marker says whose it is:
-        // the shell's reconcile must wait (it would sign the new session out again).
-        let _in_flight = InFlight::start(&self.inner.signing_in);
+        // the shell's reconcile must wait (it would sign the new session out again). When the
+        // guard goes, the state change runs the reconcile once more, on the settled marker.
+        let _in_flight = self.begin_sign_in();
         // The marker is written BEFORE the password is sent and put back if the sign-in fails, so
         // there is no moment in which the service holds the account without the marker naming it.
         let before = self.account_marker();
@@ -1020,7 +1034,10 @@ impl DeviceService {
             "sign_in_as: finished",
             &[("accepted", trace::flag(accepted))],
         );
-        if !accepted {
+        if accepted {
+            // The service holds this account now: a sign-out owed for an earlier one is moot.
+            self.inner.owed_signout.store(false, Ordering::SeqCst);
+        } else {
             match before {
                 Some(previous) => self.write_marker(&previous),
                 None => self.clear_marker(),
@@ -1065,6 +1082,18 @@ impl DeviceService {
             }
         }
         Ok(reply)
+    }
+
+    /// A sign-in to the service is under way until the guard is dropped. Taken before the task
+    /// that signs in is spawned, so there is no moment in which the screen sees neither.
+    pub fn begin_sign_in(&self) -> SigningIn {
+        self.inner.signing_in.fetch_add(1, Ordering::SeqCst);
+        self.publish_signing_in();
+        SigningIn(self.clone())
+    }
+
+    fn publish_signing_in(&self) {
+        self.set(|s| s.signing_in = self.sign_in_in_flight());
     }
 
     /// Is a sign-in to the service running right now?
@@ -1207,19 +1236,13 @@ pub fn keys_file_is_private(path: &Path) -> bool {
     path.is_file()
 }
 
-/// Counts a sign-in that is running; the count goes down when it is dropped.
-struct InFlight<'a>(&'a AtomicUsize);
+/// A sign-in that is running (`DeviceService::begin_sign_in`); it ends when this is dropped.
+pub struct SigningIn(DeviceService);
 
-impl<'a> InFlight<'a> {
-    fn start(counter: &'a AtomicUsize) -> Self {
-        counter.fetch_add(1, Ordering::SeqCst);
-        Self(counter)
-    }
-}
-
-impl Drop for InFlight<'_> {
+impl Drop for SigningIn {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        self.0.inner.signing_in.fetch_sub(1, Ordering::SeqCst);
+        self.0.publish_signing_in();
     }
 }
 

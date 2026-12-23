@@ -5,14 +5,14 @@
 # is checked against components.lock.json and ThingEdges' FILES.sha256 (every file), and the
 # staged folder gets MANIFEST.sha256, which the app checks again at start-up.
 #   - profile `test` needs lib/profile-test-*.jar, profile `release` must not have it;
-#   - the package itself never holds a key. With --keys-file (or THINGEDU_DEVICE_KEYS_FILE) the key set
+#   - the package itself never holds a key. With --keys-file (never from the environment) the key set
 #     is written into the STAGED copy as default.env (scripts/write-default-env.py), before the
 #     manifest, so the integrity check covers it; the file comes from outside the repository and
 #     is never tracked. Without it the build is unkeyed: the Devices tile needs a user keys file.
 set -euo pipefail
 
 PROFILE=""
-KEYS_FILE="${THINGEDU_DEVICE_KEYS_FILE:-}"
+KEYS_FILE=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --profile) PROFILE="${2:-}"; shift 2 ;;
