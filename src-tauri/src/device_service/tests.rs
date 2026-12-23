@@ -1792,6 +1792,8 @@ fn run_build(extra_secret_file: bool, keyed: bool) -> (bool, String, PathBuf, te
     );
     // The throwaway tree has no sibling checkouts; the pin check has its own tests (shell-ui).
     write(&scripts.join("check-components.sh"), "#!/bin/sh\n");
+    // The same for the checks of the finished app; the key check stays the real one.
+    write(&scripts.join("check-bundle.sh"), "#!/bin/sh\n");
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     // Built at run time so that no key-like literal sits in the source.

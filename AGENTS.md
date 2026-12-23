@@ -183,7 +183,7 @@ and the bundled defaults are used. The trace names only the source word (`enviro
 
 **A keyed dmg/.app contains an app secret** (readable by anyone who can read the app): for the team only,
 never published, and `build-macos.sh` names its dmg `*-keyed.dmg`. The build runs
-`scripts/check-bundle.sh` (which runs `scripts/check-bundle-keys.sh`) and fails when the key set is not in exactly one file of the bundle
+`scripts/check-bundle-keys.sh` itself and fails when the key set is not in exactly one file of the bundle
 (`default.env`), or an unkeyed build has one. Never in git: `.gitignore` covers `*.env`, and
 the test `no_key_material_is_tracked_in_git` fails on a tracked env file, a key-like assignment, or any value of
 the local keys file.

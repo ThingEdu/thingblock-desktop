@@ -78,7 +78,7 @@ describe.skipIf(process.platform === 'win32')('the link staged next to the app',
 describe.skipIf(process.platform === 'win32')('what build-macos.sh builds before packaging', () => {
   beforeEach(() => {
     script('build-macos.sh');
-    for (const name of ['check-components.sh', 'stage-device-service.sh', 'check-bundle.sh']) {
+    for (const name of ['check-components.sh', 'stage-device-service.sh', 'check-bundle-keys.sh', 'check-bundle.sh']) {
       write(at('thingblock-desktop/scripts', name), '#!/bin/sh\n', 0o755);
     }
     // `npx tauri build ... --config <json>`: keep the json.
