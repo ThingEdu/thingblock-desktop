@@ -13,6 +13,7 @@ Desktop only, macOS arm64 trial build for the team, not published. Editor and li
 pinned in `components.lock.json`.
 
 - ThingEdu home window in the new design, on the 0.9 editor (draft PRs #16, #17, #18).
+- The programming window has the shorter top bar (editor PR 74, not merged yet).
 - The home screen language is always the editor's language too.
 - A student who forgot the password is told to ask the mentor.
 - The build checks the finished app (`scripts/check-bundle.sh`).
