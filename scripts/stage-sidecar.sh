@@ -26,7 +26,9 @@ cargo build --release --manifest-path "$LINK_DIR/Cargo.toml"
 
 echo "Staging sidecar binary for $TARGET_TRIPLE..."
 mkdir -p "$BIN_DIR"
-cp "$LINK_DIR/target/release/thingblock-link" "$BIN_DIR/thingblock-link-$TARGET_TRIPLE"
+# From where cargo just put it, which CARGO_TARGET_DIR moves: an older binary may still sit in the
+# checkout's own target/.
+cp "${CARGO_TARGET_DIR:-$LINK_DIR/target}/release/thingblock-link" "$BIN_DIR/thingblock-link-$TARGET_TRIPLE"
 
 # The resource pack type-checks against @thingblock/thingblock-blocks (type-only imports,
 # erased from the built output), so its tsc step needs that package's emitted

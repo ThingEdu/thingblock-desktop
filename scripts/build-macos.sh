@@ -8,8 +8,9 @@
 # for the team only, and its dmg is named *-keyed.dmg. Without it the build is unkeyed: the Devices
 # tile needs the user's own device-service.env. No environment variable adds keys. The finished app
 # is checked with scripts/check-bundle-keys.sh; the build fails if that check does.
-# Assumes the editor build, the link sidecar and the arduino resources are already staged
-# (npm run stage:sidecar, npm run build:editor); set FULL=1 to run those steps too.
+# A release build always starts from the editor's dependencies and libraries (npm ci, build:libs),
+# then stages the link and builds the editor: the pin check sees the sources only, not what was built
+# from them earlier. A test build reuses what is already staged unless FULL=1.
 set -euo pipefail
 PROFILE=""
 KEYS_FILE=""
@@ -31,7 +32,9 @@ cd "$DESKTOP_DIR"
 "$DESKTOP_DIR/scripts/stage-device-service.sh" --profile "$PROFILE" ${KEYS_FILE:+--keys-file "$KEYS_FILE"}
 
 BEFORE="npm run build:shell-ui && npm run stage:frontend"
-[ "${FULL:-0}" = 1 ] && BEFORE="npm run stage:sidecar && npm run build:editor && $BEFORE"
+if [ "$PROFILE" = release ] || [ "${FULL:-0}" = 1 ]; then
+    BEFORE="npm --prefix ../thingblock-editor ci && npm --prefix ../thingblock-editor run build:libs && npm run stage:sidecar && npm run build:editor && $BEFORE"
+fi
 
 # build.rs refuses a mixed pair and a staged package of the other profile.
 export THINGEDU_PROFILE="$PROFILE"

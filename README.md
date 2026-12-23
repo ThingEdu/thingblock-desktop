@@ -55,6 +55,20 @@ npm run dist:debug   # faster unoptimized build, for local testing
 Installers land in `src-tauri/target/release/bundle/<format>/`. Only the host platform is built
 locally; release installers for all platforms come from CI.
 
+## macOS app for the team (Apple silicon)
+
+`thingblock-editor` and `thingblock-link` must be next to this repo, at the commits in
+`components.lock.json`, with no change to a tracked file.
+
+```sh
+npm ci
+scripts/build-macos.sh --profile release [--keys-file <file outside the repo>]
+```
+
+A release build reinstalls the editor's dependencies (`npm ci`, needs the network), rebuilds its
+libraries, the link and the editor, so nothing from an earlier build is packaged. The device-service
+package is read from `DEVICE_SERVICE_DIST` (see `scripts/stage-device-service.sh`).
+
 ## Lint / format
 
 ```sh
