@@ -1,7 +1,9 @@
+window.__THINGEDU_SHELL__ = true; // first, so the editor page can tell it runs in the ThingEdu app
 // Injected by the shell into the editor window (`initialization_script`): a small "back to the
 // home screen" button, owned by the shell, no editor code involved. It sits in the empty part of
-// the editor's blue menu bar, just left of the settings gear, and calls the one command the editor
-// window has for it. The label follows the language shared through `thingblock.locale`.
+// the editor's blue menu bar, left of the Settings menu, and calls the one command the editor
+// window has for it. The label follows the language shared through `thingblock.locale`. An editor
+// that draws its own button says so with `data-thingedu-back="editor"` on <html>.
 (function () {
   'use strict';
   var ID = 'thingedu-back-home';
@@ -19,6 +21,7 @@
 
   function install() {
     if (document.getElementById(ID) || !document.body) return;
+    if (document.documentElement.getAttribute('data-thingedu-back') === 'editor') return;
     var button = document.createElement('button');
     button.id = ID;
     button.type = 'button';
@@ -35,7 +38,7 @@
     var s = button.style;
     s.position = 'fixed';
     s.top = '10px';
-    s.right = '56px';
+    s.right = '128px';
     s.width = '32px';
     s.height = '32px';
     s.padding = '0';

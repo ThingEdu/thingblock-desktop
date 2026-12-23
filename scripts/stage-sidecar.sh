@@ -19,6 +19,8 @@ TARGET_TRIPLE="$(rustc -vV | sed -n 's/^host: //p')"
 BIN_DIR="$DESKTOP_DIR/src-tauri/binaries"
 RES_DIR="$DESKTOP_DIR/src-tauri/resources"
 
+"$DESKTOP_DIR/scripts/check-components.sh" editor link
+
 echo "Building thingblock-link (release)..."
 cargo build --release --manifest-path "$LINK_DIR/Cargo.toml"
 

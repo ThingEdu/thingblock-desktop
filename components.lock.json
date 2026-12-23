@@ -1,5 +1,15 @@
 {
   "comment": "Pinned components that are not built from this repo. Scripts refuse anything that does not match; never 'latest'.",
+  "editor": {
+    "source": "https://github.com/ThingEdu/thingblock-editor, branch develop (ThingBlock 0.9.0-preview-20261120)",
+    "sibling": "thingblock-editor",
+    "commit": "fc6a02b3cd5805fdcb4d9298745ca04d0acc0770"
+  },
+  "link": {
+    "source": "https://github.com/ThingEdu/thingblock-link, branch feat/t-325c-quit-clean (Bluetooth/macOS fixes not yet on develop)",
+    "sibling": "thingblock-link",
+    "commit": "052ac35518dbedfee55b59417aac482eb8aa4e28"
+  },
   "deviceService": {
     "source": "ThingEdges device service round 8 (local_token), macOS arm64 (ThingEdges-Desktop, branch lab/thingedu-session)",
     "sourceCommit": "ee44876",
