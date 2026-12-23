@@ -176,6 +176,13 @@ pub async fn identity_login(
 ) -> Out<LoginOutcome> {
     // Wiped when it goes out of scope. It is sent to the device service only below, once, now.
     let password = zeroize::Zeroizing::new(password);
+    // Said before the shell's own sign-in: its "signed in" reaches the screen first, and the
+    // Devices screen must not ask for the password again in that moment.
+    let signing_in = devices
+        .service
+        .state()
+        .tile_visible()
+        .then(|| devices.service.begin_sign_in());
     let outcome = state.identity.login(&login, &password).await;
     // An adult who has just typed their password is also signed in to the device service (it keeps
     // its own session). Students have no Rogo account and are not forwarded. A failure there
@@ -185,9 +192,11 @@ pub async fn identity_login(
     {
         let service = devices.service.clone();
         if service.state().tile_visible() {
+            let signing_in = signing_in;
             let email = login.trim().to_string();
             let sub = state.identity.state().await.sub.unwrap_or_default();
             tauri::async_runtime::spawn(async move {
+                let _signing_in = signing_in;
                 match service.sign_in_as(&email, &password, &sub).await {
                     Ok(reply) => log::info!(
                         "device service sign-in answered ok={}",

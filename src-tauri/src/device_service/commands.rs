@@ -276,26 +276,39 @@ pub async fn devices_list(
     state: State<'_, DeviceState>,
     identity: State<'_, IdentityState>,
 ) -> Result<DevicesList, &'static str> {
-    use super::BridgeError::*;
-    // Only for the adult the service is signed in as: never for a guest, a student or somebody
-    // else's leftover account.
-    if !may_list(
-        &identity.identity.state().await,
-        state.service.account_marker().as_deref(),
-    ) {
-        return Err("not_signed_in");
-    }
-    state
-        .service
-        .list_devices()
+    let shell = identity.identity.state().await;
+    list_for_shell(&state.service, &shell)
         .await
         .map(|devices| DevicesList { devices })
-        .map_err(|e| match e {
-            NotReady => "not_ready",
-            NoLocation => "no_location",
-            NotSignedIn => "not_signed_in",
-            Http => "unavailable",
-        })
+}
+
+/// The list, only for the adult the service is signed in as: never for a guest, a student or
+/// somebody else's leftover account. While a sign-in runs the marker already names the new person
+/// but the service may still hold the previous one, so there is no list then; the check is made
+/// again after the read, for a sign-in that started during it.
+pub async fn list_for_shell(
+    service: &DeviceService,
+    shell: &crate::identity::PublicState,
+) -> Result<Vec<super::bridge::Device>, &'static str> {
+    use super::BridgeError::*;
+    let allowed = || {
+        if service.sign_in_in_flight() {
+            Err("not_ready")
+        } else if !may_list(shell, service.account_marker().as_deref()) {
+            Err("not_signed_in")
+        } else {
+            Ok(())
+        }
+    };
+    allowed()?;
+    let devices = service.list_devices().await.map_err(|e| match e {
+        NotReady => "not_ready",
+        NoLocation => "no_location",
+        NotSignedIn => "not_signed_in",
+        Http => "unavailable",
+    })?;
+    allowed()?;
+    Ok(devices)
 }
 
 /// The service's answer to `sign_in` as the Devices screen needs it: `Ok`, or a stable code.
@@ -392,6 +405,7 @@ mod tests {
             thingedu_state: thingedu.into(),
             profile: Some("test".into()),
             retry_after_sec: None,
+            signing_in: false,
         }
     }
 

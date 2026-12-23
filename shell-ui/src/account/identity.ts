@@ -56,6 +56,8 @@ export interface DevicesState {
   profile?: string | null;
   /** The service's own back-off after too many sign-ins. */
   retryAfterSec?: number | null;
+  /** The shell is signing the service in right now. */
+  signingIn?: boolean;
 }
 
 export interface NotebookResult {
