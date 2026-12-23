@@ -527,6 +527,7 @@ mod tests {
             sub: sub.map(str::to_string),
             kind,
             display_name: None,
+            email: None,
             remembered: true,
             reason: None,
         }

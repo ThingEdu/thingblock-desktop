@@ -30,8 +30,11 @@ installable app.
 
 ```sh
 npm install
-npm --prefix ../thingblock-editor/packages/thingblock-gui install
+npm --prefix ../thingblock-editor ci
+npm --prefix ../thingblock-editor run build:libs
 ```
+
+The editor app uses the built editor libraries, so rerun `build:libs` after changing any of them.
 
 ## Run in dev
 
@@ -51,6 +54,24 @@ npm run dist:debug   # faster unoptimized build, for local testing
 
 Installers land in `src-tauri/target/release/bundle/<format>/`. Only the host platform is built
 locally; release installers for all platforms come from CI.
+
+## macOS app for the team (Apple silicon)
+
+`thingblock-editor` and `thingblock-link` must be next to this repo, at the commits in
+`components.lock.json`, with no change to a tracked file.
+
+```sh
+npm ci
+scripts/build-macos.sh --profile release [--keys-file <file outside the repo>]
+```
+
+A release build reinstalls the editor's dependencies (`npm ci`, needs the network), rebuilds its
+libraries, the link and the editor, so nothing from an earlier build is packaged. The device-service
+package is read from `DEVICE_SERVICE_DIST` (see `scripts/stage-device-service.sh`).
+
+The build ends with `scripts/check-bundle.sh <app> <dmg>` and fails when a check does. It can be run
+again by hand, also with `--baseline <older app>` to list what that app had and the new one has not.
+The checks are static: open the app from the dmg once before giving it to anyone.
 
 ## Lint / format
 

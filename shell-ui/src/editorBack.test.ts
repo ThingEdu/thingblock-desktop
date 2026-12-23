@@ -16,6 +16,8 @@ const button = () => document.getElementById('thingedu-back-home') as HTMLButton
 afterEach(() => {
   button()?.remove();
   delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+  delete (window as unknown as Record<string, unknown>).__THINGEDU_SHELL__;
+  document.documentElement.removeAttribute('data-thingedu-back');
 });
 
 describe('the way back from the editor', () => {
@@ -25,6 +27,19 @@ describe('the way back from the editor', () => {
     expect(document.querySelectorAll('#thingedu-back-home')).toHaveLength(1);
     expect(button()).toHaveAttribute('aria-label', 'Màn chính');
     expect(button()?.title).toBe('Màn chính');
+  });
+
+  it('tells the page it runs in the ThingEdu app, before anything else', () => {
+    const first = SCRIPT.split('\n')[0];
+    new Function(first)();
+    expect((window as unknown as Record<string, unknown>).__THINGEDU_SHELL__).toBe(true);
+  });
+
+  it('adds no button when the editor draws its own', () => {
+    document.documentElement.setAttribute('data-thingedu-back', 'editor');
+    inject();
+    expect(button()).toBeNull();
+    expect((window as unknown as Record<string, unknown>).__THINGEDU_SHELL__).toBe(true);
   });
 
   it('says "Home" when the shared language is English, and follows a change', () => {
@@ -47,13 +62,14 @@ describe('the way back from the editor', () => {
     expect(() => button()?.click()).not.toThrow();
   });
 
-  it('sits in the empty right part of the menu bar, small, and out of the way of the settings gear', () => {
+  // 128px clears the Settings menu of ThingBlock 0.9 with its label (vi "Cài đặt", en "Settings").
+  it('sits in the empty right part of the menu bar, small, and left of the Settings menu', () => {
     inject();
     const style = button()!.style;
     expect([style.position, style.top, style.right, style.width, style.height]).toEqual([
       'fixed',
       '10px',
-      '56px',
+      '128px',
       '32px',
       '32px',
     ]);

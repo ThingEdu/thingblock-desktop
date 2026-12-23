@@ -7,9 +7,11 @@
 # device-service/default.env (build time only, never in git); such a build contains an app secret, is
 # for the team only, and its dmg is named *-keyed.dmg. Without it the build is unkeyed: the Devices
 # tile needs the user's own device-service.env. No environment variable adds keys. The finished app
-# is checked with scripts/check-bundle-keys.sh; the build fails if that check does.
-# Assumes the editor build, the link sidecar and the arduino resources are already staged
-# (npm run stage:sidecar, npm run build:editor); set FULL=1 to run those steps too.
+# is checked with scripts/check-bundle-keys.sh, then the app and dmg with scripts/check-bundle.sh;
+# the build fails if either does.
+# A release build always starts from the editor's dependencies and libraries (npm ci, build:libs),
+# then stages the link and builds the editor: the pin check sees the sources only, not what was built
+# from them earlier. A test build reuses what is already staged unless FULL=1.
 set -euo pipefail
 PROFILE=""
 KEYS_FILE=""
@@ -25,10 +27,15 @@ case "$PROFILE" in test|release) ;; *) echo "usage: $0 --profile test|release" >
 DESKTOP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$DESKTOP_DIR"
 
+# Also without FULL=1: the staged sidecar and editor build must come from the pinned checkouts.
+"$DESKTOP_DIR/scripts/check-components.sh" editor link
+
 "$DESKTOP_DIR/scripts/stage-device-service.sh" --profile "$PROFILE" ${KEYS_FILE:+--keys-file "$KEYS_FILE"}
 
 BEFORE="npm run build:shell-ui && npm run stage:frontend"
-[ "${FULL:-0}" = 1 ] && BEFORE="npm run stage:sidecar && npm run build:editor && $BEFORE"
+if [ "$PROFILE" = release ] || [ "${FULL:-0}" = 1 ]; then
+    BEFORE="npm --prefix ../thingblock-editor ci && npm --prefix ../thingblock-editor run build:libs && npm run stage:sidecar && npm run build:editor && $BEFORE"
+fi
 
 # build.rs refuses a mixed pair and a staged package of the other profile.
 export THINGEDU_PROFILE="$PROFILE"
@@ -45,4 +52,9 @@ if [ -n "$KEYS_FILE" ]; then
         mv -f "$dmg" "${dmg%.dmg}-keyed.dmg"
     done
 fi
+# The keys on their own first, so that this guard does not depend on anything else being in order.
 "$DESKTOP_DIR/scripts/check-bundle-keys.sh" "$BUNDLE/macos/ThingEdu.app" ${KEYS_FILE:+"$KEYS_FILE"}
+DMG="$(find "$BUNDLE/dmg" -maxdepth 1 -name '*.dmg' -newer "$STAMP" | head -1)"
+[ -n "$DMG" ] || { echo "build-macos: no new dmg in $BUNDLE/dmg" >&2; exit 1; }
+"$DESKTOP_DIR/scripts/check-bundle.sh" "$BUNDLE/macos/ThingEdu.app" "$DMG" --profile "$PROFILE" \
+    ${KEYS_FILE:+--keys-file "$KEYS_FILE"}
