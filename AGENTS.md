@@ -213,10 +213,10 @@ name must change. Deliberately unchanged: the bundle identifier `com.thingblock.
 ## Editor language
 
 The editor reads its language from `localStorage` key `thingblock.locale` (then the browser's); both
-windows share the app's origin. `shell-ui/src/i18n` writes that key when the person changes the
-language on the home screen, and at start-up only when the editor has none yet. Rule: the last
-explicit choice wins, a restart never overwrites a language picked from the editor's own menu. The
-ThingBlock-specific strings stay English until T-384 (E2). The system menu has a "Ngôn ngữ" entry
+windows share the app's origin. The home screen's language is the only source: `shell-ui/src/i18n`
+writes that key at every start and at every choice, also when the language in use is chosen again, so
+a different value left in the editor is replaced. The ThingBlock-specific strings stay English until
+T-384 (E2). The system menu has a "Ngôn ngữ" entry
 (`src-tauri/src/language_menu.rs`): a click sends `shell://language` to the home window, which owns
 the choice and answers with `home_language`; the menu words and marks follow that call.
 

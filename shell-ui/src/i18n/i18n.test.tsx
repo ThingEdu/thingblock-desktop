@@ -74,24 +74,35 @@ describe('i18n', () => {
     expect(words.length).toBeLessThanOrEqual(22);
   });
 
-  it('shares the language with the editor: written on a change, never over the editor\'s own choice at start', async () => {
+  it('writes the home screen language to the editor at every start, whatever the editor had', async () => {
+    // What the PO's computer holds: the home screen opens in Vietnamese, the editor had English.
     window.localStorage.clear();
+    window.localStorage.setItem('thingedu.lang', 'vi');
+    window.localStorage.setItem(EDITOR_LOCALE_KEY, 'en');
+    vi.resetModules();
+    const fresh = await import('./index');
+    expect(fresh.getLang()).toBe('vi');
+    expect(window.localStorage.getItem(EDITOR_LOCALE_KEY)).toBe('vi');
+    // Nothing stored at all: the default is written too.
+    window.localStorage.clear();
+    vi.resetModules();
+    await import('./index');
+    expect(window.localStorage.getItem(EDITOR_LOCALE_KEY)).toBe('vi');
+  });
+
+  it('writes the editor language again when the language in use is chosen again', async () => {
+    render(<App />);
+    window.localStorage.setItem(EDITOR_LOCALE_KEY, 'en');
+    await choose('Tiếng Việt', 'Tiếng Việt');
+    expect(getLang()).toBe('vi');
+    expect(window.localStorage.getItem(EDITOR_LOCALE_KEY)).toBe('vi');
+  });
+
+  it('writes the editor language on a change', () => {
     setLang('en');
     expect(window.localStorage.getItem(EDITOR_LOCALE_KEY)).toBe('en');
     setLang('vi');
     expect(window.localStorage.getItem(EDITOR_LOCALE_KEY)).toBe('vi');
-    // The person picks another language from the editor's own menu; the app is restarted: the
-    // shell does not write at start-up when the editor already has one.
-    window.localStorage.setItem(EDITOR_LOCALE_KEY, 'en');
-    vi.resetModules();
-    await import('./index');
-    expect(window.localStorage.getItem(EDITOR_LOCALE_KEY)).toBe('en');
-    // First run (nothing stored): the shell's default is written once.
-    window.localStorage.clear();
-    vi.resetModules();
-    await import('./index');
-    expect(window.localStorage.getItem(EDITOR_LOCALE_KEY)).toBe('vi');
-    expect(getLang()).toBeDefined();
   });
 
   it('drops an English left by an earlier build once, in the editor too', async () => {

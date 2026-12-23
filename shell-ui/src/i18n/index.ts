@@ -259,18 +259,12 @@ export const TABLES: Record<Lang, Record<Key, string>> = { vi, en };
 
 const STORAGE_KEY = 'thingedu.lang.chosen';
 /** Where builds up to 13/12 kept the choice. Test runs left `en` there on the team's machines,
- * so it is dropped once and the app opens in Vietnamese until the person chooses again. */
+ * so it is dropped and the app opens in Vietnamese until the person chooses again. */
 const DROPPED_KEY = 'thingedu.lang';
 
 function dropOldChoice(): void {
   try {
-    const old = window.localStorage.getItem(DROPPED_KEY);
-    if (old === null) return;
     window.localStorage.removeItem(DROPPED_KEY);
-    // The editor was given that English together with the home screen.
-    if (old === 'en' && window.localStorage.getItem(EDITOR_LOCALE_KEY) === 'en') {
-      window.localStorage.setItem(EDITOR_LOCALE_KEY, 'vi');
-    }
   } catch {
     // No storage: there is no old choice either.
   }
@@ -289,16 +283,14 @@ function load(): Lang {
 
 /**
  * The editor keeps its own language in `localStorage` (`thingblock.locale`, read by its
- * `detect-locale`); both windows share the app's origin, so the home screen can set it. The rule:
- * the person's last explicit choice wins. Changing the language here writes it; starting the app
- * writes it only when the editor has none yet, so a language chosen from the editor's own menu is
- * never overwritten by a restart.
+ * `detect-locale`); both windows share the app's origin, so the home screen can set it. The home
+ * screen's language is the only source: it is written at every start and at every choice, also when
+ * the person picks the language already in use.
  */
 export const EDITOR_LOCALE_KEY = 'thingblock.locale';
 
-function shareWithEditor(lang: Lang, onlyIfMissing: boolean): void {
+function shareWithEditor(lang: Lang): void {
   try {
-    if (onlyIfMissing && window.localStorage.getItem(EDITOR_LOCALE_KEY)) return;
     window.localStorage.setItem(EDITOR_LOCALE_KEY, lang);
   } catch {
     // No storage: the editor keeps its own default.
@@ -307,7 +299,7 @@ function shareWithEditor(lang: Lang, onlyIfMissing: boolean): void {
 
 dropOldChoice();
 let current: Lang = load();
-shareWithEditor(current, true);
+shareWithEditor(current);
 const listeners = new Set<() => void>();
 
 export function getLang(): Lang {
@@ -315,6 +307,7 @@ export function getLang(): Lang {
 }
 
 export function setLang(lang: Lang): void {
+  shareWithEditor(lang);
   if (lang === current) return;
   current = lang;
   try {
@@ -323,7 +316,6 @@ export function setLang(lang: Lang): void {
     // Not kept for next time; still applies now.
   }
   document.documentElement.lang = lang;
-  shareWithEditor(lang, false);
   listeners.forEach((l) => l());
 }
 
