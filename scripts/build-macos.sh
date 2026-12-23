@@ -3,15 +3,16 @@
 #   scripts/build-macos.sh --profile test|release
 # test    -> API https://tn-api-test.bapbean.com + Notebook https://tn-test.bapbean.com, TEST package
 # release -> API https://id.thing.ai.vn          + Notebook https://notebook.thing.ai.vn, release package
-# Keys: with --keys-file <file outside the repo> (or THINGEDU_DEVICE_KEYS_FILE) the Rogo key set is
-# written into the bundle as device-service/default.env (build time only, never in git); such a build
-# contains an app secret and is for the team only. Without it the build is unkeyed: the Devices tile
-# needs the user's own device-service.env. Check a build with scripts/check-bundle-keys.sh.
+# Keys: with --keys-file <file outside the repo> the Rogo key set is written into the bundle as
+# device-service/default.env (build time only, never in git); such a build contains an app secret, is
+# for the team only, and its dmg is named *-keyed.dmg. Without it the build is unkeyed: the Devices
+# tile needs the user's own device-service.env. No environment variable adds keys. The finished app
+# is checked with scripts/check-bundle-keys.sh; the build fails if that check does.
 # Assumes the editor build, the link sidecar and the arduino resources are already staged
 # (npm run stage:sidecar, npm run build:editor); set FULL=1 to run those steps too.
 set -euo pipefail
 PROFILE=""
-KEYS_FILE="${THINGEDU_DEVICE_KEYS_FILE:-}"
+KEYS_FILE=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --profile) PROFILE="${2:-}"; shift 2 ;;
@@ -33,4 +34,15 @@ BEFORE="npm run build:shell-ui && npm run stage:frontend"
 export THINGEDU_PROFILE="$PROFILE"
 unset THINGEDU_API_BASE THINGEDU_WEB_BASE
 CONFIG="$(python3 -I -c 'import json,sys; print(json.dumps({"build":{"beforeBuildCommand":sys.argv[1]},"bundle":{"resources":{"resources/device-service":"device-service","../THIRD-PARTY-NOTICES.md":"THIRD-PARTY-NOTICES.md"}}}))' "$BEFORE")"
+BUNDLE="${CARGO_TARGET_DIR:-$DESKTOP_DIR/src-tauri/target}/release/bundle"
+STAMP="$(mktemp)"
+trap 'rm -f "$STAMP"' EXIT
 npx tauri build --bundles app,dmg --config "$CONFIG"
+
+# Name the keyed dmg first: a failed check must not leave one that looks unkeyed.
+if [ -n "$KEYS_FILE" ]; then
+    find "$BUNDLE/dmg" -maxdepth 1 -name '*.dmg' ! -name '*-keyed.dmg' -newer "$STAMP" | while read -r dmg; do
+        mv -f "$dmg" "${dmg%.dmg}-keyed.dmg"
+    done
+fi
+"$DESKTOP_DIR/scripts/check-bundle-keys.sh" "$BUNDLE/macos/ThingEdu.app" ${KEYS_FILE:+"$KEYS_FILE"}
