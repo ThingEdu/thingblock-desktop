@@ -1,8 +1,9 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../App';
+import { setLang } from '../i18n';
 import { called, handlers } from '../test/tauriMock';
 
 type User = ReturnType<typeof userEvent.setup>;
@@ -23,6 +24,8 @@ async function toCodeScreen(user: User) {
 
 /** The card has left the screen for good: the tiles only, no dialog was ever involved. */
 const signedInOk = () => expect(screen.queryByRole('dialog')).toBeNull();
+
+afterEach(() => setLang('vi'));
 
 describe('B2 code from the mail', () => {
   it('says whose email, which mail to open, and offers "Không thấy thư?"', async () => {
@@ -160,6 +163,38 @@ describe('B3 forgot password', () => {
     });
     expect(await screen.findByText('Đã đổi mật khẩu.')).toBeInTheDocument();
     signedInOk();
+  });
+
+  const studentHint = 'Học sinh: nhờ mentor đặt lại mật khẩu.';
+
+  it('tells a student who came with a student ID to ask the mentor', async () => {
+    const user = await openLogin();
+    await user.type(screen.getByLabelText('Email hoặc mã học sinh'), 'tb100001');
+    await user.click(screen.getByRole('button', { name: 'Quên mật khẩu?' }));
+    expect(screen.getByLabelText('Email')).toHaveValue('');
+    expect(screen.getByText(studentHint)).toBeInTheDocument();
+    // An email typed afterwards takes the hint away.
+    await user.type(screen.getByLabelText('Email'), 'co.lan@example.com');
+    expect(screen.queryByText(studentHint)).toBeNull();
+  });
+
+  it('shows the mentor hint only for a typed text without @', async () => {
+    const user = await openLogin();
+    await user.click(screen.getByRole('button', { name: 'Quên mật khẩu?' }));
+    expect(screen.queryByText(studentHint)).toBeNull();
+    await user.type(screen.getByLabelText('Email'), 'tb100001');
+    expect(screen.getByText(studentHint)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Gửi mã' }));
+    expect(screen.getByText(studentHint)).toBeInTheDocument();
+    expect(called('identity_forgot')).toHaveLength(0);
+    setLang('en');
+    expect(await screen.findByText('Students: ask your mentor to reset the password.')).toBeInTheDocument();
+  });
+
+  it('has no mentor hint for an adult who came with an email', async () => {
+    const user = await openLogin();
+    await toForgot(user);
+    expect(screen.queryByText(studentHint)).toBeNull();
   });
 
   it('when the service wants a sign-in, goes back with the email filled in', async () => {

@@ -276,6 +276,10 @@ export function ForgotView(props: { initialEmail: string; onSent: (email: string
   const [email, setEmail] = useState(props.initialEmail.includes('@') ? props.initialEmail : '');
   const [error, setError] = useState<IdentityError | null>(null);
   const call = useCall();
+  // A student has an ID, not an email, and gets no code by mail. The ID may have been typed in the
+  // sign-in box (not carried into this one) or here.
+  const typed = (email || props.initialEmail).trim();
+  const student = typed !== '' && !typed.includes('@');
 
   const submit = async () => {
     if (call.busy) return;
@@ -302,6 +306,7 @@ export function ForgotView(props: { initialEmail: string; onSent: (email: string
         error={error ? forgotError(error) : undefined}
         onChange={setEmail}
       />
+      <Note status>{student ? t('forgot.student') : null}</Note>
       <Submit label={t('forgot.send')} busyLabel={t('forgot.sending')} call={call} />
     </Form>
   );
