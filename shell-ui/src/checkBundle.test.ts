@@ -93,6 +93,9 @@ describe.skipIf(process.platform !== 'darwin')('checking the finished app', { ti
     compile('main-with-test-host', [...IN_PROGRAM, 'https://tn-test.example']);
     compile('tool', ['ok']);
     compile('other-tool', ['another build']);
+    // Big enough for the linker's signature and codesign's to differ by several memory pages, as they
+    // do on the real link binary.
+    compile('big-tool', ['x'.repeat(8 * 1024 * 1024)]);
   });
 
   afterAll(() => rmSync(made, { recursive: true, force: true }));
@@ -168,6 +171,16 @@ ${usage}</dict></plist>`,
     const { status, out } = check(app());
     expect(failedItems(out), out).toEqual([]);
     expect(out).toContain('11 passed, 0 failed, 1 skipped');
+    expect(status).toBe(0);
+  });
+
+  it('knows the link it built after the bundler has signed it again (item 6)', () => {
+    copyFileSync(join(made, 'big-tool'), repo('src-tauri/binaries/thingblock-link-aarch64-apple-darwin'));
+    copyFileSync(join(made, 'big-tool'), app('Contents/MacOS/thingblock-link'));
+    execFileSync('codesign', ['--force', '-s', '-', app('Contents/MacOS/thingblock-link')], { stdio: 'pipe' });
+    sign();
+    const { status, out } = check(app());
+    expect(failedItems(out), out).toEqual([]);
     expect(status).toBe(0);
   });
 

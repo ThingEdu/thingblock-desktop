@@ -186,9 +186,12 @@ c_hosts() {
 
 arm64_only() { [ "$(lipo -archs "$1" 2>/dev/null)" = arm64 ] || bad "${1#"$APP"/} is not an arm64 binary"; }
 
-# SHA-256 of a Mach-O without its signature: the bundler signs the sidecar again.
+# SHA-256 of a Mach-O without its signature: the bundler signs the sidecar again. Removing a
+# signature leaves the memory size of the segment that held it, which differs between the linker's
+# signature and codesign's, so give both files the same signature before taking it off.
 unsigned_sha() {
     cp "$1" "$TMP/unsigned" 2>/dev/null || return 1
+    codesign --force --sign - --identifier unsigned "$TMP/unsigned" 2>/dev/null || return 1
     codesign --remove-signature "$TMP/unsigned" 2>/dev/null || true
     shasum -a 256 "$TMP/unsigned" | cut -d' ' -f1
     rm -f "$TMP/unsigned"
