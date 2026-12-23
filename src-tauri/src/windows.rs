@@ -78,6 +78,11 @@ pub fn show_home_window(app: AppHandle, window: WebviewWindow) -> Result<(), Str
     Ok(())
 }
 
+/// The editor lays itself out no narrower than this (its `min-width`); in a narrower window the
+/// right end of its menu bar, the settings gear with it, is cut off.
+const EDITOR_MIN_WIDTH: f64 = 1024.0;
+const EDITOR_MIN_HEIGHT: f64 = 600.0;
+
 const EDITOR_PAGE: &str = "editor/index.html";
 /// Where `tauri dev` serves the editor (its own dev server, see `npm run dev:ui`).
 const EDITOR_DEV_URL: &str = "http://localhost:8601";
@@ -224,7 +229,7 @@ fn create_editor(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .initialization_script(EDITOR_BACK_SCRIPT)
         .title(editor_title())
         .inner_size(1280.0, 800.0)
-        .min_inner_size(900.0, 600.0)
+        .min_inner_size(EDITOR_MIN_WIDTH, EDITOR_MIN_HEIGHT)
         .on_navigation(move |url| match navigation::decide(url, tauri::is_dev()) {
             Decision::Allow => true,
             Decision::OpenExternally => {
@@ -310,12 +315,20 @@ pub async fn close_editor_with_guard(app: &AppHandle) -> bool {
     };
     if needs_question(answer) {
         let app = app.clone();
+        // The question is a sheet of the editor window, so that window has to be on screen.
+        // As a sheet it blocks the window's close button (no second question can be asked for)
+        // and it belongs to this process (it cannot outlive a killed app).
+        let _ = editor.unminimize();
+        let _ = editor.show();
+        let _ = editor.set_focus();
+        let parent = editor.clone();
         // "Ở lại" is the first (default) button, so Enter keeps the project; discarding takes a
         // deliberate click on the second one. A dialog that could not be shown counts as "Ở lại".
         let stay_pressed = tauri::async_runtime::spawn_blocking(move || {
             app.dialog()
                 .message(UNSAVED_QUESTION)
                 .title("ThingEdu")
+                .parent(&parent)
                 .kind(MessageDialogKind::Warning)
                 .buttons(MessageDialogButtons::OkCancelCustom(
                     STAY_LABEL.into(),
@@ -464,6 +477,23 @@ mod tests {
             "Xe dò line.tb — ThingBlock (bản thử)"
         );
         assert_eq!(editor_title_for("ThingBlock", false), "ThingBlock");
+    }
+
+    // No window exists in a unit test: these two guard the values the screen check relies on.
+    #[test]
+    fn the_editor_window_cannot_be_narrower_than_the_editor_layout() {
+        assert_eq!(EDITOR_MIN_WIDTH, 1024.0);
+    }
+
+    #[test]
+    fn the_unsaved_work_question_is_attached_to_the_editor_window() {
+        let source = include_str!("windows.rs");
+        let ask = source
+            .split("pub async fn close_editor_with_guard")
+            .nth(1)
+            .unwrap();
+        let ask = &ask[..ask.find(".blocking_show()").unwrap()];
+        assert!(ask.contains(".parent(&parent)"));
     }
 
     #[test]

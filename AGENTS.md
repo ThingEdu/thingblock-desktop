@@ -156,8 +156,8 @@ and checked against `MANIFEST.sha256` at start-up. Build: `scripts/build-macos.s
 ### Keys (the Rogo key set of the device service)
 
 The repository holds no key. A build can embed the team's key set so the Thiết bị tile works with no
-manual file: `scripts/build-macos.sh --profile test|release --keys-file <file outside the repo>` (or
-`THINGEDU_DEVICE_KEYS_FILE`; on the build Mac `~/.config/rogo/thingedu_production`, lines `APP_KEY=` and
+manual file: `scripts/build-macos.sh --profile test|release --keys-file <file outside the repo>` (no environment
+variable adds keys; on the build Mac `~/.config/rogo/thingedu_production`, lines `APP_KEY=` and
 `APP_SECRET=`). `scripts/write-default-env.py` writes `device-service/default.env` into the STAGED
 package (`THINGEDGES_APP_ID`, `THINGEDGES_APP_SECRET`, `THINGEDGES_PRODUCTION=true`) before the manifest
 is made, so `MANIFEST.sha256` covers it; the build prints only the first 6 and last 4 characters of the app
@@ -173,8 +173,9 @@ and the bundled defaults are used. The trace names only the source word (`enviro
 `bundled`, `none`).
 
 **A keyed dmg/.app contains an app secret** (readable by anyone who can read the app): for the team only,
-never published. `scripts/check-bundle-keys.sh <app> <keys-file>` checks that the key set is in exactly one
-file of the bundle (`default.env`); an unkeyed build must have none. Never in git: `.gitignore` covers `*.env`, and
+never published, and `build-macos.sh` names its dmg `*-keyed.dmg`. The build runs
+`scripts/check-bundle-keys.sh` itself and fails when the key set is not in exactly one file of the bundle
+(`default.env`), or an unkeyed build has one. Never in git: `.gitignore` covers `*.env`, and
 the test `no_key_material_is_tracked_in_git` fails on a tracked env file, a key-like assignment, or any value of
 the local keys file.
 
@@ -217,7 +218,8 @@ ThingBlock-specific strings stay English until T-384 (E2).
 shell-owned "Màn chính"/"Home" button in the empty right part of the editor's menu bar, left of the
 settings gear (fixed, `top: 10px; right: 56px`). It calls one command, `show_home_window`, granted to
 `capabilities/editor.json` only (the command also refuses any window but the editor). The editor
-code is untouched. Check it on screen whenever the editor's menu bar changes (900x600 and 1280x800,
+code is untouched. The editor window is at least 1024 wide, the width its own layout
+needs. Check it on screen whenever the editor's menu bar changes (1024x600 and 1280x800,
 text at 200%): it must not cover a control.
 
 ## Sign-in (home window only)
