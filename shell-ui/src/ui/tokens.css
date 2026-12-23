@@ -1,0 +1,53 @@
+/*
+ * Direction A tokens (design system section 1; values as in the approved desktop mock-up).
+ * The `--te-` prefix keeps them apart from the older variables in `../styles.css`.
+ */
+:root {
+  --te-bg: #f2f3f5;
+  --te-surface: #ffffff;
+  --te-ink: #10151f;
+  --te-ink-hover: #2a3242;
+  --te-sub: #525b6b;
+  --te-faint: #5f6878;
+  --te-pri: #1f5fd6;
+  --te-on-pri: #ffffff;
+  --te-pri-tint: #e8effc;
+  --te-sec: #e3e6ec;
+  --te-bad: #b3261e;
+  --te-bad-bg: #fbe9e7;
+  --te-ok: #12704f;
+  --te-ok-bg: #e2f3ec;
+  --te-off: #6b7385;
+  --te-sep: #e1e4ea;
+  --te-field-border: #768094;
+  --te-placeholder: #6b7484;
+  --te-toggle-off: #8a92a1;
+  --te-chevron: #7d8696;
+  --te-press: #eef0f4;
+  --te-scrim: rgba(16, 21, 31, 0.45);
+  --te-focus-ring: rgba(31, 95, 214, 0.55);
+  --te-field-glow: 0 0 0 3px rgba(31, 95, 214, 0.18);
+
+  --te-font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+    sans-serif;
+  --te-fs-display: 32px;
+  --te-fs-title: 26px;
+  --te-fs-headline: 19px;
+  --te-fs-body: 17px;
+  --te-fs-callout: 15.5px;
+  --te-fs-caption: 14px;
+
+  --te-space-1: 4px;
+  --te-space-2: 8px;
+  --te-space-3: 12px;
+  --te-space-4: 16px;
+  --te-space-5: 20px;
+  --te-space-6: 24px;
+  --te-space-8: 32px;
+
+  --te-r-field: 12px;
+  --te-r-button: 14px;
+  --te-r-card: 18px;
+
+  --te-elevation: 0 0 0 1px rgba(16, 21, 31, 0.07), 0 1px 2px rgba(16, 21, 31, 0.05), 0 6px 16px rgba(16, 21, 31, 0.06);
+}
