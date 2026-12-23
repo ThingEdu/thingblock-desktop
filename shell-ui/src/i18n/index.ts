@@ -150,7 +150,24 @@ const en: Record<Key, string> = {
 
 export const TABLES: Record<Lang, Record<Key, string>> = { vi, en };
 
-const STORAGE_KEY = 'thingedu.lang';
+const STORAGE_KEY = 'thingedu.lang.chosen';
+/** Where builds up to 13/12 kept the choice. Test runs left `en` there on the team's machines,
+ * so it is dropped once and the app opens in Vietnamese until the person chooses again. */
+const DROPPED_KEY = 'thingedu.lang';
+
+function dropOldChoice(): void {
+  try {
+    const old = window.localStorage.getItem(DROPPED_KEY);
+    if (old === null) return;
+    window.localStorage.removeItem(DROPPED_KEY);
+    // The editor was given that English together with the home screen.
+    if (old === 'en' && window.localStorage.getItem(EDITOR_LOCALE_KEY) === 'en') {
+      window.localStorage.setItem(EDITOR_LOCALE_KEY, 'vi');
+    }
+  } catch {
+    // No storage: there is no old choice either.
+  }
+}
 
 function load(): Lang {
   try {
@@ -181,6 +198,7 @@ function shareWithEditor(lang: Lang, onlyIfMissing: boolean): void {
   }
 }
 
+dropOldChoice();
 let current: Lang = load();
 shareWithEditor(current, true);
 const listeners = new Set<() => void>();

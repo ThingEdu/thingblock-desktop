@@ -88,6 +88,22 @@ describe('i18n', () => {
     expect(getLang()).toBeDefined();
   });
 
+  it('drops an English left by an earlier build once, in the editor too', async () => {
+    window.localStorage.clear();
+    window.localStorage.setItem('thingedu.lang', 'en');
+    window.localStorage.setItem(EDITOR_LOCALE_KEY, 'en');
+    vi.resetModules();
+    const fresh = await import('./index');
+    expect(fresh.getLang()).toBe('vi');
+    expect(window.localStorage.getItem(EDITOR_LOCALE_KEY)).toBe('vi');
+    expect(window.localStorage.getItem('thingedu.lang')).toBeNull();
+    // From now on the choice is kept across restarts.
+    fresh.setLang('en');
+    vi.resetModules();
+    expect((await import('./index')).getLang()).toBe('en');
+    expect(window.localStorage.getItem(EDITOR_LOCALE_KEY)).toBe('en');
+  });
+
   it('works when storage is not available', () => {
     const spy = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
       throw new Error('blocked');
