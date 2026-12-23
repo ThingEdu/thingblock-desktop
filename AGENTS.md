@@ -54,6 +54,9 @@ stops `stage-sidecar.sh`, `stage-frontend.sh` and `build-macos.sh` when a siblin
 or has uncommitted changes. To build something else on purpose, change the SHA there. The Windows
 scripts (`*.ps1`) do not check yet.
 
+`scripts/check-bundle.sh` checks the finished macOS app and dmg (what is inside, hosts, signatures,
+notices, pushed sources); `build-macos.sh` runs it. A new file the app cannot do without belongs in it.
+
 Do not copy editor or link source into this repo, and do not add them as git submodules. They are
 released independently; this shell pins to built artifacts.
 
@@ -180,7 +183,7 @@ and the bundled defaults are used. The trace names only the source word (`enviro
 
 **A keyed dmg/.app contains an app secret** (readable by anyone who can read the app): for the team only,
 never published, and `build-macos.sh` names its dmg `*-keyed.dmg`. The build runs
-`scripts/check-bundle-keys.sh` itself and fails when the key set is not in exactly one file of the bundle
+`scripts/check-bundle.sh` (which runs `scripts/check-bundle-keys.sh`) and fails when the key set is not in exactly one file of the bundle
 (`default.env`), or an unkeyed build has one. Never in git: `.gitignore` covers `*.env`, and
 the test `no_key_material_is_tracked_in_git` fails on a tracked env file, a key-like assignment, or any value of
 the local keys file.

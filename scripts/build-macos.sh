@@ -7,7 +7,8 @@
 # device-service/default.env (build time only, never in git); such a build contains an app secret, is
 # for the team only, and its dmg is named *-keyed.dmg. Without it the build is unkeyed: the Devices
 # tile needs the user's own device-service.env. No environment variable adds keys. The finished app
-# is checked with scripts/check-bundle-keys.sh; the build fails if that check does.
+# and dmg are checked with scripts/check-bundle.sh (which checks the keys too); the build fails if
+# that check does.
 # A release build always starts from the editor's dependencies and libraries (npm ci, build:libs),
 # then stages the link and builds the editor: the pin check sees the sources only, not what was built
 # from them earlier. A test build reuses what is already staged unless FULL=1.
@@ -51,4 +52,7 @@ if [ -n "$KEYS_FILE" ]; then
         mv -f "$dmg" "${dmg%.dmg}-keyed.dmg"
     done
 fi
-"$DESKTOP_DIR/scripts/check-bundle-keys.sh" "$BUNDLE/macos/ThingEdu.app" ${KEYS_FILE:+"$KEYS_FILE"}
+DMG="$(find "$BUNDLE/dmg" -maxdepth 1 -name '*.dmg' -newer "$STAMP" | head -1)"
+[ -n "$DMG" ] || { echo "build-macos: no new dmg in $BUNDLE/dmg" >&2; exit 1; }
+"$DESKTOP_DIR/scripts/check-bundle.sh" "$BUNDLE/macos/ThingEdu.app" "$DMG" --profile "$PROFILE" \
+    ${KEYS_FILE:+--keys-file "$KEYS_FILE"}

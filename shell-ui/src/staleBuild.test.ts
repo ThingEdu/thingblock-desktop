@@ -78,7 +78,7 @@ describe.skipIf(process.platform === 'win32')('the link staged next to the app',
 describe.skipIf(process.platform === 'win32')('what build-macos.sh builds before packaging', () => {
   beforeEach(() => {
     script('build-macos.sh');
-    for (const name of ['check-components.sh', 'stage-device-service.sh', 'check-bundle-keys.sh', 'check-bundle.sh']) {
+    for (const name of ['check-components.sh', 'stage-device-service.sh', 'check-bundle.sh']) {
       write(at('thingblock-desktop/scripts', name), '#!/bin/sh\n', 0o755);
     }
     // `npx tauri build ... --config <json>`: keep the json.
@@ -92,6 +92,22 @@ touch "${at('thingblock-desktop/src-tauri/target/release/bundle/dmg/ThingEdu.dmg
     expect(result.status, result.stderr).toBe(0);
     return JSON.parse(readFileSync(at('config.json'), 'utf8')).build.beforeBuildCommand;
   };
+
+  it('checks the app and the dmg it just made, and fails when the check does', () => {
+    write(
+      at('thingblock-desktop/scripts/check-bundle.sh'),
+      `#!/bin/sh\nprintf '%s\\n' "$@" > "${at('checked')}"\nexit 1\n`,
+      0o755,
+    );
+    expect(run('build-macos.sh', ['--profile', 'release']).status).not.toBe(0);
+    const bundle = 'thingblock-desktop/src-tauri/target/release/bundle';
+    expect(readFileSync(at('checked'), 'utf8').trim().split('\n')).toEqual([
+      expect.stringContaining(`${bundle}/macos/ThingEdu.app`),
+      expect.stringContaining(`${bundle}/dmg/ThingEdu.dmg`),
+      '--profile',
+      'release',
+    ]);
+  });
 
   const everything = [
     'npm --prefix ../thingblock-editor ci',

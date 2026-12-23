@@ -69,6 +69,10 @@ A release build reinstalls the editor's dependencies (`npm ci`, needs the networ
 libraries, the link and the editor, so nothing from an earlier build is packaged. The device-service
 package is read from `DEVICE_SERVICE_DIST` (see `scripts/stage-device-service.sh`).
 
+The build ends with `scripts/check-bundle.sh <app> <dmg>` and fails when a check does. It can be run
+again by hand, also with `--baseline <older app>` to list what that app had and the new one has not.
+The checks are static: open the app from the dmg once before giving it to anyone.
+
 ## Lint / format
 
 ```sh
