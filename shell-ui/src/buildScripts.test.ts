@@ -133,3 +133,21 @@ describe('the version number', () => {
     });
   });
 });
+
+describe('the third-party notices shipped in the app', () => {
+  it('name MediaPipe and its two models, with owner, source and the licence text', () => {
+    const notices = readFileSync(join(DESKTOP, 'THIRD-PARTY-NOTICES.md'), 'utf8');
+    for (const wanted of [
+      '@mediapipe/tasks-vision',
+      '0.10.21',
+      'https://github.com/google-ai-edge/mediapipe',
+      'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task',
+      'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
+      'Google LLC',
+      'TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION',
+      'END OF TERMS AND CONDITIONS',
+    ]) {
+      expect(notices).toContain(wanted);
+    }
+  });
+});
