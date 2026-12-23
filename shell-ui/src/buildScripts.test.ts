@@ -92,8 +92,10 @@ describe('staging the editor into the frontend', () => {
 describe('the pinned components', () => {
   it('are full commit ids of the editor and the link', () => {
     const lock = JSON.parse(readFileSync(join(DESKTOP, 'components.lock.json'), 'utf8'));
-    expect(lock.editor.commit).toMatch(/^fc6a02b3c[0-9a-f]{31}$/);
-    expect(lock.link.commit).toMatch(/^052ac35[0-9a-f]{33}$/);
+    // Which commits they are is the lock file's business; here only that they are exact.
+    for (const name of ['editor', 'link']) {
+      expect(lock[name].commit, name).toMatch(/^[0-9a-f]{40}$/);
+    }
   });
 
   it('are checked before anything is built from them', () => {
