@@ -12,6 +12,7 @@ export function statusKey(state: DevicesState | null): Key {
   if (!state || state.state === 'starting') return 'devices.status.connecting';
   if (state.state === 'mismatch') return 'devices.status.mismatch';
   if (state.state !== 'ready') return 'devices.status.down';
+  if (state.signingIn) return 'devices.status.linking';
   if (state.thingeduState === 'error' || !state.signedIn) return 'devices.status.relogin';
   return 'devices.status.ok';
 }
@@ -29,7 +30,15 @@ const POWER: Record<DeviceRow['power'], Key> = {
  * service restarted, a restored session): the adult types the password once, here. It goes to the
  * service with the shell account's e-mail and is wiped; the shell's own session is never touched.
  */
-function PasswordBox({ onCancel, retryAfter }: { onCancel: () => void; retryAfter?: number | null }) {
+function PasswordBox({
+  onCancel,
+  onSubmit,
+  retryAfter,
+}: {
+  onCancel: () => void;
+  onSubmit: () => void;
+  retryAfter?: number | null;
+}) {
   useLang();
   const [password, setPassword] = useState('');
   const [email, setEmail] = useState('');
@@ -42,6 +51,7 @@ function PasswordBox({ onCancel, retryAfter }: { onCancel: () => void; retryAfte
     if (busy || !password) return;
     setBusy(true);
     setProblem(null);
+    onSubmit();
     const sent = password;
     setPassword('');
     try {
@@ -49,7 +59,8 @@ function PasswordBox({ onCancel, retryAfter }: { onCancel: () => void; retryAfte
       // On success the service's state changes and the list replaces this box.
     } catch (code) {
       if (code === 'need_email') setAskEmail(true);
-      else setProblem(code === 'wrong_password' ? 'devices.password.wrong' : 'devices.status.down');
+      else if (code === 'wrong_password') setProblem('devices.password.wrong');
+      else setProblem(code === 'busy' ? 'devices.password.busy' : 'devices.status.down');
     } finally {
       setBusy(false);
     }
@@ -116,8 +127,12 @@ export function DevicesPanel({ onClose }: { onClose: () => void }) {
     };
   }, []);
 
-  const ready = state?.state === 'ready' && state.signedIn;
-  const needsPassword = state?.state === 'ready' && !state.signedIn;
+  // While the shell signs the service in there is nothing to ask and nothing to list yet. A box
+  // the person already sent stays: it is the one that says how that attempt went.
+  const [sent, setSent] = useState(false);
+  const signingIn = state?.signingIn === true;
+  const ready = state?.state === 'ready' && state.signedIn && !signingIn;
+  const needsPassword = state?.state === 'ready' && !state.signedIn && (!signingIn || sent);
   useEffect(() => {
     if (!ready) return;
     let alive = true;
@@ -140,8 +155,10 @@ export function DevicesPanel({ onClose }: { onClose: () => void }) {
     rows.kind === 'error' && rows.code === 'not_signed_in' ? 'devices.status.relogin' : statusKey(state);
   return (
     <Dialog title={t('devices.title')} onClose={onClose}>
-      {!needsPassword && <p role="status">{t(key)}</p>}
-      {needsPassword && <PasswordBox onCancel={onClose} retryAfter={state?.retryAfterSec} />}
+      {(!needsPassword || signingIn) && <p role="status">{t(key)}</p>}
+      {needsPassword && (
+        <PasswordBox onCancel={onClose} onSubmit={() => setSent(true)} retryAfter={state?.retryAfterSec} />
+      )}
       {ready && rows.kind === 'rows' && rows.rows.length === 0 && (
         <div>
           <p>

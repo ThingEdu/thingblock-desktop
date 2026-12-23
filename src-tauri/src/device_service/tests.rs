@@ -38,7 +38,7 @@ if mode in ("exit11_pid", "exit11_always"):
         sys.exit(11)
 if mode == "noready":
     time.sleep(600)
-state = {"signed": mode in ("other_account", "restored"), "tokens": set(), "n": 0}
+state = {"signed": mode in ("other_account", "restored", "stuck"), "tokens": set(), "n": 0}
 DEVICES = {"devices": [
     {"id": "l1", "name": "Den ban", "kind": "light", "room": "Lab", "channels": [{"element": 1, "label": "x"}], "capabilities": ["power"]},
     {"id": "s2", "name": "Cong tac", "kind": "switch", "room": None, "channels": [{"element": 1}, {"element": 2}], "capabilities": ["power"]},
@@ -80,7 +80,14 @@ for line in sys.stdin:
     cmd, req = c.get("cmd"), c.get("req")
     with open(os.path.join(data_dir, "stdin.log"), "a") as f:
         f.write(str(cmd) + "\n")
-    if cmd == "sign_in" and state["signed"] and mode == "other_account":
+    if cmd == "sign_in" and state["signed"] and mode == "stuck":
+        time.sleep(0.6)
+        out({"event": "reply", "cmd": cmd, "req": req, "ok": False, "error": "already_signed_in",
+             "signed_in": True, "same_account": False})
+    elif cmd == "sign_out" and mode == "stuck":
+        out({"event": "reply", "cmd": cmd, "req": req, "ok": False, "signed_in": True,
+             "error": "rogo_sign_out_failed", "rogo_status": -1})
+    elif cmd == "sign_in" and state["signed"] and mode == "other_account":
         out({"event": "reply", "cmd": cmd, "req": req, "ok": False, "error": "already_signed_in",
              "signed_in": True, "same_account": False})
     elif cmd == "sign_in":
@@ -1621,4 +1628,225 @@ fn no_key_material_is_tracked_in_git() {
             );
         }
     }
+}
+
+fn adult(sub: &str) -> crate::identity::PublicState {
+    crate::identity::PublicState {
+        state: crate::identity::Phase::SignedIn,
+        sub: Some(sub.into()),
+        kind: Some(crate::identity::client::Kind::Adult),
+        display_name: None,
+        remembered: true,
+        reason: None,
+    }
+}
+
+#[tokio::test]
+async fn no_list_for_b_while_the_service_still_holds_a() {
+    // A's sign-out is refused, B signs in: the marker names B before the service answers.
+    let f = fixture("stuck", "test", "test");
+    std::fs::write(f.config.account_marker.as_ref().unwrap(), "tu_a").unwrap();
+    f.service.start(f.config.clone()).await.unwrap();
+    until("ready", || f.service.state().state == "ready").await;
+    let service = f.service.clone();
+    let b = tokio::spawn(async move { service.sign_in_as("b@example.com", "pw", "tu_b").await });
+    until("the marker to name B", || {
+        f.service.account_marker().as_deref() == Some("tu_b")
+    })
+    .await;
+    assert_eq!(
+        commands::list_for_shell(&f.service, &adult("tu_b")).await,
+        Err("not_ready")
+    );
+    b.await.unwrap().unwrap();
+    assert_eq!(
+        commands::list_for_shell(&f.service, &adult("tu_b")).await,
+        Err("not_signed_in")
+    );
+    assert!(
+        !f.config.data_dir.join("http.log").exists(),
+        "A's devices were never read"
+    );
+    f.service.stop().await;
+}
+
+#[tokio::test]
+async fn a_refused_sign_out_stays_owed() {
+    let f = fixture("stuck", "test", "test");
+    std::fs::write(f.config.account_marker.as_ref().unwrap(), "tu_a").unwrap();
+    f.service.start(f.config.clone()).await.unwrap();
+    until("ready", || f.service.state().state == "ready").await;
+    f.service.sign_out_or_owe("test").await;
+    assert!(f.service.inner.owed_signout.load(Ordering::SeqCst));
+    assert_eq!(f.service.account_marker().as_deref(), Some("tu_a"));
+    f.service.stop().await;
+
+    let ok = fixture("ok", "test", "test");
+    ok.service.start(ok.config.clone()).await.unwrap();
+    until("ready", || ok.service.state().state == "ready").await;
+    ok.service.sign_out_or_owe("test").await;
+    assert!(!ok.service.inner.owed_signout.load(Ordering::SeqCst));
+    ok.service.stop().await;
+}
+
+#[tokio::test]
+async fn the_screen_is_told_while_a_sign_in_runs() {
+    let f = fixture("slow_in", "test", "test");
+    f.service.start(f.config.clone()).await.unwrap();
+    until("ready", || f.service.state().state == "ready").await;
+    // Taken by the caller before the task that signs in exists.
+    let outer = f.service.begin_sign_in();
+    assert!(f.service.state().signing_in);
+    f.service
+        .sign_in_as("a@example.com", "pw", "tu_a")
+        .await
+        .unwrap();
+    assert!(f.service.state().signing_in, "the caller still holds it");
+    drop(outer);
+    assert!(!f.service.state().signing_in);
+    let told: Vec<bool> = f
+        .recorder
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|s| s.signing_in)
+        .collect();
+    assert!(told.contains(&true));
+    assert_eq!(told.last(), Some(&false));
+    f.service.stop().await;
+}
+
+/// The shell lost its session (nothing tells the service module): `commands::reconcile`'s rule, run
+/// only on the changes the service itself reports.
+struct NoSession {
+    service: std::sync::OnceLock<DeviceService>,
+}
+
+impl Notify for NoSession {
+    fn changed(&self, _state: &PublicState) {
+        let Some(service) = self.service.get().cloned() else {
+            return;
+        };
+        tokio::spawn(async move {
+            let marker = service.account_marker();
+            let in_flight = service.sign_in_in_flight();
+            if commands::needs_sign_out(&service.state(), None, marker.as_deref(), in_flight) {
+                service.sign_out_or_owe("reconcile").await;
+            }
+        });
+    }
+}
+
+#[tokio::test]
+async fn a_session_lost_during_the_sign_in_signs_the_service_out_with_no_other_event() {
+    let mut f = fixture("qa_account", "test", "test");
+    let live = Arc::new(NoSession {
+        service: std::sync::OnceLock::new(),
+    });
+    f.service = DeviceService::new(live.clone(), fast());
+    f.service.start(f.config.clone()).await.unwrap();
+    until("ready", || f.service.state().state == "ready").await;
+    let _ = live.service.set(f.service.clone());
+    f.service
+        .sign_in_as("a@example.com", "pw", "tu_a")
+        .await
+        .unwrap();
+    until("the sign-out", || {
+        sent_commands(&f.config).iter().any(|c| c == "sign_out")
+    })
+    .await;
+    until("nobody signed in", || !f.service.state().signed_in).await;
+    f.service.stop().await;
+}
+
+#[test]
+fn the_permission_questions_use_the_apps_name() {
+    let plist = include_str!("../../Info.plist");
+    assert!(!plist.contains("ThingBlock"));
+    assert_eq!(plist.matches("<string>ThingEdu ").count(), 3);
+}
+
+/// `build-macos.sh` in a throw-away copy of the scripts, with the staging step and `npx` replaced:
+/// what matters here is what it does with a keys file and with the finished bundle.
+#[cfg(unix)]
+fn run_build(extra_secret_file: bool, keyed: bool) -> (bool, String, PathBuf, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    let scripts = repo.join("scripts");
+    std::fs::create_dir_all(&scripts).unwrap();
+    let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts");
+    for name in ["build-macos.sh", "check-bundle-keys.sh"] {
+        std::fs::copy(real.join(name), scripts.join(name)).unwrap();
+        set_mode(&scripts.join(name), 0o755);
+    }
+    let write = |path: &Path, text: &str| {
+        std::fs::write(path, text).unwrap();
+        set_mode(path, 0o755);
+    };
+    write(
+        &scripts.join("stage-device-service.sh"),
+        "#!/bin/sh\necho \"$@\" > \"$(dirname \"$0\")/staged-with\"\n",
+    );
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    // Built at run time so that no key-like literal sits in the source.
+    let secret = format!("{}-{}", "value", "0123456789");
+    let target = dir.path().join("target");
+    let bundle = target.join("release/bundle");
+    let resources = bundle.join("macos/ThingEdu.app/Contents/Resources/device-service");
+    let mut fake = format!(
+        "#!/bin/sh\nmkdir -p '{r}' '{d}'\ntouch '{d}/ThingEdu_1_aarch64.dmg'\n",
+        r = resources.display(),
+        d = bundle.join("dmg").display()
+    );
+    if keyed {
+        fake += &format!(
+            "echo 'X={secret}' > '{}/default.env'\n",
+            resources.display()
+        );
+    }
+    if extra_secret_file {
+        fake += &format!("echo '{secret}' > '{}/copy.txt'\n", resources.display());
+    }
+    write(&bin.join("npx"), &fake);
+    let keys = dir.path().join("keys");
+    std::fs::write(&keys, format!("APP_KEY={secret}\nAPP_SECRET={secret}\n")).unwrap();
+    let mut command = std::process::Command::new("bash");
+    command
+        .arg(scripts.join("build-macos.sh"))
+        .args(["--profile", "test"]);
+    if keyed {
+        command.arg("--keys-file").arg(&keys);
+    }
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let run = command
+        .env("PATH", path)
+        .env("CARGO_TARGET_DIR", &target)
+        .env("THINGEDU_DEVICE_KEYS_FILE", &keys)
+        .output()
+        .unwrap();
+    let staged = std::fs::read_to_string(scripts.join("staged-with")).unwrap();
+    (run.status.success(), staged, bundle.join("dmg"), dir)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_keys_variable_left_in_the_shell_adds_no_keys() {
+    let (ok, staged, dmg, _dir) = run_build(false, false);
+    assert!(ok);
+    assert!(!staged.contains("--keys-file"), "{staged}");
+    assert!(dmg.join("ThingEdu_1_aarch64.dmg").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_keyed_build_is_checked_and_its_dmg_says_keyed() {
+    let (ok, staged, dmg, _dir) = run_build(false, true);
+    assert!(ok);
+    assert!(staged.contains("--keys-file"));
+    assert!(dmg.join("ThingEdu_1_aarch64-keyed.dmg").exists());
+    assert!(!dmg.join("ThingEdu_1_aarch64.dmg").exists());
+    let (ok, _, _, _dir) = run_build(true, true);
+    assert!(!ok, "a second file with the key set fails the build");
 }

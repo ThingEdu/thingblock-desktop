@@ -57,6 +57,7 @@ const vi = {
   'common.close': 'Đóng',
   'devices.title': 'Thiết bị',
   'devices.status.connecting': 'Đang kết nối…',
+  'devices.status.linking': 'Đang kết nối thiết bị…',
   'devices.status.ok': 'Đã kết nối',
   'devices.status.down': 'Chưa kết nối được dịch vụ',
   'devices.status.relogin': 'Cần đăng nhập lại',
@@ -65,6 +66,7 @@ const vi = {
   'devices.password.email': 'Email',
   'devices.password.continue': 'Tiếp tục',
   'devices.password.wrong': 'Mật khẩu chưa đúng.',
+  'devices.password.busy': 'Thiết bị đang bận. Chờ vài giây rồi thử lại.',
   'devices.password.wait': 'Thử lại sau {n} giây.',
   'devices.state.on': 'Bật',
   'devices.state.off': 'Tắt',
@@ -128,6 +130,7 @@ const en: Record<Key, string> = {
   'common.close': 'Close',
   'devices.title': 'Devices',
   'devices.status.connecting': 'Connecting…',
+  'devices.status.linking': 'Connecting to your devices…',
   'devices.status.ok': 'Connected',
   'devices.status.down': "Can't reach the device service",
   'devices.status.relogin': 'Sign in again',
@@ -136,6 +139,7 @@ const en: Record<Key, string> = {
   'devices.password.email': 'Email',
   'devices.password.continue': 'Continue',
   'devices.password.wrong': 'Password is incorrect.',
+  'devices.password.busy': 'Devices are busy. Wait a few seconds and try again.',
   'devices.password.wait': 'Try again in {n} seconds.',
   'devices.state.on': 'On',
   'devices.state.off': 'Off',
@@ -146,7 +150,24 @@ const en: Record<Key, string> = {
 
 export const TABLES: Record<Lang, Record<Key, string>> = { vi, en };
 
-const STORAGE_KEY = 'thingedu.lang';
+const STORAGE_KEY = 'thingedu.lang.chosen';
+/** Where builds up to 13/12 kept the choice. Test runs left `en` there on the team's machines,
+ * so it is dropped once and the app opens in Vietnamese until the person chooses again. */
+const DROPPED_KEY = 'thingedu.lang';
+
+function dropOldChoice(): void {
+  try {
+    const old = window.localStorage.getItem(DROPPED_KEY);
+    if (old === null) return;
+    window.localStorage.removeItem(DROPPED_KEY);
+    // The editor was given that English together with the home screen.
+    if (old === 'en' && window.localStorage.getItem(EDITOR_LOCALE_KEY) === 'en') {
+      window.localStorage.setItem(EDITOR_LOCALE_KEY, 'vi');
+    }
+  } catch {
+    // No storage: there is no old choice either.
+  }
+}
 
 function load(): Lang {
   try {
@@ -177,6 +198,7 @@ function shareWithEditor(lang: Lang, onlyIfMissing: boolean): void {
   }
 }
 
+dropOldChoice();
 let current: Lang = load();
 shareWithEditor(current, true);
 const listeners = new Set<() => void>();

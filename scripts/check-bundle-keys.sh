@@ -7,13 +7,15 @@ set -euo pipefail
 APP="${1:?usage: check-bundle-keys.sh <app> [keys-file]}"
 KEYS="${2:-}"
 if [ -z "$KEYS" ]; then
-    n="$(grep -rlE 'THINGEDGES_APP_SECRET=' "$APP" 2>/dev/null | wc -l | tr -d ' ')"
+    n="$({ grep -rlE 'THINGEDGES_APP_SECRET=' "$APP" 2>/dev/null || true; } | wc -l | tr -d ' ')"
     echo "unkeyed check: files naming a bundled secret: $n"
     [ "$n" = 0 ] && exit 0 || exit 1
 fi
 fail=0
+# The same two spellings write-default-env.py accepts.
 for name in APP_KEY APP_SECRET; do
-    value="$(grep -E "^$name=" "$KEYS" | head -1 | cut -d= -f2- | tr -d "\"' ")"
+    other="$([ "$name" = APP_KEY ] && echo 'THINGEDGES_APP_ID|APP_ID' || echo THINGEDGES_APP_SECRET)"
+    value="$(grep -E "^($name|$other)=" "$KEYS" | head -1 | cut -d= -f2- | tr -d "\"' " || true)"
     [ -n "$value" ] || { echo "$name missing in the keys file"; exit 2; }
     files="$(grep -rlF -- "$value" "$APP" 2>/dev/null | sed "s|^$APP/||" || true)"
     count="$(printf '%s' "$files" | grep -c . || true)"

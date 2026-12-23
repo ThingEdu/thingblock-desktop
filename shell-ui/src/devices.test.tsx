@@ -203,6 +203,42 @@ describe('the password box on the Devices screen', () => {
     expect(within(dialog).queryByLabelText('Mật khẩu')).toBeNull();
   });
 
+  it('right after a sign-in it says it is connecting, asks nothing, then lists by itself', async () => {
+    setup({ devices_list: () => ({ devices: [{ id: 'l1', name: 'Đèn bàn', kind: 'light', room: 'Lab', power: 'on' }] }) });
+    handlers.set('devices_state', () => ({ ...noSession, signingIn: true }));
+    const dialog = await open();
+    expect(await within(dialog).findByText('Đang kết nối thiết bị…')).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText('Mật khẩu')).toBeNull();
+    expect(called('devices_list')).toHaveLength(0);
+    // Signed in, but the sign-in has not finished: still no list.
+    await act(async () => emit('devices://changed', { ...ready, signingIn: true }));
+    expect(within(dialog).getByText('Đang kết nối thiết bị…')).toBeInTheDocument();
+    expect(called('devices_list')).toHaveLength(0);
+    await act(async () => emit('devices://changed', { ...ready, signingIn: false }));
+    expect(await within(dialog).findByText('Đèn bàn')).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText('Mật khẩu')).toBeNull();
+  });
+
+  it('keeps the box that was sent while it connects, and gives "busy" its own sentence', async () => {
+    let refuse: (code: string) => void = () => undefined;
+    setup({
+      devices_sign_in: () =>
+        new Promise((_, reject) => {
+          refuse = reject;
+        }),
+    });
+    const dialog = await open();
+    await userEvent.type(await within(dialog).findByLabelText('Mật khẩu'), 'mk');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Tiếp tục' }));
+    await act(async () => emit('devices://changed', { ...noSession, signingIn: true }));
+    expect(within(dialog).getByText('Đang kết nối thiết bị…')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Tiếp tục' })).toBeDisabled();
+    await act(async () => emit('devices://changed', { ...noSession, signingIn: false }));
+    await act(async () => refuse('busy'));
+    expect(within(dialog).getByText('Thiết bị đang bận. Chờ vài giây rồi thử lại.')).toBeInTheDocument();
+    expect(within(dialog).queryByText('Chưa kết nối được dịch vụ')).toBeNull();
+  });
+
   it('a student has no Devices tile, so no box', async () => {
     setup();
     handlers.set('identity_state', () => ({ ...adult, kind: 'student' }));
