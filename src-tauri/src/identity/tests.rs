@@ -2112,3 +2112,129 @@ async fn an_adults_email_is_kept_with_the_session_a_students_is_not_and_old_file
         serde_json::from_str(r#"{"sub":"tu_1","kind":"adult","displayName":"Cô Lan"}"#).unwrap();
     assert_eq!(old.email, None);
 }
+
+// ---- the e-mail in the public state -----------------------------------------------------------
+
+const EMAIL: &str = "co.lan@example.com";
+
+/// What the last event told the screen.
+fn last_event(f: &Fixture) -> (Value, Value) {
+    let state = f.events.states().pop().expect("an event");
+    (state["state"].clone(), state["email"].clone())
+}
+
+/// The session ran out: the screen gets the e-mail to fill in, and nothing of it stays on disk.
+async fn assert_expired_with_email(f: &Fixture, identity: &Identity) {
+    let state = identity.state().await;
+    assert_eq!(state.state, Phase::Expired);
+    assert_eq!(state.email.as_deref(), Some(EMAIL));
+    assert_eq!(last_event(f), (json!("expired"), json!(EMAIL)));
+    assert!(!ProfileFile::in_dir(f.dir.path()).exists());
+    assert_eq!(f.store.len(), 0);
+    assert!(!format!("{state:?}").contains(EMAIL), "not in a log line");
+    // It is not an account the device service could sign in with.
+    assert_eq!(identity.email().await, None);
+}
+
+async fn expired_by_refresh(answer: ResponseTemplate) -> Fixture {
+    let f = fixture().await;
+    signed_in_near_expiry(&f).await;
+    assert_eq!(f.identity.state().await.email.as_deref(), Some(EMAIL));
+    mock(&f.server, "POST", "/v1/auth/refresh", answer).await;
+    f.identity.tick().await;
+    f
+}
+
+#[tokio::test]
+async fn a_session_that_is_gone_keeps_the_email_to_fill_in() {
+    let f = expired_by_refresh(refused(401, "SESSION_EXPIRED", json!({}))).await;
+    assert_expired_with_email(&f, &f.identity).await;
+    let f = expired_by_refresh(refused(403, "ACCOUNT_DISABLED", json!({}))).await;
+    assert_expired_with_email(&f, &f.identity).await;
+}
+
+#[tokio::test]
+async fn a_dropped_refresh_keeps_the_email_to_fill_in() {
+    // A proxy's answer: the service may have rotated, and no re-send fits a window of 0.
+    let f = fixture().await;
+    let mut pair = tokens("adult", 30_000, REFRESH);
+    pair["refreshRetryWindowSec"] = json!(0);
+    mock(&f.server, "POST", "/v1/auth/adult/login", ok(pair)).await;
+    f.identity.login(EMAIL, PASSWORD).await.unwrap();
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/refresh",
+        ResponseTemplate::new(502),
+    )
+    .await;
+    f.identity.tick().await;
+    assert_eq!(
+        f.identity.state().await.reason.as_deref(),
+        Some("refresh_uncertain")
+    );
+    assert_expired_with_email(&f, &f.identity).await;
+}
+
+#[tokio::test]
+async fn a_restart_past_the_resend_deadline_keeps_the_email_to_fill_in() {
+    let f = fixture().await;
+    remembered_on_disk(&f).await;
+    let profile = ProfileFile::in_dir(f.dir.path()).read().unwrap();
+    kept_with_mark(&f, now_ms() - 120_000, 20).await;
+    // That helper writes a profile of an older app; put back the one with the e-mail.
+    ProfileFile::in_dir(f.dir.path()).write(&profile).unwrap();
+    let restarted = new_identity(&f.server, &f.store, &f.events, &f.dir);
+    restarted.restore().await;
+    assert_expired_with_email(&f, &restarted).await;
+}
+
+#[tokio::test]
+async fn expiring_from_the_hand_off_keeps_the_email_and_a_second_time_does_not_lose_it() {
+    let f = fixture().await;
+    signed_in_near_expiry(&f).await;
+    f.identity.expire().await;
+    assert_expired_with_email(&f, &f.identity).await;
+    f.identity.expire().await;
+    assert_expired_with_email(&f, &f.identity).await;
+}
+
+#[tokio::test]
+async fn signing_out_or_signing_in_again_forgets_the_email_of_the_session_that_ran_out() {
+    let f = fixture().await;
+    signed_in_near_expiry(&f).await;
+    f.identity.expire().await;
+    f.identity.logout().await;
+    assert_eq!(f.identity.state().await.email, None);
+    assert_eq!(last_event(&f), (json!("guest"), Value::Null));
+
+    let g = fixture().await;
+    signed_in_near_expiry(&g).await;
+    g.identity.expire().await;
+    g.server.reset().await;
+    mock(
+        &g.server,
+        "POST",
+        "/v1/auth/student/login",
+        ok(tokens("student", 900_000, REFRESH)),
+    )
+    .await;
+    g.identity.login("tb100001", "pw").await.unwrap();
+    assert_eq!(g.identity.state().await.email, None);
+}
+
+#[tokio::test]
+async fn a_student_has_no_email_even_after_the_session_ran_out() {
+    let f = fixture().await;
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/student/login",
+        ok(tokens("student", 900_000, REFRESH)),
+    )
+    .await;
+    f.identity.login("tb100001", "pw").await.unwrap();
+    assert_eq!(f.identity.state().await.email, None);
+    f.identity.expire().await;
+    assert_eq!(f.identity.state().await.email, None);
+}

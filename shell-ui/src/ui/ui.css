@@ -951,8 +951,99 @@ button.te-avatar:hover {
   overflow-wrap: anywhere;
 }
 
+/* ---- text and links inside the screens ---- */
+
+/* The card never leaves the window: the long steps (the code from the mail) scroll inside it. */
+.te-home > .te-signin {
+  max-height: 100%;
+  overflow-y: auto;
+}
+
+.te-signin > .te-field-error {
+  margin: 0 0 14px;
+}
+
+.te-signin .te-form > .te-links:last-child {
+  margin-bottom: 0;
+}
+
+.te-signin .te-form > :last-child:not(.te-btn, .te-links) {
+  margin-bottom: 14px;
+}
+
+.te-note {
+  color: var(--te-sub);
+  font-size: var(--te-fs-caption);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.te-note-center,
+.te-linking {
+  text-align: center;
+}
+
+.te-linking {
+  margin-bottom: 12px;
+}
+
+.te-help {
+  color: var(--te-sub);
+  font-size: var(--te-fs-caption);
+}
+
+.te-help summary {
+  min-height: 44px;
+  line-height: 44px;
+  color: var(--te-ink);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.te-help ol {
+  padding-left: 20px;
+  line-height: 1.6;
+}
+
+.te-inline-link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--te-pri);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.te-inline-link:disabled {
+  opacity: 0.45;
+}
+
+.te-fallback {
+  font-size: var(--te-fs-callout);
+}
+
+.te-address {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  word-break: break-all;
+  user-select: all;
+}
+
 /* The smallest window (900 x 600). */
 @media (max-height: 620px) {
+  /* The two long cards (the code from the mail, the address to type) take the spare room. */
+  .te-home:has(.te-tight, .te-fallback) {
+    padding-bottom: 8px;
+  }
+
+  .te-signin:has(.te-tight, .te-fallback) {
+    padding-top: 14px;
+  }
+
+  .te-signin:has(.te-tight, .te-fallback) .te-form {
+    gap: 8px;
+  }
+
   .te-home-signed .te-tile {
     min-height: 176px;
   }

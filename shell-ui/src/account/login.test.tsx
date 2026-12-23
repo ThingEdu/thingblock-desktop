@@ -24,8 +24,8 @@ describe('B1 sign-in box on the home screen', () => {
   it('has one box for everyone and only the small links, no "remember me"', async () => {
     openLogin();
     expect(screen.getByRole('button', { name: 'Quên mật khẩu?' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Tạo tài khoản/ })).toHaveTextContent('↗');
-    expect(screen.getByText('Chưa có tài khoản?')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Tạo tài khoản' }).querySelector('[data-icon="ext"]')).not.toBeNull();
+    expect(screen.queryByText('Chưa có tài khoản?')).toBeNull();
     expect(screen.queryByLabelText(/Ghi nhớ/)).toBeNull();
     expect(screen.queryByText(/Chỉ bật trên máy/)).toBeNull();
     expect(screen.queryByText('Vào lớp bằng mã lớp')).toBeNull();
@@ -65,7 +65,7 @@ describe('B1 sign-in box on the home screen', () => {
     expect(screen.queryByText('Nhập mật khẩu.')).toBeNull();
   });
 
-  it('swaps the box for the name and Đăng xuất when signed in', async () => {
+  it('swaps the box for the initial when signed in', async () => {
     handlers.set('identity_login', () => ({ next: 'signed_in' }));
     const user = openLogin();
     await fill(user, 'tb100001');
@@ -74,8 +74,8 @@ describe('B1 sign-in box on the home screen', () => {
       emit('identity://changed', { state: 'signed_in', displayName: 'Cô Lan', remembered: false }),
     );
     await waitFor(() => expect(screen.queryByLabelText('Mật khẩu')).toBeNull());
-    expect(screen.getByText('Cô Lan')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Đăng xuất' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Tài khoản' })).toHaveTextContent('C');
+    expect(screen.queryByRole('button', { name: 'Đăng xuất' })).toBeNull();
   });
 
   it.each([
@@ -127,33 +127,40 @@ describe('B1 sign-in box on the home screen', () => {
     expect(screen.getByRole('button', { name: 'Đăng nhập' })).toBeEnabled();
   });
 
-  it('goes to the code screen for an email that has not used its code', async () => {
+  it('goes to the code step, in the card, for an email that has not used its code', async () => {
     handlers.set('identity_login', () => ({ next: 'need_code', email: 'co.lan@example.com' }));
     const user = openLogin();
     await fill(user, 'co.lan@example.com');
     await submit(user);
-    expect(await screen.findByRole('dialog', { name: 'Nhập mã trong email' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Nhập mã trong email' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('goes to the new-password screen for a student with a temporary password', async () => {
+  it('goes to the new-password step for a student with a temporary password', async () => {
     handlers.set('identity_login', () => ({ next: 'password_change', expiresAt: 1 }));
     const user = openLogin();
     await fill(user, 'tb100001');
     await submit(user);
-    expect(await screen.findByRole('dialog', { name: 'Đặt mật khẩu mới' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Đặt mật khẩu mới' })).toBeInTheDocument();
   });
 
-  it('the other screens open as a dialog that Esc closes, with Tab kept inside', async () => {
+  it('the other steps change the card itself; Esc is the same as `‹`', async () => {
     const user = openLogin();
     await user.click(screen.getByRole('button', { name: 'Quên mật khẩu?' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Quên mật khẩu?' });
-    for (let i = 0; i < 12; i++) {
-      await user.tab();
-      expect(dialog.contains(document.activeElement)).toBe(true);
-    }
-    await user.keyboard('{Escape}');
+    expect(screen.getByRole('heading', { name: 'Quên mật khẩu' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Quay lại' })).toBeInTheDocument();
+    // The tiles stay usable beside the card.
+    expect(screen.getByRole('button', { name: 'ThingBlock' })).toBeEnabled();
+    await user.keyboard('{Escape}');
     expect(screen.getByLabelText('Email hoặc mã học sinh')).toBeInTheDocument();
+  });
+
+  it('a locked tile pressed during another step brings back the email box', async () => {
+    const user = openLogin();
+    await user.click(screen.getByRole('button', { name: 'Quên mật khẩu?' }));
+    await user.click(await screen.findByRole('button', { name: /Sổ tay/ }));
+    expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveFocus();
   });
 
   it('works from the keyboard alone: Enter sends', async () => {

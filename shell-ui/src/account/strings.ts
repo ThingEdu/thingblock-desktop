@@ -1,38 +1,24 @@
-import { t } from '../i18n';
+import { t, type Key } from '../i18n';
 import type { IdentityError } from './identity';
 
 /** Vocabulary follows the Thing Notebook v2 glossary: "mentor", "mã trong email", "mã 6 ký tự". */
-export const SUPPORT = 'email hỗ trợ ThingEdu hoặc quản trị trung tâm của bạn';
-
 export const minutes = (seconds?: number | null) => Math.max(1, Math.ceil((seconds ?? 0) / 60));
 
-/** The other sign-in screens are Vietnamese only; the home box uses `t()`. */
-export const NETWORK_DOWN = 'Chưa có mạng. ThingBlock vẫn dùng được; đăng nhập khi có mạng.';
-export const SERVICE_BUSY =
-  'Máy chủ tài khoản đang bận. Thử lại sau ít phút. ThingBlock vẫn dùng được.';
-export const NOT_CONFIGURED =
-  'Chưa kết nối được máy chủ tài khoản. ThingBlock vẫn dùng được như khách.';
-export const TIMED_OUT = 'Chưa kết nối được máy chủ tài khoản. ThingBlock vẫn dùng được.';
-
-/** Failures that mean the same on every screen (the home box, in the chosen language). */
+/** Failures that mean the same on every screen. */
 function common(e: IdentityError): string | null {
-  switch (e.code) {
-    case 'offline':
-      return t('login.err.offline');
-    case 'timeout':
-      return t('login.err.timeout');
-    case 'not_configured':
-      return t('login.err.notConfigured');
-    case 'busy':
-      return t('login.err.busy');
-    case 'account_disabled':
-      return t('login.err.disabled');
-    case 'account_support':
-      return t('login.err.support');
-    default:
-      return null;
-  }
+  const keys: Record<string, Key> = {
+    offline: 'login.err.offline',
+    timeout: 'login.err.timeout',
+    not_configured: 'login.err.notConfigured',
+    busy: 'login.err.busy',
+    account_disabled: 'login.err.disabled',
+    account_support: 'login.err.support',
+  };
+  const key = keys[e.code];
+  return key ? t(key) : null;
 }
+
+const busy = () => t('login.err.busy');
 
 /** B1: sign-in. `hasAt` is whether the person typed an email (adult) or a student login. */
 export function loginError(e: IdentityError, hasAt: boolean): string {
@@ -44,26 +30,26 @@ export function loginError(e: IdentityError, hasAt: boolean): string {
     case 'rate_limited':
       return t('login.err.rateLimited', { n: minutes(e.retryAfterSec) });
     default:
-      return common(e) ?? t('login.err.busy');
+      return common(e) ?? busy();
   }
 }
 
 /** B2: the code from the mail. */
 export function codeError(e: IdentityError): string {
   switch (e.code) {
+    case 'code_short':
+      return t('code.short');
     case 'code_invalid':
-      return 'Mã chưa đúng hoặc đã hết hạn. Hãy dùng mã trong thư mới nhất, hoặc bấm Gửi mã mới.';
+      return t('err.codeInvalid');
     case 'rate_limited':
-      return e.retryAfterSec && e.scope === 'email'
-        ? `Bạn đã xin mã nhiều lần trong 1 giờ qua. Hãy dùng mã trong thư mới nhất, hoặc thử lại sau ${minutes(
-            e.retryAfterSec,
-          )} phút.`
-        : `Bạn đã thử nhiều lần. Hãy chờ ${minutes(e.retryAfterSec)} phút rồi thử lại.`;
+      return t(e.retryAfterSec && e.scope === 'email' ? 'err.codeLimitEmail' : 'login.err.rateLimited', {
+        n: minutes(e.retryAfterSec),
+      });
     case 'offline':
     case 'timeout':
-      return 'Chưa kết nối được. Mã bạn gõ vẫn còn, bấm Xác nhận lại sau ít phút.';
+      return t('err.codeOffline');
     default:
-      return common(e) ?? SERVICE_BUSY;
+      return common(e) ?? busy();
   }
 }
 
@@ -71,49 +57,46 @@ export function codeError(e: IdentityError): string {
 export function forgotError(e: IdentityError): string {
   switch (e.code) {
     case 'validation':
-      return 'Email chưa đúng. Kiểm tra lại dấu @ và phần đuôi, ví dụ gmail.com.';
+      return t('err.emailShape');
     case 'rate_limited':
-      return `Bạn đã xin mã nhiều lần. Thử lại sau ${minutes(e.retryAfterSec)} phút.`;
+      return t('err.forgotLimit', { n: minutes(e.retryAfterSec) });
     case 'offline':
     case 'timeout':
-      return 'Chưa kết nối được. Bấm Gửi mã lại sau ít phút.';
+      return t('err.forgotOffline');
     default:
-      return common(e) ?? SERVICE_BUSY;
+      return common(e) ?? busy();
   }
 }
 
-/** B3b and B4: choosing a new password. `previous` names what it must differ from. */
-export function passwordError(e: IdentityError, previous: string): string {
-  if (e.code === 'weak_password') {
-    if (e.rule === 'min_length') return 'Mật khẩu cần ít nhất 6 ký tự.';
-    if (e.rule === 'same_as_current') return `Mật khẩu mới phải khác ${previous}.`;
-    return 'Mật khẩu này quá dễ đoán. Hãy chọn mật khẩu khác.';
-  }
-  return '';
+/** B3b and B4: choosing a new password. `same` names what it must differ from. */
+function passwordError(e: IdentityError, same: Key): string | null {
+  if (e.code !== 'weak_password') return null;
+  if (e.rule === 'min_length') return t('err.weakShort');
+  if (e.rule === 'same_as_current') return t(same);
+  return t('err.weakCommon');
 }
 
 export function resetError(e: IdentityError): string {
-  const password = passwordError(e, 'mật khẩu hiện tại');
+  const password = passwordError(e, 'err.weakSameCurrent');
   if (password) return password;
   switch (e.code) {
+    case 'code_short':
+      return t('code.short');
     case 'code_invalid':
-      return 'Mã chưa đúng hoặc đã hết hạn. Hãy dùng mã trong thư mới nhất, hoặc bấm Gửi mã mới.';
+      return t('err.codeInvalid');
     case 'rate_limited':
-      return `Bạn đã thử nhiều lần. Hãy chờ ${minutes(e.retryAfterSec)} phút rồi thử lại.`;
+      return t('login.err.rateLimited', { n: minutes(e.retryAfterSec) });
     case 'offline':
     case 'timeout':
-      return 'Chưa kết nối được. Mã và mật khẩu bạn gõ vẫn còn, bấm lại sau ít phút.';
+      return t('err.resetOffline');
     default:
-      return common(e) ?? SERVICE_BUSY;
+      return common(e) ?? busy();
   }
 }
 
 export function changeError(e: IdentityError): string {
-  const password = passwordError(e, 'mật khẩu tạm');
+  const password = passwordError(e, 'err.weakSameTemp');
   if (password) return password;
-  if (e.code === 'change_expired') return 'Đã quá 10 phút. Đăng nhập lại bằng mật khẩu tạm.';
-  return common(e) ?? SERVICE_BUSY;
+  if (e.code === 'change_expired') return t('notice.changeExpired');
+  return common(e) ?? busy();
 }
-
-export const EXPIRED_STRIP = 'Phiên đăng nhập đã hết. Dự án của bạn vẫn an toàn.';
-export const DISABLED_STRIP = `Tài khoản này đang bị khoá. Liên hệ ${SUPPORT}.`;

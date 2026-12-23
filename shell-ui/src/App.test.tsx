@@ -30,14 +30,15 @@ describe('home screen', () => {
     expect(names.join(' ')).not.toMatch(/Ghi nhớ/);
   });
 
-  it('says "Bản thử" on a test build and nothing on a release build', async () => {
-    const { unmount } = render(<App />);
-    expect(await screen.findByText('Bản thử')).toBeInTheDocument();
-    unmount();
-    handlers.set('shell_capabilities', () => ({ devices: false, notebook: true, pair: 'release' }));
+  it('has no "Bản thử" inside the page (the window title says it), and none of the old lines', async () => {
     render(<App />);
     await screen.findByRole('button', { name: /Sổ tay/ });
-    expect(screen.queryByText('Bản thử')).toBeNull();
+    for (const gone of ['Bản thử', 'Chưa có tài khoản?', 'Đăng nhập để dùng']) {
+      expect(screen.queryByText(gone)).toBeNull();
+    }
+    expect(document.body.textContent).not.toContain('🔒');
+    expect(screen.getByRole('img', { name: 'ThingEdu' })).toBeInTheDocument();
+    expect(screen.getAllByRole('img', { name: 'Cần đăng nhập' })).toHaveLength(1);
   });
 
   it('opens the programming window without signing in', async () => {
@@ -53,7 +54,7 @@ describe('home screen', () => {
     });
     render(<App />);
     await userEvent.click(screen.getByRole('button', { name: 'ThingBlock' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Không mở được cửa sổ lập trình');
+    expect(await screen.findByText(/Không mở được cửa sổ lập trình/)).toBeInTheDocument();
   });
 
   it('a guest pressing Sổ tay is sent to the email box, then the tile runs once after sign-in', async () => {
@@ -61,32 +62,102 @@ describe('home screen', () => {
     render(<App />);
     await userEvent.click(await screen.findByRole('button', { name: /Sổ tay/ }));
     expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveFocus();
-    expect(screen.getByText('Đăng nhập để dùng')).toBeInTheDocument();
     expect(called('notebook_open')).toHaveLength(0);
 
     await act(async () => emit('identity://changed', adult));
     expect(called('notebook_open')).toHaveLength(1);
-    expect(await screen.findByText(/Đã mở trình duyệt. Làm xong thì quay lại đây./)).toBeInTheDocument();
+    expect(await screen.findByText('Đã mở Sổ tay trong trình duyệt.')).toBeInTheDocument();
     // Signing in again later does not open it a second time.
     await act(async () => emit('identity://changed', { ...adult, displayName: 'Cô Lan 2' }));
     expect(called('notebook_open')).toHaveLength(1);
   });
 
-  it('a signed-in adult opens Sổ tay at once and sees the name and a sign-out button', async () => {
+  it('a signed-in adult has the first letter top right, three tiles and no sign-out here', async () => {
     handlers.set('identity_state', () => adult);
+    handlers.set('shell_capabilities', () => ({ devices: true, notebook: true, pair: 'release' }));
     handlers.set('notebook_open', () => ({ opened: 'handoff' }));
     render(<App />);
-    expect(await screen.findByText('Cô Lan')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Đăng xuất' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Tài khoản' })).toHaveTextContent(/^C$/);
+    expect(await screen.findByRole('button', { name: 'Thiết bị' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Đăng xuất' })).toBeNull();
     expect(screen.queryByLabelText('Email hoặc mã học sinh')).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: /Sổ tay/ }));
+    expect(screen.queryByRole('img', { name: 'Cần đăng nhập' })).toBeNull();
+    const notebook = screen.getByRole('button', { name: 'Sổ tay' });
+    expect(notebook.querySelector('[data-icon="ext"]')).not.toBeNull();
+    expect(notebook).not.toHaveClass('te-tile-wide');
+    await userEvent.click(notebook);
     expect(called('notebook_open')).toHaveLength(1);
+    expect(await screen.findByText('Đã mở Sổ tay trong trình duyệt.')).toBeInTheDocument();
   });
 
-  it('the visible sign-in box has at most 22 words', async () => {
+  it('a student has no Devices tile and Sổ tay is as wide as ThingBlock', async () => {
+    handlers.set('identity_state', () => ({ ...adult, kind: 'student' }));
+    handlers.set('shell_capabilities', () => ({ devices: true, notebook: true, pair: 'release' }));
     render(<App />);
-    const box = document.querySelector('.signin-box') as HTMLElement;
-    const words = (box.innerText ?? box.textContent ?? '').split(/\s+/).filter((w) => /[\p{L}]/u.test(w));
-    expect(words.length).toBeLessThanOrEqual(22);
+    await screen.findByRole('button', { name: 'Tài khoản' });
+    expect(await screen.findByRole('button', { name: 'Sổ tay' })).toHaveClass('te-tile-wide');
+    expect(screen.queryByRole('button', { name: /Thiết bị/ })).toBeNull();
+  });
+
+  it('keeps the Notebook error sentences', async () => {
+    handlers.set('identity_state', () => adult);
+    handlers.set('notebook_open', () => ({ opened: 'none', notice: 'browser' }));
+    render(<App />);
+    await screen.findByRole('button', { name: 'Tài khoản' });
+    await userEvent.click(await screen.findByRole('button', { name: 'Sổ tay' }));
+    expect(await screen.findByText('Không mở được trình duyệt.')).toBeInTheDocument();
+  });
+
+  it('offline: the dark pill, Thiết bị and Sổ tay off, ThingBlock works', async () => {
+    handlers.set('identity_state', () => ({ ...adult, state: 'offline' }));
+    handlers.set('shell_capabilities', () => ({ devices: true, notebook: true, pair: 'release' }));
+    render(<App />);
+    expect(await screen.findByText('Chưa có mạng')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Thiết bị' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Sổ tay' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'ThingBlock' }));
+    expect(called('open_editor')).toHaveLength(1);
+  });
+
+  it('session ran out: back to the sign-in with the email filled in and a short line', async () => {
+    handlers.set('identity_state', () => adult);
+    render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Tài khoản' }));
+    await act(async () =>
+      emit('identity://changed', { state: 'expired', remembered: false, email: 'co.lan@example.com' }),
+    );
+    expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveValue('co.lan@example.com');
+    expect(screen.getByLabelText('Mật khẩu')).toHaveFocus();
+    expect(screen.getByText('Hết phiên đăng nhập.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Đóng' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'ThingBlock' }));
+    expect(called('open_editor')).toHaveLength(1);
+  });
+
+  it('session ran out at start-up, with no email: an empty box', async () => {
+    handlers.set('identity_state', () => ({ state: 'expired', remembered: false }));
+    render(<App />);
+    expect(await screen.findByText('Hết phiên đăng nhập.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveValue('');
+  });
+
+  it('a disabled account keeps its sentence, on the sign-in card', async () => {
+    handlers.set('identity_state', () => ({ state: 'expired', remembered: false, reason: 'disabled' }));
+    render(<App />);
+    expect(
+      await screen.findByText('Tài khoản này đang bị khoá. Liên hệ email hỗ trợ ThingEdu hoặc quản trị trung tâm của bạn.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Hết phiên đăng nhập.')).toBeNull();
+  });
+
+  it('follows the language picked in the system menu, and ignores anything else', async () => {
+    render(<App />);
+    await screen.findByRole('button', { name: /Sổ tay/ });
+    await act(async () => emit('shell://language', 'en'));
+    expect(screen.getByLabelText('Email or student ID')).toBeInTheDocument();
+    await act(async () => emit('shell://language', 'fr'));
+    expect(screen.getByLabelText('Email or student ID')).toBeInTheDocument();
+    await act(async () => emit('shell://language', 'vi'));
+    expect(screen.getByLabelText('Email hoặc mã học sinh')).toBeInTheDocument();
   });
 });
