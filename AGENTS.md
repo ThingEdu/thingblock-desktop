@@ -30,9 +30,10 @@ The three are independent git repos checked out as siblings on disk:
 
 `thingblock-desktop` reaches out to the siblings rather than embedding them:
 
-- The **editor** is consumed as a built frontend: dev points at its webpack dev server
+- The **editor** is consumed as a built frontend: dev points at its Vite dev server
   (`http://localhost:8601`), release points at `frontend/` — a staged copy of its production build
-  (`thingblock-editor/packages/thingblock-gui/build`) that this repo owns (see "The frontend
+  (`thingblock-editor/apps/thingblock/dist`, built by `build:editor` with `--base=/editor/`; after
+  `npm ci`, run `npm run build:libs` in the editor checkout once) that this repo owns (see "The frontend
   contract"). `frontendDist` points at the staged copy, never at the editor's build directly.
 - The **link** is consumed as a **prebuilt sidecar binary**: `cargo build --release` in the link
   repo, then its binary is staged into `src-tauri/binaries/` (bundled via Tauri `externalBin`).
@@ -47,6 +48,11 @@ The three are independent git repos checked out as siblings on disk:
   convenience, not the source of truth. `scripts/stage-sidecar.sh` (macOS/Linux) and
   `scripts/stage-sidecar.ps1` (Windows) do the staging; `beforeBuildCommand`/`beforeDevCommand` run
   the right one automatically.
+
+The editor and the link are pinned by commit in `components.lock.json`; `scripts/check-components.sh`
+stops `stage-sidecar.sh`, `stage-frontend.sh` and `build-macos.sh` when a sibling is at another commit
+or has uncommitted changes. To build something else on purpose, change the SHA there. The Windows
+scripts (`*.ps1`) do not check yet.
 
 Do not copy editor or link source into this repo, and do not add them as git submodules. They are
 released independently; this shell pins to built artifacts.
@@ -124,9 +130,9 @@ released independently; this shell pins to built artifacts.
   log out). The link quits when its stdin closes, so it also goes when the shell is killed.
   `scripts/check-quit-clean.sh <ThingBlock.app>` quits the packaged app four ways, five times each,
   and checks nothing is left (macOS, opens real windows).
-- A native window close never runs the editor's `onbeforeunload` guard, so on a close request the
-  shell runs that guard itself (`windows::close_editor_with_guard`) and asks before dropping
-  unsaved work. Links that leave the app origin open in the system browser
+- A native window close never runs the editor's `beforeunload` guard, so on a close request the
+  shell runs that guard itself (`windows::close_editor_with_guard`, script `ask_guard.js`: both an
+  `addEventListener` guard and `window.onbeforeunload`) and asks before dropping unsaved work. Links that leave the app origin open in the system browser
   (`navigation::decide`); they never replace an app page or open an app window.
 - `shell-ui/` is the home screen: Vite + React 18 + TypeScript, tested with Vitest + Testing
   Library (`npm run test:shell-ui`, `invoke` mocked). It never imports editor code.
@@ -216,7 +222,9 @@ ThingBlock-specific strings stay English until T-384 (E2).
 
 `src-tauri/src/editor_back.js` is injected into the editor window (`initialization_script`): a 32 px
 shell-owned "Màn chính"/"Home" button in the empty right part of the editor's menu bar, left of the
-settings gear (fixed, `top: 10px; right: 56px`). It calls one command, `show_home_window`, granted to
+Settings menu (fixed, `top: 10px; right: 128px`). Its first line sets `window.__THINGEDU_SHELL__`,
+which the editor may read; an editor that draws its own button sets
+`data-thingedu-back="editor"` on `<html>` and gets none from the shell. It calls one command, `show_home_window`, granted to
 `capabilities/editor.json` only (the command also refuses any window but the editor). The editor
 code is untouched. The editor window is at least 1024 wide, the width its own layout
 needs. Check it on screen whenever the editor's menu bar changes (1024x600 and 1280x800,

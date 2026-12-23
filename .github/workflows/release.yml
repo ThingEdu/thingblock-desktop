@@ -36,13 +36,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout thingblock-desktop
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ThingEdu/thingblock-desktop
           path: thingblock-desktop
 
       - name: Checkout thingblock-editor
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ThingEdu/thingblock-editor
           # A `vX.Y.Z-preview-<date>` tag builds the preview channel from `develop`; any other
@@ -52,14 +52,14 @@ jobs:
           path: thingblock-editor
 
       - name: Checkout thingblock-link
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ThingEdu/thingblock-link
           ref: ${{ inputs.link_ref || (contains(github.ref_name, '-preview-') && 'develop' || 'master') }}
           path: thingblock-link
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -96,16 +96,15 @@ jobs:
         run: npm ci
 
       # `npm ci` installs the editor workspace but does not build its packages.
-      # thingblock-gui (build:editor) and the resource pack (stage:sidecar) consume the
-      # built dist/types of the shared @thingblock/* libraries, so build those libs in
-      # dependency order first. Excludes thingblock-gui itself, whose production webpack
-      # build is memory-hungry and is instead run as build:dev in beforeBuildCommand.
+      # The editor app (build:editor) and the resource pack (stage:sidecar) consume the
+      # built dist and dist/types of the shared @thingblock/* libraries, so build those
+      # libs in dependency order first.
       - name: Build editor libraries
         working-directory: thingblock-editor
         run: npm run build:libs
 
       # tauri-action runs beforeBuildCommand (stage:sidecar -> builds the link +
-      # resource pack + stages arduino-cli; build:editor -> thingblock-gui webpack;
+      # resource pack + stages arduino-cli; build:editor -> apps/thingblock Vite build;
       # stage:frontend -> copies that build plus the pack into frontend/, which
       # frontendDist points at), then `tauri build`. On a tag push it also drafts
       # the Release and uploads
@@ -115,8 +114,6 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # thingblock-gui's webpack build is memory-hungry on hosted runners.
-          NODE_OPTIONS: --max-old-space-size=4096
         with:
           projectPath: thingblock-desktop
           tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
@@ -126,7 +123,7 @@ jobs:
 
       - name: Upload installers (dispatch test runs)
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: thingblock-${{ matrix.target }}
           path: |

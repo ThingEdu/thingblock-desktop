@@ -90,30 +90,14 @@ const EDITOR_DEV_URL: &str = "http://localhost:8601";
 const GUARD_ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Script run in the editor page when its window is asked to close. It asks the editor's own
-/// `onbeforeunload` guard (the one that protects unsaved work in a browser tab) whether leaving
-/// would lose anything, and reports the answer back. A native window close never runs that guard
-/// by itself, so the shell calls it. No guard installed means nothing to protect.
-const ASK_GUARD_SCRIPT: &str = r#"
-(async () => {
-  let dirty = true;
-  try {
-    const guard = window.onbeforeunload;
-    if (typeof guard === 'function') {
-      const event = { returnValue: undefined, preventDefault() {} };
-      const result = guard.call(window, event);
-      dirty = Boolean(result || event.returnValue);
-    } else {
-      dirty = false;
-    }
-  } catch (_) {
-    dirty = true;
-  }
-  await window.__TAURI_INTERNALS__.invoke('editor_close_answer', { dirty });
-})();
-"#;
+/// `beforeunload` guard (the one that protects unsaved work in a browser tab, installed with
+/// `addEventListener` or as `window.onbeforeunload`) whether leaving would lose anything, and
+/// reports the answer back. A native window close never runs that guard by itself, so the shell
+/// does. No guard installed means nothing to protect; a guard that fails counts as unsaved work.
+const ASK_GUARD_SCRIPT: &str = include_str!("ask_guard.js");
 
 const UNSAVED_QUESTION: &str =
-    "Dự án có thay đổi chưa lưu. Chọn \"Ở lại\", rồi lưu bằng menu File. Hoặc đóng và bỏ các thay đổi.";
+    "Dự án có thay đổi chưa lưu. Chọn \"Ở lại\", rồi lưu bằng menu Tệp. Hoặc đóng và bỏ các thay đổi.";
 const STAY_LABEL: &str = "Ở lại";
 const DISCARD_LABEL: &str = "Đóng, không lưu";
 
@@ -513,9 +497,9 @@ mod tests {
 
     #[test]
     fn the_question_names_the_editor_file_menu_and_stay_is_listed_first() {
-        // The editor's own menu is called "File"; the question must use the name on screen.
-        assert!(UNSAVED_QUESTION.contains("menu File"));
-        assert!(!UNSAVED_QUESTION.contains("Tệp"));
+        // The approved design calls the editor's file menu "Tệp".
+        assert!(UNSAVED_QUESTION.contains("menu Tệp"));
+        assert!(!UNSAVED_QUESTION.contains("File"));
         assert_eq!((STAY_LABEL, DISCARD_LABEL), ("Ở lại", "Đóng, không lưu"));
     }
 }

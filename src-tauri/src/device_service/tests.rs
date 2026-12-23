@@ -1788,6 +1788,8 @@ fn run_build(extra_secret_file: bool, keyed: bool) -> (bool, String, PathBuf, te
         &scripts.join("stage-device-service.sh"),
         "#!/bin/sh\necho \"$@\" > \"$(dirname \"$0\")/staged-with\"\n",
     );
+    // The throwaway tree has no sibling checkouts; the pin check has its own tests (shell-ui).
+    write(&scripts.join("check-components.sh"), "#!/bin/sh\n");
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     // Built at run time so that no key-like literal sits in the source.

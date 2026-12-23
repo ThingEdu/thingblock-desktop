@@ -25,6 +25,9 @@ case "$PROFILE" in test|release) ;; *) echo "usage: $0 --profile test|release" >
 DESKTOP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$DESKTOP_DIR"
 
+# Also without FULL=1: the staged sidecar and editor build must come from the pinned checkouts.
+"$DESKTOP_DIR/scripts/check-components.sh" editor link
+
 "$DESKTOP_DIR/scripts/stage-device-service.sh" --profile "$PROFILE" ${KEYS_FILE:+--keys-file "$KEYS_FILE"}
 
 BEFORE="npm run build:shell-ui && npm run stage:frontend"
