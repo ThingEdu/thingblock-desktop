@@ -972,6 +972,7 @@ async fn the_next_person_never_sees_the_previous_persons_devices() {
         sub: Some("tu_a".into()),
         kind: Some(crate::identity::client::Kind::Adult),
         display_name: None,
+        email: None,
         remembered: true,
         reason: None,
     };
@@ -1636,6 +1637,7 @@ fn adult(sub: &str) -> crate::identity::PublicState {
         sub: Some(sub.into()),
         kind: Some(crate::identity::client::Kind::Adult),
         display_name: None,
+        email: None,
         remembered: true,
         reason: None,
     }

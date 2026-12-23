@@ -3,9 +3,10 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import { App } from './App';
-import { statusKey } from './devices';
+import { byRoom } from './devices';
 import { called, emit, handlers } from './test/tauriMock';
 
+const lamp = { id: 'l1', name: 'Đèn bàn', kind: 'light', room: 'Lab', power: 'on' };
 const ready = { state: 'ready', signedIn: true, thingeduState: 'active', profile: 'test' } as const;
 const adult = { state: 'signed_in', kind: 'adult', displayName: 'Cô Lan', remembered: true };
 
@@ -38,69 +39,105 @@ describe('Devices tile', () => {
     expect(screen.queryByText('Thiết bị')).toBeNull();
   });
 
+  const listed = async (devices: unknown[] | (() => unknown)) => {
+    handlers.set('shell_capabilities', () => ({ devices: true, notebook: true, pair: 'test' }));
+    handlers.set('identity_state', () => adult);
+    handlers.set('devices_state', () => ready);
+    handlers.set('devices_list', typeof devices === 'function' ? devices : () => ({ devices }));
+    const view = render(<App />);
+    await screen.findByRole('button', { name: 'Tài khoản' });
+    await userEvent.click(await screen.findByRole('button', { name: 'Thiết bị' }));
+    return view;
+  };
+  const title = () => screen.getByRole('heading', { level: 1, name: 'Thiết bị' });
+
   it('a guest pressing it is sent to the email box, then the screen opens once after sign-in', async () => {
     handlers.set('shell_capabilities', () => ({ devices: true, notebook: true, pair: 'test' }));
     handlers.set('devices_state', () => ready);
+    handlers.set('devices_list', () => ({ devices: [] }));
     render(<App />);
     await userEvent.click(await screen.findByRole('button', { name: /Thiết bị/ }));
     expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveFocus();
-    expect(screen.getByText('Đăng nhập để dùng')).toBeInTheDocument();
     await act(async () => emit('identity://changed', adult));
-    expect(await screen.findByRole('dialog', { name: 'Thiết bị' })).toBeInTheDocument();
-    expect(await screen.findByText('Đã kết nối')).toBeInTheDocument();
+    expect(title()).toBeInTheDocument();
     await userEvent.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Thiết bị' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'ThingBlock' })).toBeInTheDocument();
   });
 
-  it('lists the devices read-only once the service is ready and signed in', async () => {
-    handlers.set('shell_capabilities', () => ({ devices: true, notebook: true, pair: 'test' }));
-    handlers.set('identity_state', () => adult);
-    handlers.set('devices_state', () => ready);
-    handlers.set('devices_list', () => ({
-      devices: [
-        { id: 'l1', name: 'Đèn bàn', kind: 'light', room: 'Lab', power: 'on' },
-        { id: 's2', name: 'Cảm biến', kind: 'sensor', room: null, power: 'unknown' },
-      ],
-    }));
-    render(<App />);
-    await userEvent.click(await screen.findByRole('button', { name: /Thiết bị/ }));
+  it('lists by room, read-only: nothing on a row can be pressed, unknown says nothing', async () => {
+    await listed([
+      { id: 's2', name: 'Cảm biến', kind: 'sensor', room: null, power: 'unknown' },
+      lamp,
+      { id: 'p3', name: 'Ổ cắm', kind: 'plug', room: 'Lab', power: 'off' },
+    ]);
     expect(await screen.findByText('Đèn bàn')).toBeInTheDocument();
-    expect(screen.getByText(/Lab/)).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Lab', 'Chưa xếp phòng']);
     expect(screen.getByText('Bật')).toBeInTheDocument();
-    expect(screen.getByText('Chưa rõ')).toBeInTheDocument();
-    // Read-only: nothing here can switch a device.
-    const dialog = screen.getByRole('dialog', { name: 'Thiết bị' });
-    expect(dialog.querySelectorAll('input, [role="switch"]').length).toBe(0);
-    expect(dialog.querySelectorAll('button').length).toBe(2); // the × and Đóng
+    expect(screen.getByText('Tắt')).toBeInTheDocument();
+    for (const gone of ['Chưa rõ', 'Ngoại tuyến', 'Đã kết nối']) expect(screen.queryByText(gone)).toBeNull();
+    expect(document.querySelectorAll('.te-dot')).toHaveLength(2);
+    expect(document.querySelectorAll('input, [role="switch"], button.te-row')).toHaveLength(0);
+    // Back and refresh are the only buttons.
+    expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Quay lại', 'Làm mới']);
+    expect(document.querySelector('[data-icon="bulb"]')).not.toBeNull();
+    expect(document.querySelector('[data-icon="plug"]')).not.toBeNull();
   });
 
-  it('shows the empty state, and "sign in again" when the service has nobody signed in', async () => {
+  it('"Làm mới" reads the state and the list again, and `‹` goes home', async () => {
+    await listed([lamp]);
+    await screen.findByText('Đèn bàn');
+    const reads = called('devices_state').length;
+    await userEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    expect(await screen.findByText('Đèn bàn')).toBeInTheDocument();
+    expect(called('devices_list')).toHaveLength(2);
+    expect(called('devices_state').length).toBeGreaterThan(reads);
+    await userEvent.click(screen.getByRole('button', { name: 'Quay lại' }));
+    expect(screen.getByRole('button', { name: 'ThingBlock' })).toBeInTheDocument();
+  });
+
+  it('loading is a skeleton with no words; empty says where to add devices', async () => {
+    const { unmount } = await listed(() => new Promise(() => undefined));
+    expect(document.querySelectorAll('.te-skeleton').length).toBeGreaterThan(0);
+    expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
+    expect(screen.queryByText(/Đang kết nối/)).toBeNull();
+    unmount();
+    await listed([]);
+    expect(await screen.findByText('Chưa có thiết bị')).toBeInTheDocument();
+    expect(screen.getByText('Thêm bằng app ThingEdu trên điện thoại.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Làm mới' })).toBeNull();
+  });
+
+  it('a list that cannot be read is one line and "Thử lại"', async () => {
+    let fail = true;
+    await listed(() => {
+      if (fail) throw 'not_signed_in';
+      return { devices: [lamp] };
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Chưa kết nối được thiết bị');
+    fail = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+    expect(await screen.findByText('Đèn bàn')).toBeInTheDocument();
+  });
+
+  it.each(['mismatch', 'failed', 'stopped'])('a service that is %s shows the same error', async (service) => {
     handlers.set('shell_capabilities', () => ({ devices: true, notebook: true, pair: 'test' }));
     handlers.set('identity_state', () => adult);
-    handlers.set('devices_state', () => ready);
-    handlers.set('devices_list', () => ({ devices: [] }));
-    const { unmount } = render(<App />);
-    await userEvent.click(await screen.findByRole('button', { name: /Thiết bị/ }));
-    expect(await screen.findByText('Chưa có thiết bị')).toBeInTheDocument();
-    expect(screen.getByText('Muốn thêm thiết bị? Dùng ThingEdu trên điện thoại.')).toBeInTheDocument();
-    unmount();
-
-    handlers.set('devices_list', () => {
-      throw 'not_signed_in';
-    });
+    handlers.set('devices_state', () => ({ ...ready, state: service }));
     render(<App />);
-    await userEvent.click(await screen.findByRole('button', { name: /Thiết bị/ }));
-    expect(await screen.findByText('Cần đăng nhập lại')).toBeInTheDocument();
+    await screen.findByRole('button', { name: 'Tài khoản' });
+    await userEvent.click(await screen.findByRole('button', { name: 'Thiết bị' }));
+    expect(await screen.findByText('Chưa kết nối được thiết bị')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Thử lại' })).toBeInTheDocument();
   });
 
-  it('says what the service is doing', () => {
-    expect(statusKey(null)).toBe('devices.status.connecting');
-    expect(statusKey({ ...ready, state: 'starting' })).toBe('devices.status.connecting');
-    expect(statusKey(ready)).toBe('devices.status.ok');
-    expect(statusKey({ ...ready, signedIn: false })).toBe('devices.status.relogin');
-    expect(statusKey({ ...ready, thingeduState: 'error' })).toBe('devices.status.relogin');
-    expect(statusKey({ ...ready, state: 'mismatch' })).toBe('devices.status.mismatch');
-    expect(statusKey({ ...ready, state: 'failed' })).toBe('devices.status.down');
+  it('groups by room in order of appearance, devices without a room last', () => {
+    const d = (id: string, room: string | null) => ({ id, name: id, kind: '', room, power: 'on' as const });
+    expect(byRoom([d('a', null), d('b', 'R2'), d('c', 'R1'), d('e', 'R2')]).map((g) => [g.room, g.devices.length])).toEqual([
+      ['R2', 2],
+      ['R1', 1],
+      [null, 1],
+    ]);
   });
 });
 
@@ -114,10 +151,14 @@ describe('the password box on the Devices screen', () => {
     for (const [cmd, fn] of Object.entries(extra)) handlers.set(cmd, fn);
   }
 
-  const open = async () => {
+  const press = async () => {
     render(<App />);
-    await userEvent.click(await screen.findByRole('button', { name: /Thiết bị/ }));
-    return screen.findByRole('dialog', { name: 'Thiết bị' });
+    await screen.findByRole('button', { name: 'Tài khoản' });
+    await userEvent.click(await screen.findByRole('button', { name: 'Thiết bị' }));
+  };
+  const open = async () => {
+    await press();
+    return screen.findByRole('alertdialog', { name: 'Nhập mật khẩu để dùng thiết bị' });
   };
 
   it('asks for the password instead of a dead end, signs in, and then shows the list', async () => {
@@ -129,8 +170,7 @@ describe('the password box on the Devices screen', () => {
       devices_list: () => ({ devices: [{ id: 'l1', name: 'Đèn bàn', kind: 'light', room: 'Lab', power: 'on' }] }),
     });
     const dialog = await open();
-    expect(await within(dialog).findByText('Nhập mật khẩu để dùng thiết bị')).toBeInTheDocument();
-    expect(within(dialog).queryByText('Cần đăng nhập lại')).toBeNull();
+    expect(within(dialog).getByLabelText('Mật khẩu')).toHaveFocus();
     await userEvent.type(within(dialog).getByLabelText('Mật khẩu'), 'mat-khau-1');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Tiếp tục' }));
 
@@ -157,8 +197,6 @@ describe('the password box on the Devices screen', () => {
     expect(within(dialog).getByLabelText('Mật khẩu')).toBeInTheDocument();
     expect(called('identity_logout')).toHaveLength(0);
     expect(called('identity_login')).toHaveLength(0);
-    // The home screen still shows the person signed in.
-    expect(screen.getAllByText('Cô Lan').length).toBeGreaterThan(0);
   });
 
   it('shows the service\'s own wait after too many tries', async () => {
@@ -173,8 +211,19 @@ describe('the password box on the Devices screen', () => {
     const dialog = await open();
     await userEvent.type(await within(dialog).findByLabelText('Mật khẩu'), 'x');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Huỷ' }));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.getByRole('button', { name: 'ThingBlock' })).toBeInTheDocument();
     expect(called('devices_sign_in')).toHaveLength(0);
+  });
+
+  it('Enter in the box is "Tiếp tục", and Esc is "Huỷ"', async () => {
+    setup({ devices_sign_in: () => undefined });
+    const dialog = await open();
+    await userEvent.type(within(dialog).getByLabelText('Mật khẩu'), 'mk{Enter}');
+    expect(called('devices_sign_in')).toHaveLength(1);
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.getByRole('button', { name: 'ThingBlock' })).toBeInTheDocument();
   });
 
   it('asks for the e-mail once when an older session does not have it', async () => {
@@ -198,25 +247,25 @@ describe('the password box on the Devices screen', () => {
   it('shows no box while the service is not ready, and none to a student', async () => {
     setup();
     handlers.set('devices_state', () => ({ ...noSession, state: 'starting' }));
-    const dialog = await open();
-    expect(await within(dialog).findByText('Đang kết nối…')).toBeInTheDocument();
-    expect(within(dialog).queryByLabelText('Mật khẩu')).toBeNull();
+    await press();
+    expect(document.querySelectorAll('.te-skeleton').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
   it('right after a sign-in it says it is connecting, asks nothing, then lists by itself', async () => {
-    setup({ devices_list: () => ({ devices: [{ id: 'l1', name: 'Đèn bàn', kind: 'light', room: 'Lab', power: 'on' }] }) });
+    setup({ devices_list: () => ({ devices: [lamp] }) });
     handlers.set('devices_state', () => ({ ...noSession, signingIn: true }));
-    const dialog = await open();
-    expect(await within(dialog).findByText('Đang kết nối thiết bị…')).toBeInTheDocument();
-    expect(within(dialog).queryByLabelText('Mật khẩu')).toBeNull();
+    await press();
+    expect(await screen.findByText('Đang kết nối thiết bị…')).toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(called('devices_list')).toHaveLength(0);
     // Signed in, but the sign-in has not finished: still no list.
     await act(async () => emit('devices://changed', { ...ready, signingIn: true }));
-    expect(within(dialog).getByText('Đang kết nối thiết bị…')).toBeInTheDocument();
+    expect(screen.getByText('Đang kết nối thiết bị…')).toBeInTheDocument();
     expect(called('devices_list')).toHaveLength(0);
     await act(async () => emit('devices://changed', { ...ready, signingIn: false }));
-    expect(await within(dialog).findByText('Đèn bàn')).toBeInTheDocument();
-    expect(within(dialog).queryByLabelText('Mật khẩu')).toBeNull();
+    expect(await screen.findByText('Đèn bàn')).toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
   it('keeps the box that was sent while it connects, and gives "busy" its own sentence', async () => {
@@ -247,15 +296,15 @@ describe('the password box on the Devices screen', () => {
     expect(screen.queryByRole('button', { name: /Thiết bị/ })).toBeNull();
   });
 
-  it('an account with no location shows the empty state, not "sign in again"', async () => {
+  it('an account with no location shows the empty state, not an error', async () => {
     setup();
     handlers.set('devices_state', () => ready);
     handlers.set('devices_list', () => {
       throw 'no_location';
     });
-    const dialog = await open();
-    expect(await within(dialog).findByText('Chưa có thiết bị')).toBeInTheDocument();
-    expect(within(dialog).queryByText('Cần đăng nhập lại')).toBeNull();
-    expect(within(dialog).queryByLabelText('Mật khẩu')).toBeNull();
+    await press();
+    expect(await screen.findByText('Chưa có thiết bị')).toBeInTheDocument();
+    expect(screen.queryByText('Chưa kết nối được thiết bị')).toBeNull();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 });

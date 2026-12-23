@@ -216,7 +216,17 @@ The editor reads its language from `localStorage` key `thingblock.locale` (then 
 windows share the app's origin. `shell-ui/src/i18n` writes that key when the person changes the
 language on the home screen, and at start-up only when the editor has none yet. Rule: the last
 explicit choice wins, a restart never overwrites a language picked from the editor's own menu. The
-ThingBlock-specific strings stay English until T-384 (E2).
+ThingBlock-specific strings stay English until T-384 (E2). The system menu has a "Ngôn ngữ" entry
+(`src-tauri/src/language_menu.rs`): a click sends `shell://language` to the home window, which owns
+the choice and answers with `home_language`; the menu words and marks follow that call.
+
+## Shell UI (direction A)
+
+Every screen of the home window is built from `shell-ui/src/ui/` (tokens, components, icons);
+`styles.css` only sizes the page. All texts are in `shell-ui/src/i18n` in both languages. The
+sign-in steps change the card beside the tiles; Devices and Account replace the window body and
+have `‹` (Esc). The Devices screen is read-only and shows nothing for an unknown state. Smallest
+window 900x600: no horizontal scroll, only Devices scrolls vertically.
 
 ## Way back from the editor
 
@@ -240,6 +250,9 @@ text at 200%): it must not cover a control.
   Tokens never reach the webview. The app is a **public client**: no secret, no
   `Authorization: Client`, no `clientIp`; `client` is `thingblock-desktop/<version>`; every call is
   made from Rust (the service's public door allows no browser origin).
+- `PublicState.email` is an adult's own address, for the account screen and to fill the sign-in box
+  after a session ran out. In that case it is kept in memory only (the profile file is already
+  gone), forgotten at sign-out or the next sign-in, and left out of the `Debug` form.
 - `identity_*` commands are granted to the `home` window only (`capabilities/home.json`); the editor
   window cannot call them. Do not add them to `editor.json`.
 - A refresh whose answer may have been lost is sent again with the SAME token at 2, 8, 30, 75 s after

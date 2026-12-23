@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindo
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::language_menu;
 use crate::navigation::{self, Decision};
 
 pub const HOME: &str = "home";
@@ -61,7 +62,9 @@ pub fn home_language(app: AppHandle, lang: String) -> Result<(), String> {
     }
     let home = app.get_webview_window(HOME).ok_or("no home window")?;
     home.set_title(home_title(&lang, test_build()))
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    language_menu::apply(&app, &lang);
+    Ok(())
 }
 
 /// The shell's own "back to the home screen" button for the editor window.
@@ -368,24 +371,26 @@ fn replace_quit_entry(app: &AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Result
 }
 
 /// App menu: the standard one plus "Màn chính", the way back to the home screen when the
-/// editor is in front.
+/// editor is in front, and "Ngôn ngữ".
 pub fn install_menu(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::default(app)?;
     replace_quit_entry(app, &menu)?;
+    let words = language_menu::words("vi");
     let go_home = MenuItem::with_id(
         app,
         GO_HOME_MENU_ID,
-        "Về màn chính",
+        words.go_home,
         true,
         Some("CmdOrCtrl+Shift+H"),
     )?;
-    let submenu = Submenu::with_items(app, "Màn chính", true, &[&go_home])?;
+    let submenu = Submenu::with_items(app, words.home_menu, true, &[&go_home])?;
     menu.append(&submenu)?;
+    menu.append(&language_menu::install(app, &submenu, &go_home)?)?;
     app.set_menu(menu)?;
     app.on_menu_event(|app, event| match event.id().as_ref() {
         GO_HOME_MENU_ID => show_home(app),
         QUIT_MENU_ID => crate::request_quit(app),
-        _ => {}
+        id => language_menu::on_click(app, id),
     });
     Ok(())
 }

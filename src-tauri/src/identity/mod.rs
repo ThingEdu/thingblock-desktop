@@ -38,17 +38,34 @@ pub enum Phase {
 }
 
 /// The only thing the webview ever learns about the session.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicState {
     pub state: Phase,
     pub sub: Option<String>,
     pub kind: Option<Kind>,
     pub display_name: Option<String>,
+    /// An adult's own e-mail: the account screen shows it, and after a session ran out the
+    /// sign-in box is filled with it.
+    pub email: Option<String>,
     /// Whether this sign-in is kept on this computer ("Ghi nhớ tôi").
     pub remembered: bool,
     /// Why the session ended when it was not the person's doing: `disabled`.
     pub reason: Option<String>,
+}
+
+/// The e-mail is left out: it must not reach a log.
+impl std::fmt::Debug for PublicState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PublicState")
+            .field("state", &self.state)
+            .field("sub", &self.sub)
+            .field("kind", &self.kind)
+            .field("display_name", &self.display_name)
+            .field("remembered", &self.remembered)
+            .field("reason", &self.reason)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Receives every change of `PublicState`.
@@ -233,6 +250,9 @@ struct Session {
     resume_first_send_ms: Option<i64>,
     remembered: bool,
     reason: Option<&'static str>,
+    /// The adult's e-mail of a session that ran out. In memory only: everything kept on disk is
+    /// removed with the session. A sign-out or a new sign-in forgets it.
+    expired_email: Option<String>,
     offline_attempts: u32,
     next_retry_ms: i64,
     /// Bumped whenever the session is replaced, so a slow call cannot write into a newer one.
@@ -251,9 +271,28 @@ impl Session {
             resume_first_send_ms: None,
             remembered: false,
             reason: None,
+            expired_email: None,
             offline_attempts: 0,
             next_retry_ms: 0,
             generation,
+        }
+    }
+
+    /// The session `previous` ran out: nobody is signed in, only the adult's e-mail stays.
+    fn expired(generation: u64, previous: &Session, reason: Option<&'static str>) -> Self {
+        Self {
+            phase: Phase::Expired,
+            reason,
+            expired_email: previous.email(),
+            ..Self::guest(generation)
+        }
+    }
+
+    /// Students have no e-mail here.
+    fn email(&self) -> Option<String> {
+        match &self.profile {
+            Some(p) => p.email.clone().filter(|_| p.kind == Kind::Adult),
+            None => self.expired_email.clone(),
         }
     }
 
@@ -263,6 +302,7 @@ impl Session {
             sub: self.profile.as_ref().map(|p| p.sub.clone()),
             kind: self.profile.as_ref().map(|p| p.kind),
             display_name: self.profile.as_ref().and_then(|p| p.display_name.clone()),
+            email: self.email(),
             remembered: self.remembered,
             reason: self.reason.map(str::to_string),
         }
@@ -593,6 +633,7 @@ impl Identity {
                 resume_first_send_ms: None,
                 remembered,
                 reason: None,
+                expired_email: None,
                 offline_attempts: 0,
                 next_retry_ms: 0,
                 generation: self.next_generation(),
@@ -705,13 +746,16 @@ impl Identity {
                 );
                 let state = {
                     let mut session = self.shared.session.lock().await;
-                    *session = Session::guest(self.next_generation());
-                    session.phase = Phase::Expired;
-                    session.reason = Some("refresh_uncertain");
-                    session.profile = Some(profile);
-                    let state = session.public();
-                    session.profile = None;
-                    state
+                    let previous = Session {
+                        profile: Some(profile),
+                        ..Session::guest(0)
+                    };
+                    *session = Session::expired(
+                        self.next_generation(),
+                        &previous,
+                        Some("refresh_uncertain"),
+                    );
+                    session.public()
                 };
                 self.forget_stored().await;
                 self.emit(&state);
@@ -731,6 +775,7 @@ impl Identity {
                 resume_first_send_ms: resume,
                 remembered: true,
                 reason: None,
+                expired_email: None,
                 offline_attempts: 0,
                 next_retry_ms: 0,
                 generation: self.next_generation(),
@@ -866,9 +911,11 @@ impl Identity {
                     session.profile.as_ref().map_or("?", |p| short(&p.sub)),
                     f.code()
                 );
-                *session = Session::guest(self.next_generation());
-                session.phase = Phase::Expired;
-                session.reason = disabled.then_some("disabled");
+                *session = Session::expired(
+                    self.next_generation(),
+                    &session,
+                    disabled.then_some("disabled"),
+                );
                 forget = true;
             }
             refresh::Outcome::Uncertain(f) => {
@@ -876,9 +923,8 @@ impl Identity {
                     "a refresh of {} may have been lost and cannot be sent again ({f:?}): session dropped",
                     session.profile.as_ref().map_or("?", |p| short(&p.sub))
                 );
-                *session = Session::guest(self.next_generation());
-                session.phase = Phase::Expired;
-                session.reason = Some("refresh_uncertain");
+                *session =
+                    Session::expired(self.next_generation(), &session, Some("refresh_uncertain"));
                 forget = true;
             }
             refresh::Outcome::NotRotated(f) => {
@@ -966,8 +1012,7 @@ impl Identity {
     pub async fn expire(&self) {
         let state = {
             let mut session = self.shared.session.lock().await;
-            *session = Session::guest(self.next_generation());
-            session.phase = Phase::Expired;
+            *session = Session::expired(self.next_generation(), &session, None);
             session.public()
         };
         self.forget_stored().await;
