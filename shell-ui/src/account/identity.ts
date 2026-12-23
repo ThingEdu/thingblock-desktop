@@ -8,6 +8,8 @@ export interface IdentityState {
   sub?: string | null;
   kind?: 'adult' | 'student' | null;
   displayName?: string | null;
+  /** An adult's own e-mail; after a session ran out, the one to fill in. */
+  email?: string | null;
   remembered: boolean;
   /** `disabled` when the account was switched off while signed in. */
   reason?: string | null;

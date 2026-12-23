@@ -12,6 +12,7 @@ use tauri_plugin_shell::ShellExt;
 mod confirm_dialog;
 mod device_service;
 mod identity;
+mod language_menu;
 mod link_launcher;
 mod navigation;
 mod notebook;

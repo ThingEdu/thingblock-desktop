@@ -1,29 +1,47 @@
 import { useEffect, useState } from 'react';
 
-import { PasswordField } from './account/PasswordField';
-import { ErrorLine } from './account/parts';
-
-import { Dialog } from './account/Dialog';
 import { identity, onDevicesChanged, type DeviceRow, type DevicesState } from './account/identity';
 import { t, useLang, type Key } from './i18n';
-
-/** The one line the Devices screen shows about the service (copy table `devices.status.*`). */
-export function statusKey(state: DevicesState | null): Key {
-  if (!state || state.state === 'starting') return 'devices.status.connecting';
-  if (state.state === 'mismatch') return 'devices.status.mismatch';
-  if (state.state !== 'ready') return 'devices.status.down';
-  if (state.signingIn) return 'devices.status.linking';
-  if (state.thingeduState === 'error' || !state.signedIn) return 'devices.status.relogin';
-  return 'devices.status.ok';
-}
+import {
+  Columns,
+  Dialog,
+  EmptyState,
+  IconButton,
+  ListCard,
+  NavBar,
+  PasswordField,
+  Row,
+  ScreenBody,
+  SectionHeader,
+  SkeletonList,
+  StatusDot,
+  TextField,
+  useEscape,
+  type IconName,
+} from './ui';
 
 type Rows = { kind: 'loading' } | { kind: 'rows'; rows: DeviceRow[] } | { kind: 'error'; code: string };
 
-const POWER: Record<DeviceRow['power'], Key> = {
-  on: 'devices.state.on',
-  off: 'devices.state.off',
-  unknown: 'devices.state.unknown',
-};
+const ICONS: Record<string, IconName> = { light: 'bulb', switch: 'swt', plug: 'plug' };
+
+/** Rooms in the order they first appear; devices without one come last. */
+export function byRoom(rows: DeviceRow[]): { room: string | null; devices: DeviceRow[] }[] {
+  const rooms = new Map<string | null, DeviceRow[]>();
+  for (const device of rows) {
+    const room = device.room?.trim() || null;
+    rooms.set(room, [...(rooms.get(room) ?? []), device]);
+  }
+  return Array.from(rooms, ([room, devices]) => ({ room, devices })).sort(
+    (a, b) => Number(a.room === null) - Number(b.room === null),
+  );
+}
+
+/** An unknown state says nothing: sensors and hubs always are, and it would look like a fault. */
+function power(device: DeviceRow) {
+  if (device.power === 'unknown') return undefined;
+  const on = device.power === 'on';
+  return <StatusDot tone={on ? 'ok' : 'off'}>{t(on ? 'devices.state.on' : 'devices.state.off')}</StatusDot>;
+}
 
 /**
  * The shell is signed in but the device service has no account of its own (keys added later, the
@@ -31,10 +49,12 @@ const POWER: Record<DeviceRow['power'], Key> = {
  * service with the shell account's e-mail and is wiped; the shell's own session is never touched.
  */
 function PasswordBox({
+  signingIn,
   onCancel,
   onSubmit,
   retryAfter,
 }: {
+  signingIn: boolean;
   onCancel: () => void;
   onSubmit: () => void;
   retryAfter?: number | null;
@@ -45,10 +65,10 @@ function PasswordBox({
   const [askEmail, setAskEmail] = useState(false);
   const [problem, setProblem] = useState<Key | null>(null);
   const [busy, setBusy] = useState(false);
+  const incomplete = busy || !password || (askEmail && !email.includes('@'));
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (busy || !password) return;
+  const submit = async () => {
+    if (incomplete) return;
     setBusy(true);
     setProblem(null);
     onSubmit();
@@ -67,65 +87,82 @@ function PasswordBox({
   };
 
   return (
-    <form onSubmit={submit} noValidate>
-      <p>
-        <strong>{t('devices.password.title')}</strong>
-      </p>
-      {askEmail && (
-        <div className="field">
-          <label htmlFor="devices-email">{t('devices.password.email')}</label>
-          <input
-            id="devices-email"
+    <Dialog
+      title={t('devices.password.title')}
+      onClose={onCancel}
+      actions={[
+        { label: t('login.cancel'), onPress: onCancel },
+        { label: t('devices.password.continue'), onPress: () => void submit(), disabled: incomplete },
+      ]}
+    >
+      <form
+        className="te-form"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        {askEmail && (
+          <TextField
+            label={t('devices.password.email')}
             type="email"
             value={email}
             autoComplete="username"
-            autoCapitalize="none"
-            spellCheck={false}
-            onChange={(ev) => setEmail(ev.target.value)}
+            onChange={setEmail}
           />
-        </div>
-      )}
-      <PasswordField
-        label={t('login.password')}
-        value={password}
-        onChange={setPassword}
-        autoComplete="current-password"
-        autoFocus={!askEmail}
-      />
-      <ErrorLine>{problem ? t(problem) : null}</ErrorLine>
-      {retryAfter ? <p className="hint">{t('devices.password.wait', { n: retryAfter })}</p> : null}
-      <div className="submit-row">
-        <button type="submit" className="primary" disabled={busy || !password || (askEmail && !email.includes('@'))}>
-          {t('devices.password.continue')}
-        </button>
-        <button type="button" className="secondary" onClick={onCancel}>
-          {t('login.cancel')}
-        </button>
-      </div>
-    </form>
+        )}
+        <PasswordField
+          label={t('login.password')}
+          value={password}
+          onChange={setPassword}
+          autoComplete="current-password"
+          showLabel={t('login.show')}
+          hideLabel={t('login.hide')}
+          error={problem ? t(problem) : undefined}
+        />
+        {signingIn && (
+          <p className="te-note" role="status">
+            {t('devices.status.linking')}
+          </p>
+        )}
+        {retryAfter ? <p className="te-note">{t('devices.password.wait', { n: retryAfter })}</p> : null}
+        {/* Enter in a box means "Tiếp tục". */}
+        <button type="submit" hidden />
+      </form>
+    </Dialog>
   );
 }
 
-/** The Devices screen: the state of the device service and the read-only list. */
-export function DevicesPanel({ onClose }: { onClose: () => void }) {
+/** The Devices screen: the read-only list of the devices, by room. Nothing here switches one. */
+export function DevicesScreen({ onBack }: { onBack: () => void }) {
   useLang();
   const [state, setState] = useState<DevicesState | null>(null);
   const [rows, setRows] = useState<Rows>({ kind: 'loading' });
+  // Grows with every "Làm mới" / "Thử lại": the state and the list are read again.
+  const [round, setRound] = useState(0);
+  useEscape(onBack);
   useEffect(() => {
     let alive = true;
     let stop: (() => void) | undefined;
     onDevicesChanged((next) => alive && setState(next))
       .then((unlisten) => (alive ? (stop = unlisten) : unlisten()))
       .catch(() => undefined);
+    return () => {
+      alive = false;
+      stop?.();
+    };
+  }, []);
+  useEffect(() => {
+    let alive = true;
     identity
       .devicesState()
       .then((current) => alive && current && setState(current))
       .catch(() => undefined);
     return () => {
       alive = false;
-      stop?.();
     };
-  }, []);
+  }, [round]);
 
   // While the shell signs the service in there is nothing to ask and nothing to list yet. A box
   // the person already sent stays: it is the one that says how that attempt went.
@@ -133,6 +170,7 @@ export function DevicesPanel({ onClose }: { onClose: () => void }) {
   const signingIn = state?.signingIn === true;
   const ready = state?.state === 'ready' && state.signedIn && !signingIn;
   const needsPassword = state?.state === 'ready' && !state.signedIn && (!signingIn || sent);
+  const down = state !== null && state.state !== 'ready' && state.state !== 'starting';
   useEffect(() => {
     if (!ready) return;
     let alive = true;
@@ -148,43 +186,76 @@ export function DevicesPanel({ onClose }: { onClose: () => void }) {
     return () => {
       alive = false;
     };
-  }, [ready, state?.thingeduState]);
+  }, [ready, state?.thingeduState, round]);
 
-  // A list that could not be read because nobody is signed in to the service reads as "sign in again".
-  const key: Key =
-    rows.kind === 'error' && rows.code === 'not_signed_in' ? 'devices.status.relogin' : statusKey(state);
-  return (
-    <Dialog title={t('devices.title')} onClose={onClose}>
-      {(!needsPassword || signingIn) && <p role="status">{t(key)}</p>}
-      {needsPassword && (
-        <PasswordBox onCancel={onClose} onSubmit={() => setSent(true)} retryAfter={state?.retryAfterSec} />
-      )}
-      {ready && rows.kind === 'rows' && rows.rows.length === 0 && (
-        <div>
-          <p>
-            <strong>{t('devices.empty.title')}</strong>
+  const failed = down || (ready && rows.kind === 'error');
+  const listed = ready && rows.kind === 'rows' ? rows.rows : null;
+  const again = () => {
+    setRows({ kind: 'loading' });
+    setRound((n) => n + 1);
+  };
+
+  let body;
+  if (needsPassword) {
+    body = <ScreenBody>{null}</ScreenBody>;
+  } else if (failed) {
+    body = (
+      <EmptyState icon="alert" error title={t('devices.error.title')} actionLabel={t('devices.retry')} onAction={again} />
+    );
+  } else if (!listed) {
+    body = (
+      <ScreenBody busy>
+        {signingIn && (
+          <p className="te-note te-linking" role="status">
+            {t('devices.status.linking')}
           </p>
-          <p className="hint">{t('devices.empty.hint')}</p>
-        </div>
-      )}
-      {ready && rows.kind === 'rows' && rows.rows.length > 0 && (
-        <ul className="device-list">
-          {rows.rows.map((device) => (
-            <li key={device.id}>
-              <span className="device-name">{device.name}</span>
-              {device.room && <span className="hint"> · {device.room}</span>}
-              <span className="device-power"> {t(POWER[device.power])}</span>
-            </li>
+        )}
+        <Columns>
+          <SkeletonList widths={[62, 38, 44, 55]} />
+          <SkeletonList widths={[46, 58, 40]} />
+        </Columns>
+      </ScreenBody>
+    );
+  } else if (listed.length === 0) {
+    body = <EmptyState icon="hub" title={t('devices.empty.title')} hint={t('devices.empty.hint')} />;
+  } else {
+    body = (
+      <ScreenBody>
+        <Columns>
+          {byRoom(listed).map(({ room, devices }) => (
+            <section key={room ?? ''} aria-label={room ?? t('devices.room.none')}>
+              <SectionHeader>{room ?? t('devices.room.none')}</SectionHeader>
+              <ListCard>
+                {devices.map((device) => (
+                  <Row
+                    key={device.id}
+                    icon={ICONS[device.kind] ?? 'hub'}
+                    title={device.name}
+                    subtitle={power(device)}
+                  />
+                ))}
+              </ListCard>
+            </section>
           ))}
-        </ul>
+        </Columns>
+      </ScreenBody>
+    );
+  }
+
+  return (
+    <>
+      <NavBar backLabel={t('common.back')} onBack={onBack} title={t('devices.title')}>
+        {listed && listed.length > 0 && <IconButton label={t('devices.refresh')} icon="refresh" onPress={again} />}
+      </NavBar>
+      {body}
+      {needsPassword && (
+        <PasswordBox
+          signingIn={signingIn}
+          onCancel={onBack}
+          onSubmit={() => setSent(true)}
+          retryAfter={state?.retryAfterSec}
+        />
       )}
-      {!needsPassword && (
-        <div className="submit-row">
-          <button type="button" className="secondary" autoFocus onClick={onClose}>
-            {t('common.close')}
-          </button>
-        </div>
-      )}
-    </Dialog>
+    </>
   );
 }

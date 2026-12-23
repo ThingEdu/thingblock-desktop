@@ -1,57 +1,84 @@
-import { useEffect, useId, useRef, useState } from 'react';
+// The views of the sign-in card: sign in, forgotten password, new password, the code from the mail
+// and the temporary student password. Each is the inside of the card; `SignInPanel` switches them.
+import { forwardRef, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 
 import { t, useLang } from '../i18n';
-import {
-  identity,
-  type IdentityError,
-  type ResendResult,
-} from './identity';
-import { CODE_HINT, CodeField, ErrorLine, Notice, NoMailHelp, SubmitRow } from './parts';
-import { PasswordField } from './PasswordField';
-import {
-  changeError,
-  codeError,
-  forgotError,
-  loginError,
-  resetError,
-} from './strings';
+import { Button, CodeField, FieldError, Form, LinkButton, PasswordField, TextField } from '../ui';
+import { identity, type IdentityError, type ResendResult } from './identity';
+import { changeError, codeError, forgotError, loginError, resetError } from './strings';
 import { clock, useCall, useCountdown } from './useCall';
+
+/** Id of the email box, so a locked tile can send the cursor there. */
+export const LOGIN_INPUT_ID = 'home-login-id';
+
+export function Note({ children, status }: { children?: ReactNode; status?: boolean }) {
+  if (!children) return null;
+  return (
+    <p className="te-note" role={status ? 'status' : undefined}>
+      {children}
+    </p>
+  );
+}
+
+/** A password box with the "Hiện / Ẩn" button in the chosen language. */
+const Password = forwardRef<HTMLInputElement, Omit<ComponentProps<typeof PasswordField>, 'showLabel' | 'hideLabel'>>(
+  function Password(props, ref) {
+    return <PasswordField {...props} ref={ref} showLabel={t('login.show')} hideLabel={t('login.hide')} />;
+  },
+);
+
+/** The main button of a view: "Đang …" while sending, and "Huỷ" after five seconds. */
+function Submit({
+  label,
+  busyLabel,
+  call,
+}: {
+  label: string;
+  busyLabel: string;
+  call: ReturnType<typeof useCall>;
+}) {
+  return (
+    <>
+      <Button type="submit" disabled={call.busy}>
+        {call.busy ? busyLabel : label}
+      </Button>
+      {call.busy && call.slow && <LinkButton onPress={call.cancel}>{t('login.cancel')}</LinkButton>}
+    </>
+  );
+}
 
 // ---- B1 ---------------------------------------------------------------------------------------
 
 export interface LoginProps {
   initialLogin: string;
-  /** Id of the email box, so the home screen can send the cursor there (the dialog's copy has its own). */
-  inputId?: string;
-  notice?: string;
-  onSignedIn: (login: string) => void;
+  notice?: ReactNode;
+  onSignedIn: () => void;
   onNeedCode: (email: string) => void;
   onPasswordChange: (login: string) => void;
   onForgot: (email: string) => void;
+  /** "Tạo tài khoản" opened the browser. */
+  onBrowserOpened: () => void;
 }
 
 export function LoginView(props: LoginProps) {
   useLang();
-  const ownId = useId();
-  const loginId = props.inputId ?? ownId;
   const [login, setLogin] = useState(props.initialLogin);
   const [password, setPassword] = useState('');
   const [error, setError] = useState<IdentityError | null>(null);
-  // After "Tạo tài khoản": the browser was opened (say so), or its address when it could not be.
-  const [browser, setBrowser] = useState<{ opened: boolean; address: string } | null>(null);
+  // The address of the web page, when the browser could not be opened.
+  const [address, setAddress] = useState<string | null>(null);
   const [missing, setMissing] = useState<'login' | 'password' | null>(null);
+  const loginBox = useRef<HTMLInputElement>(null);
   const passwordBox = useRef<HTMLInputElement>(null);
   const call = useCall();
-  const hasAt = login.includes('@');
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = async () => {
     if (call.busy) return;
     if (!login.trim() || !password) {
       // Say which box is empty and put the cursor there.
       const which = login.trim() ? 'password' : 'login';
       setMissing(which);
-      (which === 'login' ? document.getElementById(loginId) : passwordBox.current)?.focus();
+      (which === 'login' ? loginBox : passwordBox).current?.focus();
       return;
     }
     setMissing(null);
@@ -64,103 +91,84 @@ export function LoginView(props: LoginProps) {
       setError(result.error);
     } else if (result.status === 'ok') {
       const outcome = result.value;
-      if (outcome.next === 'signed_in') props.onSignedIn(login.trim());
+      if (outcome.next === 'signed_in') props.onSignedIn();
       else if (outcome.next === 'need_code') props.onNeedCode(outcome.email);
       else props.onPasswordChange(login.trim());
     }
   };
 
   const create = async () => {
-    setBrowser(null);
+    setAddress(null);
     try {
       const result = await identity.openWeb('register');
-      setBrowser({ opened: result.opened, address: result.opened ? '' : result.url });
+      if (result.opened) props.onBrowserOpened();
+      else setAddress(result.url);
     } catch {
-      setBrowser({ opened: false, address: '' });
+      setAddress('');
     }
   };
 
+  const passwordProblem =
+    missing === 'password' ? t('login.missingPassword') : error ? loginError(error, login.includes('@')) : undefined;
+
   return (
-    <form onSubmit={submit} noValidate>
-      {props.notice && <Notice>{props.notice}</Notice>}
-      <div className="field">
-        <label htmlFor={loginId}>{t('login.email')}</label>
-        <input
-          id={loginId}
-          value={login}
-          autoFocus={!props.initialLogin}
-          autoComplete="username"
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          placeholder="tb100001"
-          aria-invalid={missing === 'login'}
-          onChange={(e) => {
-            setLogin(e.target.value);
-            setMissing(null);
-          }}
-        />
-        <ErrorLine>{missing === 'login' && t('login.missingEmail')}</ErrorLine>
-      </div>
-      <PasswordField
+    <Form onSubmit={() => void submit()}>
+      <Note status>{props.notice}</Note>
+      <TextField
+        id={LOGIN_INPUT_ID}
+        ref={loginBox}
+        label={t('login.email')}
+        value={login}
+        autoFocus={!props.initialLogin}
+        autoComplete="username"
+        error={missing === 'login' ? t('login.missingEmail') : undefined}
+        onChange={(value) => {
+          setLogin(value);
+          setMissing(null);
+        }}
+      />
+      <Password
+        ref={passwordBox}
         label={t('login.password')}
         value={password}
+        autoComplete="current-password"
+        autoFocus={props.initialLogin !== ''}
+        error={passwordProblem}
         onChange={(value) => {
           setPassword(value);
           setMissing(null);
         }}
-        autoComplete="current-password"
-        autoFocus={props.initialLogin !== ''}
-        inputRef={passwordBox}
-        error={missing === 'password' ? t('login.missingPassword') : undefined}
       />
-      <ErrorLine>{error && loginError(error, hasAt)}</ErrorLine>
-      <SubmitRow
-        label={t('login.submit')}
-        busyLabel={t('login.submitting')}
-        busy={call.busy}
-        slow={call.slow}
-        onCancel={call.cancel}
-      />
-      <div className="links">
-        <button type="button" className="link-button" onClick={() => props.onForgot(login)}>
-          {t('login.forgot')}
-        </button>
-      </div>
-      <p className="no-account">
-        <span>{t('login.noaccount')}</span>{' '}
-        <button type="button" className="link-button" onClick={create}>
+      <Submit label={t('login.submit')} busyLabel={t('login.submitting')} call={call} />
+      <div className="te-links">
+        <LinkButton onPress={() => props.onForgot(login)}>{t('login.forgot')}</LinkButton>
+        <LinkButton external onPress={create}>
           {t('login.create')}
-        </button>
-      </p>
-      {browser?.opened && <Notice>{t('login.browserOpened')}</Notice>}
-      {browser && !browser.opened && <AddressFallback address={browser.address} />}
-    </form>
+        </LinkButton>
+      </div>
+      {address !== null && <AddressFallback address={address} />}
+    </Form>
   );
 }
 
 /** Shown when the browser could not be opened: the address to type, with a copy button. */
 export function AddressFallback({ address }: { address: string }) {
   const [copied, setCopied] = useState(false);
-  if (!address) {
-    return <ErrorLine>Chưa kết nối được trang web. ThingBlock vẫn dùng được.</ErrorLine>;
-  }
+  if (!address) return <FieldError>{t('web.unreachable')}</FieldError>;
   return (
-    <div className="fallback">
-      <p>Không mở được trình duyệt. Hãy gõ địa chỉ này vào trình duyệt:</p>
-      <p className="address">{address}</p>
-      <button
-        type="button"
-        className="secondary small"
-        onClick={() => {
+    <div className="te-fallback">
+      <p>{t('web.manual')}</p>
+      <p className="te-address">{address}</p>
+      <LinkButton
+        onPress={() => {
           navigator.clipboard
             ?.writeText(address)
             .then(() => setCopied(true))
             .catch(() => undefined);
         }}
       >
-        {copied ? 'Đã sao chép' : 'Sao chép'}
-      </button>
+        {t(copied ? 'web.copied' : 'web.copy')}
+      </LinkButton>
     </div>
   );
 }
@@ -169,16 +177,16 @@ export function AddressFallback({ address }: { address: string }) {
 
 export interface CodeProps {
   email: string;
-  notice?: string;
-  /** Seconds before "Gửi mã mới" may be used, when a code was sent a moment ago. */
+  notice?: ReactNode;
+  /** Seconds before a new code may be asked for, when one was sent a moment ago. */
   initialWait: number;
-  /** Which call sends a new code: the activation code, or the reset code of B3b. */
   resend: () => Promise<ResendResult | void>;
   onDone: (outcome: 'signed_in' | 'sign_in') => void;
-  onBack: () => void;
+  onEditEmail: () => void;
 }
 
 export function CodeView(props: CodeProps) {
+  useLang();
   const [code, setCode] = useState('');
   const [error, setError] = useState<IdentityError | null>(null);
   const [sent, setSent] = useState(false);
@@ -188,8 +196,7 @@ export function CodeView(props: CodeProps) {
   const { start } = wait;
   useEffect(() => start(props.initialWait), [props.initialWait, start]);
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = async () => {
     if (call.busy) return;
     if (code.length !== 6) {
       setError({ code: 'code_short' });
@@ -213,72 +220,64 @@ export function CodeView(props: CodeProps) {
       wait.start(result.value?.nextResendInSec ?? 60);
     }
   };
-
-  const message = error
-    ? error.code === 'code_short'
-      ? 'Mã gồm 6 ký tự, chữ và số.'
-      : codeError(error)
-    : null;
+  const resendOff = wait.left > 0 || resendCall.busy;
 
   return (
-    <form onSubmit={submit} noValidate>
-      {props.notice && <Notice>{props.notice}</Notice>}
-      <p>
-        Email <strong>{props.email}</strong> chưa nhập mã. Hãy nhập mã 6 ký tự trong email để vào.
-      </p>
-      <p>Mở thư từ Rogo Solutions, tiêu đề "Account Verification Code".</p>
-      <CodeField value={code} onChange={setCode} hint={CODE_HINT} />
-      <ErrorLine>{message}</ErrorLine>
-      {error?.code === 'code_invalid' && (
-        <p>
-          <button type="button" className="secondary small" onClick={resend} disabled={wait.left > 0}>
-            Gửi mã mới
-          </button>
-        </p>
-      )}
-      <Notice>{sent ? `Đã gửi mã mới tới ${props.email}. Hãy dùng mã trong thư mới nhất.` : null}</Notice>
-      <SubmitRow
-        label="Xác nhận"
-        busyLabel="Đang xác nhận…"
-        busy={call.busy}
-        slow={call.slow}
-        onCancel={call.cancel}
-      />
-      <p className="hint">Mã gửi lúc đăng ký chỉ dùng được 15 phút.</p>
-      <p>
-        {wait.left > 0 ? (
-          <span className="hint">Gửi lại mã sau {clock(wait.left)}</span>
-        ) : (
-          <button type="button" className="secondary" onClick={resend} disabled={resendCall.busy}>
-            Gửi mã mới
-          </button>
-        )}
-      </p>
-      <NoMailHelp
-        email={props.email}
-        onEditEmail={props.onBack}
-        onResend={resend}
-        resendDisabled={wait.left > 0 || resendCall.busy}
-        onSignIn={() => props.onDone('sign_in')}
-      />
-      <p className="links">
-        <button type="button" className="link-button" onClick={props.onBack}>
-          Quay lại
-        </button>
-      </p>
-    </form>
+    // The longest step: drawn tighter so it fits the smallest window.
+    <div className="te-tight">
+      <Form onSubmit={() => void submit()}>
+        <Note status>{props.notice}</Note>
+        <Note>{t('code.lead', { email: props.email })}</Note>
+        <Note>{t('code.mail')}</Note>
+        <CodeField label={t('code.label')} value={code} onChange={setCode} autoFocus error={error ? codeError(error) : undefined} />
+        <Note>{t('code.hint')}</Note>
+        <Note status>{sent ? t('code.sentTo', { email: props.email }) : null}</Note>
+        <Submit label={t('code.submit')} busyLabel={t('code.submitting')} call={call} />
+        <LinkButton disabled={resendOff} onPress={() => void resend()}>
+          {wait.left > 0 ? t('code.resendIn', { time: clock(wait.left) }) : t('code.new')}
+        </LinkButton>
+        <Note>{t('code.lifetime')}</Note>
+        <details className="te-help">
+          <summary>{t('help.title')}</summary>
+          <ol>
+            <li>{t('help.wait')}</li>
+            <li>{t('help.spam')}</li>
+            <li>
+              {t('help.check')} <strong>{props.email}</strong>{' '}
+              <button type="button" className="te-inline-link" onClick={props.onEditEmail}>
+                {t('help.edit')}
+              </button>
+            </li>
+            <li>
+              {t('help.still')}{' '}
+              <button type="button" className="te-inline-link" onClick={() => void resend()} disabled={resendOff}>
+                {t('code.new')}
+              </button>
+            </li>
+            <li>{t('help.blocked')}</li>
+            <li>{t('help.contact')}</li>
+            <li>
+              {t('help.entered')}{' '}
+              <button type="button" className="te-inline-link" onClick={() => props.onDone('sign_in')}>
+                {t('login.submit')}
+              </button>
+            </li>
+          </ol>
+        </details>
+      </Form>
+    </div>
   );
 }
 
 // ---- B3a, B3b ---------------------------------------------------------------------------------
 
-export function ForgotView(props: { initialEmail: string; onSent: (email: string) => void; onBack: () => void }) {
+export function ForgotView(props: { initialEmail: string; onSent: (email: string) => void }) {
+  useLang();
   const [email, setEmail] = useState(props.initialEmail.includes('@') ? props.initialEmail : '');
   const [error, setError] = useState<IdentityError | null>(null);
   const call = useCall();
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = async () => {
     if (call.busy) return;
     const trimmed = email.trim();
     if (!trimmed.includes('@')) {
@@ -292,53 +291,40 @@ export function ForgotView(props: { initialEmail: string; onSent: (email: string
   };
 
   return (
-    <form onSubmit={submit} noValidate>
-      <p>Nhập email đã đăng ký. Chúng tôi gửi mã để đặt mật khẩu mới.</p>
-      <div className="field">
-        <label htmlFor="forgot-email">Email</label>
-        <input
-          id="forgot-email"
-          type="email"
-          value={email}
-          autoFocus
-          autoComplete="email"
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          onChange={(e) => setEmail(e.target.value)}
-        />
-      </div>
-      <ErrorLine>{error && forgotError(error)}</ErrorLine>
-      <SubmitRow label="Gửi mã" busyLabel="Đang gửi…" busy={call.busy} slow={call.slow} onCancel={call.cancel} />
-      <p className="hint">Học sinh: nhờ mentor đặt lại mật khẩu.</p>
-      <p className="links">
-        <button type="button" className="link-button" onClick={props.onBack}>
-          Quay lại đăng nhập
-        </button>
-      </p>
-    </form>
+    <Form onSubmit={() => void submit()}>
+      <TextField
+        label={t('forgot.email')}
+        type="email"
+        placeholder={t('forgot.placeholder')}
+        value={email}
+        autoFocus
+        autoComplete="email"
+        error={error ? forgotError(error) : undefined}
+        onChange={setEmail}
+      />
+      <Submit label={t('forgot.send')} busyLabel={t('forgot.sending')} call={call} />
+    </Form>
   );
 }
 
 export interface ResetProps {
   email: string;
   onDone: (outcome: 'signed_in' | 'verify_email' | 'sign_in') => void;
-  onEditEmail: () => void;
+  onCodeSent: () => void;
 }
 
 export function ResetView(props: ResetProps) {
+  useLang();
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<IdentityError | null>(null);
-  const [resent, setResent] = useState(false);
   const call = useCall();
   const resendCall = useCall();
   const wait = useCountdown();
   const { start } = wait;
   useEffect(() => start(60), [start]);
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = async () => {
     if (call.busy) return;
     if (code.length !== 6) {
       setError({ code: 'code_short' });
@@ -349,7 +335,6 @@ export function ResetView(props: ResetProps) {
       return;
     }
     setError(null);
-    setResent(false);
     // On an error the new password stays in the box, so a mistyped code does not cost it.
     const result = await call.run(() => identity.reset(props.email, code, password));
     if (result.status === 'error') {
@@ -366,64 +351,50 @@ export function ResetView(props: ResetProps) {
     const result = await resendCall.run(() => identity.forgot(props.email));
     if (result.status === 'error') setError(result.error);
     else if (result.status === 'ok') {
-      setResent(true);
+      props.onCodeSent();
       wait.start(60);
     }
   };
 
-  const message = error ? (error.code === 'code_short' ? 'Mã gồm 6 ký tự, chữ và số.' : resetError(error)) : null;
+  // Each refusal is said under the box it is about.
+  const aboutCode = error?.code === 'code_short' || error?.code === 'code_invalid';
 
   return (
-    <form onSubmit={submit} noValidate>
-      <p>
-        Nếu email <strong>{props.email}</strong> có tài khoản, chúng tôi vừa gửi mã 6 ký tự.{' '}
-        <button type="button" className="link-button" onClick={props.onEditEmail}>
-          Sửa
-        </button>
-      </p>
-      <CodeField value={code} onChange={setCode} hint={CODE_HINT} />
-      <PasswordField label="Mật khẩu mới" value={password} onChange={setPassword} autoComplete="new-password" />
-      <ErrorLine>{message}</ErrorLine>
-      <Notice>{resent ? `Đã gửi mã mới tới ${props.email}. Hãy dùng mã trong thư mới nhất.` : null}</Notice>
-      <SubmitRow
-        label="Đặt mật khẩu và đăng nhập"
-        busyLabel="Đang đặt mật khẩu…"
-        busy={call.busy}
-        slow={call.slow}
-        onCancel={call.cancel}
+    <Form onSubmit={() => void submit()}>
+      <CodeField
+        label={t('reset.code')}
+        value={code}
+        onChange={setCode}
+        autoFocus
+        error={error && aboutCode ? resetError(error) : undefined}
       />
-      <p>
-        {wait.left > 0 ? (
-          <span className="hint">Gửi lại mã sau {clock(wait.left)}</span>
-        ) : (
-          <button type="button" className="secondary" onClick={resend} disabled={resendCall.busy}>
-            Gửi lại mã
-          </button>
-        )}
-      </p>
-      <NoMailHelp
-        email={props.email}
-        onEditEmail={props.onEditEmail}
-        onResend={resend}
-        resendDisabled={wait.left > 0 || resendCall.busy}
+      <Password
+        label={t('reset.password')}
+        placeholder={t('reset.passwordHint')}
+        value={password}
+        autoComplete="new-password"
+        error={error && !aboutCode ? resetError(error) : undefined}
+        onChange={setPassword}
       />
-    </form>
+      <Submit label={t('reset.submit')} busyLabel={t('reset.submitting')} call={call} />
+      <LinkButton disabled={wait.left > 0 || resendCall.busy} onPress={() => void resend()}>
+        {wait.left > 0 ? t('code.resendIn', { time: clock(wait.left) }) : t('reset.resend')}
+      </LinkButton>
+    </Form>
   );
 }
 
 // ---- B4 ---------------------------------------------------------------------------------------
 
-export function ChangePasswordView(
-  props: { onDone: () => void; onExpired: () => void; onCancel: () => void },
-) {
+export function ChangePasswordView(props: { onDone: () => void; onExpired: () => void }) {
+  useLang();
   const [password, setPassword] = useState('');
   const [again, setAgain] = useState('');
   const [error, setError] = useState<IdentityError | null>(null);
   const [mismatch, setMismatch] = useState(false);
   const call = useCall();
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = async () => {
     if (call.busy) return;
     setError(null);
     setMismatch(false);
@@ -446,24 +417,14 @@ export function ChangePasswordView(
     }
   };
 
+  const problem = mismatch ? t('change.mismatch') : error ? changeError(error) : undefined;
+
   return (
-    <form onSubmit={submit} noValidate>
-      <p>Mật khẩu hiện tại là mật khẩu tạm do mentor cấp. Em đặt mật khẩu mới của riêng em.</p>
-      <PasswordField label="Mật khẩu mới" value={password} onChange={setPassword} autoComplete="new-password" />
-      <PasswordField label="Nhập lại mật khẩu mới" value={again} onChange={setAgain} autoComplete="new-password" />
-      <ErrorLine>{mismatch ? 'Hai mật khẩu chưa giống nhau.' : error && changeError(error)}</ErrorLine>
-      <SubmitRow
-        label="Lưu mật khẩu mới"
-        busyLabel="Đang lưu…"
-        busy={call.busy}
-        slow={call.slow}
-        onCancel={call.cancel}
-      />
-      <p className="links">
-        <button type="button" className="link-button" onClick={props.onCancel}>
-          Huỷ
-        </button>
-      </p>
-    </form>
+    <Form onSubmit={() => void submit()}>
+      <Note>{t('change.lead')}</Note>
+      <Password label={t('change.password')} value={password} onChange={setPassword} autoComplete="new-password" autoFocus />
+      <Password label={t('change.again')} value={again} onChange={setAgain} autoComplete="new-password" error={problem} />
+      <Submit label={t('change.submit')} busyLabel={t('change.submitting')} call={call} />
+    </Form>
   );
 }
