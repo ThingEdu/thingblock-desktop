@@ -126,7 +126,8 @@ require_entry_assets() { # staged index.html, prefix as written there (the home 
     fi
     names="$(entry_assets "$1" "$2")"
     for ext in js css; do
-        printf '%s\n' "$names" | grep -q "\.$ext\$" || bad "$1 names no $2assets/index-*.$ext"
+        # Not a pipe: grep -q stopping early would fail it under pipefail.
+        grep -q "\.$ext\$" <<< "$names" || bad "$1 names no $2assets/index-*.$ext"
     done
     for name in $names; do
         in_app "${name#.}" || bad "not in the app: ${name#.}"
