@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
-import { identity, type DeviceRow, type Power } from './account/identity';
+import { identity, type DeviceRow, type LocationRow, type Power } from './account/identity';
 import { t, useLang, type Key } from './i18n';
 import {
   Button,
@@ -9,6 +9,7 @@ import {
   EmptyState,
   Icon,
   IconBox,
+  Menu,
   PasswordField,
   Switch,
   TextField,
@@ -17,7 +18,7 @@ import {
   type IconName,
   type Tone,
 } from './ui';
-import { sendKey, type ClassDevices, type Send } from './useClassDevices';
+import { sendKey, type ClassDevices, type Places, type Send } from './useClassDevices';
 
 /** Icon, tint and name of a kind; a kind this build does not know is "other". */
 const KINDS: Record<string, { icon: IconName; tone: Tone; name: Key }> = {
@@ -27,14 +28,127 @@ const KINDS: Record<string, { icon: IconName; tone: Tone; name: Key }> = {
   fan: { icon: 'hub', tone: 'blue', name: 'devices.kind.fan' },
   button: { icon: 'hub', tone: 'blue', name: 'devices.kind.button' },
   sensor: { icon: 'hub', tone: 'blue', name: 'devices.kind.sensor' },
+  gateway: { icon: 'hub', tone: 'purple', name: 'devices.kind.gateway' },
 };
 const OTHER = { icon: 'hub' as IconName, tone: 'blue' as Tone, name: 'devices.kind.other' as Key };
 
 const GROUPS: { title: Key; has: (kind: string) => boolean }[] = [
   { title: 'devices.group.switches', has: (kind) => kind === 'switch' || kind === 'plug' },
   { title: 'devices.group.lights', has: (kind) => kind === 'light' },
-  { title: 'devices.group.other', has: (kind) => !['switch', 'plug', 'light'].includes(kind) },
+  { title: 'devices.group.other', has: (kind) => !['switch', 'plug', 'light', 'gateway'].includes(kind) },
+  { title: 'devices.group.gateway', has: (kind) => kind === 'gateway' },
 ];
+
+/** A list with nothing in it and no open location: the location could not be opened. */
+export const notOpen = (rows: DeviceRow[], places: Places) => rows.length === 0 && !places.location;
+
+/** Is there another location to go to? A service that cannot list them offers none. */
+export const canChoose = ({ location, locations }: Places) => locations.length > (location ? 1 : 0);
+
+/** Every location with how much is in it, the one on screen marked. */
+function LocationMenu({
+  places,
+  onChoose,
+  ...trigger
+}: {
+  places: Places;
+  onChoose: (to: LocationRow) => void;
+  trigger: ReactNode;
+  label?: string;
+  className?: string;
+}) {
+  return (
+    <Menu
+      {...trigger}
+      align="start"
+      disabled={places.switching}
+      value={places.locationId ?? ''}
+      options={places.locations.map(({ id, name, deviceCount }) => ({
+        value: id,
+        label: name,
+        detail:
+          typeof deviceCount === 'number'
+            ? t(deviceCount === 1 ? 'devices.countOne' : 'devices.count', { n: deviceCount })
+            : undefined,
+      }))}
+      onSelect={(id) => {
+        const to = places.locations.find((l) => l.id === id);
+        if (to) onChoose(to);
+      }}
+    />
+  );
+}
+
+/** The sidebar's line: the location being looked at, and the way to another one. */
+export function LocationRow({ places, onChoose }: { places: Places; onChoose: (to: LocationRow) => void }) {
+  useLang();
+  const { location } = places;
+  const choosable = canChoose(places);
+  if (!location && !choosable) return null;
+  const label = location ? `${t('devices.location')}: ${location}` : t('devices.location.choose');
+  const inner = (
+    <>
+      <Icon name="hub" size={18} />
+      <span title={location ?? undefined}>{location ?? t('devices.location.choose')}</span>
+      {choosable && <Icon name="more" size={18} />}
+    </>
+  );
+  return choosable ? (
+    <div className="te-location-menu">
+      <LocationMenu places={places} onChoose={onChoose} label={label} className="te-location" trigger={inner} />
+    </div>
+  ) : (
+    <button type="button" className="te-location" aria-label={label} disabled>
+      {inner}
+    </button>
+  );
+}
+
+/** Nothing to show in this list: not opened, empty here but not elsewhere, or really empty. */
+function NoDevices({
+  places,
+  onRetry,
+  onChoose,
+}: {
+  places: Places;
+  onRetry: () => void;
+  onChoose: (to: LocationRow) => void;
+}) {
+  const count = (l: LocationRow) => l.deviceCount ?? 0;
+  if (!places.location) {
+    return (
+      <div className="te-empty te-empty-warn">
+        <span className="te-empty-icon">
+          <Icon name="hub" size={30} />
+        </span>
+        <h2>{t('devices.location.notOpen')}</h2>
+        {canChoose(places) ? (
+          <LocationMenu
+            places={places}
+            onChoose={onChoose}
+            className="te-btn te-btn-primary"
+            trigger={t('devices.location.choose')}
+          />
+        ) : (
+          <Button onPress={onRetry}>{t('devices.retry')}</Button>
+        )}
+      </div>
+    );
+  }
+  const other = places.locations
+    .filter((l) => l.id !== places.locationId && count(l) > 0)
+    .sort((a, b) => count(b) - count(a))[0];
+  if (!other) return <EmptyState icon="devices" title={t('devices.empty.title')} hint={t('devices.empty.hint')} />;
+  return (
+    <div className="te-empty">
+      <span className="te-empty-icon">
+        <Icon name="devices" size={30} />
+      </span>
+      <h2>{t(count(other) === 1 ? 'devices.location.elsewhereOne' : 'devices.location.elsewhere', { name: other.name, n: count(other) })}</h2>
+      <Button onPress={() => onChoose(other)}>{t('devices.location.go', { name: other.name })}</Button>
+    </div>
+  );
+}
 
 const roomOf = (device: DeviceRow) => device.room?.trim() || null;
 
@@ -115,8 +229,9 @@ function DeviceCard({
   }) {
   const kind = KINDS[device.kind] ?? OTHER;
   const channels = device.channels ?? [];
-  // Sensors and buttons have no power: no switch, and no state the service could give.
-  const switchable = (device.capabilities ?? []).includes('power');
+  // Sensors and buttons have no power: no switch, and no state the service could give. The
+  // central controller is never switched from here.
+  const switchable = device.kind !== 'gateway' && (device.capabilities ?? []).includes('power');
   const many = switchable && channels.length >= 2;
   const only = channels.length === 1 ? channels[0].element : null;
   const onlySend = sends[sendKey(device.id, only)];
@@ -314,10 +429,12 @@ export function DevicesScreen({
   devices,
   onBack,
   onProgram,
+  onChoose,
 }: {
   devices: ClassDevices;
   onBack: () => void;
   onProgram?: (id: string) => Promise<void>;
+  onChoose: (to: LocationRow) => void;
 }) {
   useLang();
   useEscape(onBack);
@@ -350,7 +467,7 @@ export function DevicesScreen({
       </p>
     );
   } else if (listing.rows.length === 0) {
-    body = <EmptyState icon="devices" title={t('devices.empty.title')} hint={t('devices.empty.hint')} />;
+    body = <NoDevices places={devices.places} onRetry={devices.refresh} onChoose={onChoose} />;
   } else {
     body = <DeviceGrid rows={listing.rows} devices={devices} onProgram={onProgram} />;
   }
@@ -359,7 +476,10 @@ export function DevicesScreen({
     <div className="te-content te-devices" aria-busy={(listing.kind === 'loading' && !needsPassword) || undefined}>
       <div>
         <h1>{t('band.title')}</h1>
-        <p className="te-devices-sub">{t('devices.sub')}</p>
+        <p className="te-devices-sub">
+          {devices.places.location && `${devices.places.location} · `}
+          {t('devices.sub')}
+        </p>
       </div>
       {body}
       {needsPassword && (

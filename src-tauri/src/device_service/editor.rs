@@ -106,8 +106,7 @@ impl Snapshot {
 
     fn of(reading: &Reading, epoch: u64) -> Self {
         let mut snapshot = Self::empty(Status::Ok, epoch);
-        // The blocks write a channel as `<id>#<element>`: an id with `#` cannot be named.
-        for device in reading.devices.iter().filter(|d| !d.id.contains('#')) {
+        for device in reading.devices.iter().filter(|d| for_blocks(d)) {
             snapshot.states.insert(device.id.clone(), state_of(device));
             snapshot.devices.push(SnapshotDevice {
                 id: device.id.clone(),
@@ -127,6 +126,12 @@ impl Snapshot {
         }
         snapshot
     }
+}
+
+/// The central controller is not switched by anything. The blocks write a channel as
+/// `<id>#<element>`: an id with `#` cannot be named.
+fn for_blocks(device: &Device) -> bool {
+    device.kind != "gateway" && !device.id.contains('#')
 }
 
 fn state_of(device: &Device) -> SnapshotState {
@@ -228,6 +233,17 @@ impl EditorDevices {
         epoch.number
     }
 
+    /// Another location is about to be opened: a new epoch at once, so that nothing made for the
+    /// old one is sent while the window has not read again.
+    pub fn leave_location(&self) {
+        let mut epoch = self.epoch.lock().unwrap();
+        epoch.number += 1;
+        epoch.location = None;
+        epoch.known.clear();
+        self.pacer.stop();
+        self.pacer.forget();
+    }
+
     fn observe_location(&self, location: &Option<String>) -> u64 {
         let mut epoch = self.epoch.lock().unwrap();
         // A name that could not be read once is not another location.
@@ -249,7 +265,7 @@ impl EditorDevices {
         self.epoch.lock().unwrap().known = reading
             .devices
             .iter()
-            .filter(|d| !d.id.contains('#'))
+            .filter(|d| for_blocks(d))
             .map(|d| d.id.clone())
             .collect();
     }
@@ -326,8 +342,14 @@ impl EditorDevices {
             return Snapshot::empty(Status::Loading, epoch);
         }
         match read {
+            // Nothing listed and nothing open: not the same as an empty location.
+            Ok(reading) if reading.devices.is_empty() && reading.location.is_none() => {
+                Snapshot::empty(Status::NoLocation, epoch)
+            }
             Ok(reading) => {
-                let epoch = self.observe_location(&reading.location);
+                // By id where there is one: two locations may have the same name.
+                let place = reading.location_id.clone().or(reading.location.clone());
+                let epoch = self.observe_location(&place);
                 self.remember(&reading);
                 Snapshot::of(&reading, epoch)
             }

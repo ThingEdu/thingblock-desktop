@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { identity, onDevicesChanged, type DeviceRow, type DevicesState, type Power } from './account/identity';
+import {
+  identity,
+  onDevicesChanged,
+  type DeviceRow,
+  type DevicesList,
+  type DevicesState,
+  type LocationRow,
+  type Power,
+} from './account/identity';
 
 /** How often the list is read again while the Devices screen is open. */
 export const POLL_MS = 5000;
@@ -13,8 +21,26 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 
 export type Listing =
   | { kind: 'loading' }
-  | { kind: 'rows'; rows: DeviceRow[]; location: string | null }
+  | { kind: 'rows'; rows: DeviceRow[] }
   | { kind: 'error' };
+
+/** Which location is being looked at, and what else the account has. */
+export interface Places {
+  location: string | null;
+  locationId: string | null;
+  locations: LocationRow[];
+  /** Another location was chosen and the service has not answered yet. */
+  switching: boolean;
+}
+
+export const NOWHERE: Places = { location: null, locationId: null, locations: [], switching: false };
+
+const placesOf = (list: DevicesList): Places => ({
+  location: list.location ?? null,
+  locationId: list.locationId ?? null,
+  locations: list.locations ?? [],
+  switching: false,
+});
 
 /** A switch the person pressed: under way, or not carried out. `on` is what was asked. */
 export interface Send {
@@ -71,12 +97,17 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
 
   // Reads can overlap (the timer, a command, "Làm mới"): only one newer than what is shown is
   // applied. `session` changes whenever what was read so far stops being this person's.
-  const order = useRef({ sent: 0, shown: 0, session: 0, misses: 0 });
+  const order = useRef({ sent: 0, shown: 0, session: 0, misses: 0, switching: false });
+  const [places, setPlaces] = useState<Places>(NOWHERE);
+  const placesNow = useRef(places);
+  placesNow.current = places;
 
   // Answers the devices it put on screen; `undefined` when this read changed nothing. A `quiet`
   // read (waiting for a command to show) does not count towards giving the list up.
   const read = useCallback(async (quiet = false): Promise<DeviceRow[] | undefined> => {
     const o = order.current;
+    // What is read while the location changes may be of either one.
+    if (o.switching) return;
     const seq = ++o.sent;
     const session = o.session;
     const stale = () => session !== o.session || seq < o.shown;
@@ -85,7 +116,8 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
       if (stale()) return;
       o.shown = seq;
       o.misses = 0;
-      setListing({ kind: 'rows', rows: list.devices, location: list.location ?? null });
+      setListing({ kind: 'rows', rows: list.devices });
+      setPlaces(placesOf(list));
       // A "no answer" that turns out to have been carried out says nothing any more.
       setSends((all) => {
         const kept = Object.entries(all).filter(
@@ -99,8 +131,11 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
       o.shown = seq;
       const code = String(error);
       o.misses += 1;
-      // An account without a location (home) has nothing to list: the empty state, not an error.
-      if (code === 'no_location') setListing({ kind: 'rows', rows: [], location: null });
+      // No location (home) is open: nothing to list, and the screen says which of the two it is.
+      if (code === 'no_location') {
+        setListing({ kind: 'rows', rows: [] });
+        setPlaces(NOWHERE);
+      }
       else if (code === 'not_ready') setListing({ kind: 'loading' });
       else
         setListing((shown) =>
@@ -114,7 +149,9 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
     if (ready) return;
     order.current.session += 1;
     order.current.misses = 0;
+    order.current.switching = false;
     setListing({ kind: 'loading' });
+    setPlaces(NOWHERE);
     setSends({});
   }, [ready]);
 
@@ -179,9 +216,36 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
     setRound((n) => n + 1);
   }, []);
 
+  /** Look at another location. Rejects when the service did not switch. */
+  const choose = useCallback(
+    async (to: LocationRow) => {
+      const o = order.current;
+      const before = placesNow.current;
+      if (o.switching || to.id === before.locationId) return;
+      // Reads and commands under way belong to the location being left.
+      const session = ++o.session;
+      o.switching = true;
+      setSends({});
+      setListing({ kind: 'loading' });
+      setPlaces({ ...before, location: to.name, locationId: to.id, switching: true });
+      try {
+        await identity.devicesSetLocation(to.id);
+      } catch (error) {
+        if (session === o.session) setPlaces(before);
+        throw error;
+      } finally {
+        if (session === o.session) {
+          o.switching = false;
+          void read();
+        }
+      }
+    },
+    [read],
+  );
+
   const down = state !== null && state.state !== 'ready' && state.state !== 'starting';
   const shown: Listing = down ? { kind: 'error' } : ready ? listing : { kind: 'loading' };
-  return { state, listing: shown, sends, send, refresh };
+  return { state, listing: shown, places: ready ? places : NOWHERE, sends, send, refresh, choose };
 }
 
 export type ClassDevices = ReturnType<typeof useClassDevices>;

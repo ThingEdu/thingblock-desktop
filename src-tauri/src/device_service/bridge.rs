@@ -51,8 +51,75 @@ pub struct Device {
 #[serde(rename_all = "camelCase")]
 pub struct DeviceList {
     pub devices: Vec<Device>,
-    /// The name of the open location, when the service says one.
+    /// The name of the open location; `None` when none is open or the service does not say.
     pub location: Option<String>,
+    pub location_id: Option<String>,
+    /// Every location of the account; empty from a service that cannot say.
+    pub locations: Vec<Location>,
+}
+
+/// One location (home) of the account.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Location {
+    pub id: String,
+    pub name: String,
+    pub device_count: Option<u64>,
+}
+
+/// Which location is open, and which there are.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Place {
+    pub name: Option<String>,
+    pub id: Option<String>,
+    pub locations: Vec<Location>,
+}
+
+/// The one place that knows the service's words for locations: `GET /v1/info`
+/// (`location` a name, `current_location` `{id,name}`, `locations`) and the reply to the stdio
+/// command `locations` (`locations`, `current` an id). A service without them gives a name at
+/// most.
+pub fn place_of(body: &Value) -> Place {
+    let text = |v: &Value| {
+        v.as_str()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+    };
+    let locations: Vec<Location> = body
+        .get("locations")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|l| {
+                    let id = text(l.get("id")?)?;
+                    Some(Location {
+                        name: l.get("name").and_then(text).unwrap_or_else(|| id.clone()),
+                        device_count: l.get("deviceCount").and_then(Value::as_u64),
+                        id,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let current = body.get("current_location");
+    let id = current
+        .and_then(|c| c.get("id"))
+        .and_then(text)
+        .or_else(|| body.get("current").and_then(text));
+    let name = current
+        .and_then(|c| c.get("name"))
+        .and_then(text)
+        .or_else(|| body.get("location").and_then(text))
+        .or_else(|| {
+            let open = locations.iter().find(|l| Some(&l.id) == id.as_ref())?;
+            Some(open.name.clone())
+        });
+    Place {
+        name,
+        id,
+        locations,
+    }
 }
 
 /// The channels of one `/v1/devices` entry, each with its own state from `on`
@@ -176,6 +243,34 @@ mod tests {
         assert_eq!(list[0].room.as_deref(), Some("Lab"));
         assert_eq!(list[3].name, "z9", "a nameless device shows its id");
         assert!(join(&json!({}), &json!({})).is_empty());
+    }
+
+    #[test]
+    fn locations_are_read_from_either_service() {
+        let new = place_of(&json!({
+            "location": "Test", "current_location": {"id": "h1", "name": "Test"},
+            "locations": [{"id": "h1", "name": "Test", "deviceCount": 3}, {"id": "h2"}, {"name": "no id"}]
+        }));
+        assert_eq!(
+            (new.name.as_deref(), new.id.as_deref()),
+            (Some("Test"), Some("h1"))
+        );
+        let listed: Vec<_> = new
+            .locations
+            .iter()
+            .map(|l| (l.id.as_str(), l.name.as_str(), l.device_count))
+            .collect();
+        assert_eq!(listed, [("h1", "Test", Some(3)), ("h2", "h2", None)]);
+        let asked =
+            place_of(&json!({"current": "h1", "locations": [{"id": "h1", "name": "Test"}]}));
+        assert_eq!(asked.name.as_deref(), Some("Test"));
+        let old = place_of(&json!({"location": "Lab"}));
+        assert_eq!(old.name.as_deref(), Some("Lab"));
+        assert!(old.id.is_none() && old.locations.is_empty());
+        assert_eq!(
+            place_of(&json!({"current_location": null, "current": null})),
+            Place::default()
+        );
     }
 
     #[test]

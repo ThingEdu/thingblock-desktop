@@ -9,6 +9,16 @@ preview installer can contain work that no `main`/`master` has yet.
 
 ## Unreleased
 
+Smart devices for an account with several locations (T-447, draft PR, not merged, no bundle built
+yet). macOS arm64.
+
+- The location being looked at is named in the sidebar, on the Devices screen and on the home
+  strip, and can be changed; the programming window follows.
+- "No location could be opened" is no longer shown as "no devices", and an empty location points at
+  one that has some.
+- The central controller and devices of unknown kinds are listed, without a switch.
+- Needs the device service of `components.lock.json` (ThingEdges, commit `5cb9abb`).
+
 Second trial features (T-444, draft PR, not merged, no bundle built yet). macOS arm64.
 
 - ThingBlock can read and command the adult's smart devices through the app (blocks from

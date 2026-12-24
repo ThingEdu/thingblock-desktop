@@ -12,6 +12,7 @@ const COMMANDS: &[&str] = &[
     "devices_control",
     "devices_list",
     "devices_program",
+    "devices_set_location",
     "devices_sign_in",
     "devices_state",
     "editor_close_answer",

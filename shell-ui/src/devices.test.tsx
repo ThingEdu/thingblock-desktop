@@ -346,7 +346,7 @@ describe('class devices in the frame', () => {
     expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
     expect(screen.queryByText(/Đang kết nối/)).toBeNull();
     unmount();
-    await listed([]);
+    await listed(() => ({ devices: [], location: 'Phòng STEM' }));
     expect(await screen.findByText('Chưa có thiết bị')).toBeInTheDocument();
     expect(screen.getByText('Thêm bằng app ThingEdu trên điện thoại.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Làm mới' })).toBeNull();
@@ -535,14 +535,15 @@ describe('the password box on the Devices screen', () => {
     expect(screen.queryByText('Thiết bị thông minh')).toBeNull();
   });
 
-  it('an account with no location shows the empty state, not an error', async () => {
+  it('no open location is not an empty list, and not a sign-in problem', async () => {
     setup();
     handlers.set('devices_state', () => ready);
     handlers.set('devices_list', () => {
       throw 'no_location';
     });
     await press();
-    expect(await screen.findByText('Chưa có thiết bị')).toBeInTheDocument();
+    expect(await screen.findByText('Chưa mở được địa điểm')).toBeInTheDocument();
+    expect(screen.queryByText('Chưa có thiết bị')).toBeNull();
     expect(screen.queryByText('Chưa kết nối được thiết bị')).toBeNull();
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });

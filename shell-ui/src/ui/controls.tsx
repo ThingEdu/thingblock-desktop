@@ -33,6 +33,8 @@ export function Switch({
 export interface Option<T extends string> {
   value: T;
   label: string;
+  /** A second, quieter part of a menu entry, e.g. how many things are behind it. */
+  detail?: string;
 }
 
 /** Chips of which one is chosen (Tiếng Việt / English). Arrow keys move the choice. */
@@ -102,7 +104,12 @@ export function Menu<T extends string>({
   align = 'end',
   icon,
   label,
+  className,
+  disabled,
 }: {
+  /** With it, `trigger` is the whole content of the button: no arrow is added. */
+  className?: string;
+  disabled?: boolean;
   trigger?: ReactNode;
   /** Instead of `trigger`: one icon with no arrow, named `label` for screen readers. */
   icon?: IconName;
@@ -149,7 +156,8 @@ export function Menu<T extends string>({
       <button
         ref={button}
         type="button"
-        className={icon ? 'te-icon-btn' : 'te-select'}
+        className={className ?? (icon ? 'te-icon-btn' : 'te-select')}
+        disabled={disabled}
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -157,6 +165,8 @@ export function Menu<T extends string>({
       >
         {icon ? (
           <Icon name={icon} size={20} />
+        ) : className ? (
+          trigger
         ) : (
           <>
             {trigger}
@@ -181,7 +191,8 @@ export function Menu<T extends string>({
                   onSelect(o.value);
                 }}
               >
-                {o.label}
+                <span>{o.label}</span>
+                {o.detail && <small className="te-pop-detail">{o.detail}</small>}
                 {o.value === value && <Icon name="check" size={18} />}
               </button>
             ))}

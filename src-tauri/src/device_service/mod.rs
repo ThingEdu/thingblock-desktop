@@ -36,7 +36,7 @@ use zeroize::Zeroizing;
 
 use protocol::{Event, Ready};
 
-use bridge::Device;
+use bridge::{Device, Location, Place};
 
 /// Where the service's executable sits inside its package.
 pub const EXECUTABLE: &str = "bin/thingedges-device-service";
@@ -62,8 +62,10 @@ pub struct Timing {
     /// How long one read of the devices serves whoever asks (the Devices screen, the
     /// programming window): the service is read at most once in this time.
     pub read_share: Duration,
-    /// How long the list waits for the location's name.
+    /// How long the list waits for the locations.
     pub location_wait: Duration,
+    /// How long opening another location may take.
+    pub switch_wait: Duration,
 }
 
 impl Default for Timing {
@@ -78,6 +80,7 @@ impl Default for Timing {
             control_wait: Duration::from_secs(30),
             read_share: Duration::from_secs(1),
             location_wait: Duration::from_secs(2),
+            switch_wait: Duration::from_secs(30),
         }
     }
 }
@@ -391,6 +394,8 @@ impl BridgeError {
 pub struct Reading {
     pub devices: Vec<Device>,
     pub location: Option<String>,
+    pub location_id: Option<String>,
+    pub locations: Vec<Location>,
 }
 
 struct Shared {
@@ -829,16 +834,17 @@ impl DeviceService {
         }
     }
 
-    /// The name of the open location (`GET /v1/info`, with the shell's token), or `None` when the
-    /// service does not say one. The list does not depend on it.
-    pub async fn location_name(&self) -> Option<String> {
-        tokio::time::timeout(self.inner.timing.location_wait, self.read_location())
+    /// The open location and the others (`GET /v1/info`, with the shell's token), empty when the
+    /// service does not say. The list does not depend on it.
+    pub async fn place(&self) -> Place {
+        tokio::time::timeout(self.inner.timing.location_wait, self.read_place())
             .await
             .ok()
             .flatten()
+            .unwrap_or_default()
     }
 
-    async fn read_location(&self) -> Option<String> {
+    async fn read_place(&self) -> Option<Place> {
         let token = self.inner.bridge.lock().unwrap().token.clone()?;
         let port = self.port()?;
         let info: Value = self
@@ -854,11 +860,56 @@ impl DeviceService {
             .json()
             .await
             .ok()?;
-        info.get("location")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .map(str::to_string)
+        Some(bridge::place_of(&info))
+    }
+
+    /// The locations over stdio: the way to them while none is open and there is no token.
+    pub async fn locations(&self) -> Place {
+        let reply = self
+            .request(
+                |req| Zeroizing::new(protocol::command_line("locations", req, json!({}))),
+                Duration::from_secs(5),
+            )
+            .await;
+        reply.map(|r| bridge::place_of(&r)).unwrap_or_default()
+    }
+
+    /// Open another location (stdio only; the service remembers it). `may_send` is asked right
+    /// before the command leaves.
+    pub async fn set_location<F, Fut>(&self, id: &str, may_send: F) -> Result<(), &'static str>
+    where
+        F: Fn() -> Fut,
+        Fut: std::future::Future<Output = Result<(), &'static str>>,
+    {
+        if self.state().state != "ready" {
+            return Err("not_ready");
+        }
+        may_send().await?;
+        self.outdate_reads();
+        let reply = self
+            .request(
+                |req| {
+                    Zeroizing::new(protocol::command_line(
+                        "set_location",
+                        req,
+                        json!({"id": id}),
+                    ))
+                },
+                self.inner.timing.switch_wait,
+            )
+            .await;
+        // Whatever the answer, what was read before it is not to be handed out again.
+        self.outdate_reads();
+        let reply = reply.map_err(|_| "unavailable")?;
+        if reply.get("ok").and_then(Value::as_bool) == Some(true) {
+            return Ok(());
+        }
+        Err(match protocol::error_of(&reply) {
+            Some("no such location" | "needs id") => "not_found",
+            Some("not_signed_in") => "not_signed_in",
+            Some("unknown cmd" | "unknown command") => "unsupported",
+            _ => "unavailable",
+        })
     }
 
     /// [`Self::control_power_if`] with nobody to ask (tests).
@@ -970,8 +1021,13 @@ impl DeviceService {
         // The location is read beside the list, with its own short limit (F64).
         let result = match self.ensure_token_if_ready().await {
             Ok(()) => {
-                let (devices, location) = tokio::join!(self.list_devices(), self.location_name());
-                devices.map(|devices| Reading { devices, location })
+                let (devices, place) = tokio::join!(self.list_devices(), self.place());
+                devices.map(|devices| Reading {
+                    devices,
+                    location: place.name,
+                    location_id: place.id,
+                    locations: place.locations,
+                })
             }
             Err(e) => Err(e),
         };

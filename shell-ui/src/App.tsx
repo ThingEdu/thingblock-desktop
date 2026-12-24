@@ -1,10 +1,10 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 
 import { AccountScreen, displayName } from './account/AccountScreen';
-import { identity, onDevicesChanged, type NotebookResult } from './account/identity';
+import { identity, onDevicesChanged, type LocationRow as Location, type NotebookResult } from './account/identity';
 import type { CardView } from './account/SignInPanel';
 import { useEditorOpen, useIdentity } from './account/useIdentity';
-import { ClassOverview, DevicesScreen } from './devices';
+import { ClassOverview, DevicesScreen, LocationRow, notOpen } from './devices';
 import { GuestScreen } from './GuestScreen';
 import { HomeScreen } from './HomeScreen';
 import { onHomeVisible, onLanguageChosen, openEditor, setHomeLanguage } from './host';
@@ -25,7 +25,6 @@ import {
   ClockBar,
   Frame,
   IconButton,
-  LocationButton,
   NavGroup,
   NavItem,
   NetworkBanner,
@@ -239,6 +238,9 @@ export function App() {
     }
   };
 
+  const chooseLocation = (to: Location) =>
+    void devices.choose(to).catch(() => showToast(t('devices.location.failed')));
+
   const open = (id: ProductId) => {
     if (id === 'thingblock') return openThingBlock();
     if (id === 'notebook') return runNotebook();
@@ -268,7 +270,7 @@ export function App() {
   const home = () => setScreen('home');
   let body;
   if (shown === 'devices') {
-    body = <DevicesScreen devices={devices} onBack={home} onProgram={program} />;
+    body = <DevicesScreen devices={devices} onBack={home} onProgram={program} onChoose={chooseLocation} />;
   } else if (shown === 'projects') {
     body = (
       <ProjectsScreen
@@ -287,15 +289,17 @@ export function App() {
   } else if (shown === 'account') {
     body = <AccountScreen state={identityState} onBack={home} onSignedOut={home} />;
   } else {
+    const known = listed && !offline ? listed.rows : null;
+    const closed = known !== null && notOpen(known, devices.places);
     const count =
-      listed && !offline
-        ? { n: listed.rows.length, on: listed.rows.filter((d) => d.power === 'on').length }
-        : null;
+      known && !closed ? { n: known.length, on: known.filter((d) => d.power === 'on').length } : null;
     body = (
       <HomeScreen
         tiles={tiles}
         offline={offline}
         count={count}
+        location={known ? devices.places.location : null}
+        notOpen={closed}
         onProduct={open}
         onDevices={() => setScreen('devices')}
         onBackToEditor={leftOpen && editorOpen ? openThingBlock : undefined}
@@ -341,8 +345,8 @@ export function App() {
         ))}
       </NavGroup>
       {tiles.includes('devices') && (
-        <NavGroup title={t('home.tile.devices')}>
-          {listed?.location && <LocationButton label={t('devices.location')} name={listed.location} />}
+        <NavGroup label={t('home.tile.devices')}>
+          {!offline && <LocationRow places={devices.places} onChoose={chooseLocation} />}
           <NavItem icon="devices" current={shown === 'devices'} disabled={offline} onPress={() => setScreen('devices')}>
             {t('band.title')}
           </NavItem>

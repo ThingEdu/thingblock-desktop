@@ -602,6 +602,21 @@ button.te-row:hover:not(:disabled) {
   text-align: left;
 }
 
+.te-pop button > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.te-pop-detail {
+  flex: none;
+  color: var(--te-muted);
+  font-size: var(--te-fs-caption);
+  font-weight: 400;
+}
+
 .te-pop button:hover {
   background: var(--te-surface-variant);
 }
@@ -1010,6 +1025,10 @@ button.te-row:hover:not(:disabled) {
   font-size: var(--te-fs-micro);
   font-weight: 600;
   text-transform: uppercase;
+}
+
+.te-nav-group-apart {
+  margin-top: 14px;
 }
 
 .te-navitem {
@@ -1529,6 +1548,24 @@ button.te-setting {
   font: inherit;
   font-weight: 500;
   text-align: left;
+}
+
+.te-location-menu .te-menu {
+  display: block;
+}
+
+.te-location-menu .te-pop {
+  left: 0;
+  right: 0;
+  min-width: 0;
+}
+
+.te-location:not(:disabled) {
+  cursor: pointer;
+}
+
+.te-location span {
+  flex: 1;
 }
 
 .te-location svg {

@@ -62,8 +62,17 @@ export interface DeviceRow {
 
 export interface DevicesList {
   devices: DeviceRow[];
-  /** The name of the open location, when the service says one. */
+  /** The name of the open location; `null` when none could be opened or the service does not say. */
   location?: string | null;
+  locationId?: string | null;
+  /** Every location of the account; absent or empty from a service that cannot say. */
+  locations?: LocationRow[];
+}
+
+export interface LocationRow {
+  id: string;
+  name: string;
+  deviceCount?: number | null;
 }
 
 /** The device service, as the home screen may know it. */
@@ -115,6 +124,7 @@ export const identity = {
   devicesSignIn: (password: string, email?: string) =>
     invoke<void>('devices_sign_in', { password, email: email ?? null }),
   devicesList: () => invoke<DevicesList>('devices_list'),
+  devicesSetLocation: (id: string) => invoke<void>('devices_set_location', { id }),
   devicesControl: (id: string, element: number | null, on: boolean) =>
     invoke<void>('devices_control', { id, element, on }),
   devicesState: () => invoke<DevicesState>('devices_state'),
