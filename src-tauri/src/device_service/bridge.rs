@@ -22,6 +22,8 @@ pub struct Channel {
     pub label: String,
     /// `on`, `off` or `unknown`.
     pub power: &'static str,
+    /// `Some(false)`: the service takes it as done without the device having said so.
+    pub confirmed: Option<bool>,
 }
 
 /// What the home screen may show of one device. No ids that matter outside, no token.
@@ -132,7 +134,7 @@ pub fn place_of(body: &Value) -> Place {
 /// The channels of one `/v1/devices` entry in element order, each with its own state from `on`
 /// (`{"<element>": bool}`). A switch's channel nobody named is "Nút n": the service's `index`,
 /// else its place in element order (element numbers are internal ones).
-fn channels(device: &Value, on: Option<&Value>) -> Vec<Channel> {
+fn channels(device: &Value, on: Option<&Value>, confirmed: Option<&Value>) -> Vec<Channel> {
     let Some(list) = device.get("channels").and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -165,6 +167,9 @@ fn channels(device: &Value, on: Option<&Value>) -> Vec<Channel> {
                 element,
                 label,
                 power,
+                confirmed: confirmed
+                    .and_then(|c| c.get(element.to_string()))
+                    .and_then(Value::as_bool),
             }
         })
         .collect()
@@ -216,7 +221,11 @@ pub fn join(devices: &Value, states: &Value) -> Vec<Device> {
                     .to_string(),
                 room: d.get("room").and_then(Value::as_str).map(str::to_string),
                 power,
-                channels: channels(d, states.pointer(&format!("/states/{id}/on"))),
+                channels: channels(
+                    d,
+                    states.pointer(&format!("/states/{id}/on")),
+                    states.pointer(&format!("/states/{id}/confirmed")),
+                ),
                 on: states
                     .pointer(&format!("/states/{id}/on"))
                     .and_then(Value::as_object)
@@ -358,6 +367,20 @@ mod tests {
             ]
         );
         assert_eq!(list[1].channels[1].power, "unknown");
+    }
+
+    #[test]
+    fn each_channel_says_whether_the_device_confirmed_its_value() {
+        let devices = json!({"devices": [{"id": "s", "channels": [
+            {"element": 1}, {"element": 2}, {"element": 3}
+        ]}]});
+        let states = json!({"states": {"s": {
+            "on": {"1": true, "2": false, "3": true},
+            "confirmed": {"1": false, "2": true}
+        }}});
+        let list = join(&devices, &states);
+        let confirmed: Vec<_> = list[0].channels.iter().map(|c| c.confirmed).collect();
+        assert_eq!(confirmed, [Some(false), Some(true), None]);
     }
 
     #[test]

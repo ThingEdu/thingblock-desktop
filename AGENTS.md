@@ -254,6 +254,12 @@ list again after a command and every 5 s while it or the home page is on screen,
 in `device_service/tests.rs`, or the package in `--demo`. Smallest window 900x600: no horizontal
 scroll, only Devices scrolls vertically.
 
+### Confirmation policy
+
+The service takes `THINGEDGES_CONFIRM_POLICY`. The shell sends `readback`, or `delivered_if_online`
+when `device-service-delivered-if-online.flag` exists in the app data dir (read at each start of the
+service). Change it for a real account only when the owner asks.
+
 ## Way back from the editor
 
 `src-tauri/src/editor_back.js` is injected into the editor window (`initialization_script`): a 32 px

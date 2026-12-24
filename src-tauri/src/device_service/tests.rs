@@ -1620,6 +1620,28 @@ async fn refreshing_asks_the_service_and_only_for_the_right_person() {
     f.service.stop().await;
 }
 
+/// The policy is the service's environment, chosen by a flag file in the app data dir so that a
+/// tester can change it without a new build.
+#[tokio::test]
+async fn the_confirmation_policy_is_read_back_unless_the_flag_file_is_there() {
+    for (flag, expected) in [(false, "readback"), (true, "delivered_if_online")] {
+        let f = fixture("ok", "test", "test");
+        if flag {
+            let app_data = f.config.data_dir.parent().unwrap();
+            std::fs::write(app_data.join(CONFIRM_FLAG), "").unwrap();
+        }
+        f.service.start(f.config.clone()).await.unwrap();
+        until("ready", || f.service.state().state == "ready").await;
+        assert_eq!(
+            seen(&f.config)["env"]["THINGEDGES_CONFIRM_POLICY"],
+            expected
+        );
+        // Never as an argument: an older service exits on one it does not know.
+        assert!(!seen(&f.config)["argv"].to_string().contains("confirm"));
+        f.service.stop().await;
+    }
+}
+
 #[test]
 fn only_the_home_window_may_switch_devices() {
     let allow = "\"allow-devices-set-location\"";
@@ -2996,6 +3018,12 @@ async fn real_package_demo_says_what_it_is_still_asking_and_asks_again() {
     let told = four().await;
     println!("told: {told:?}");
     assert_eq!(told.pending, Some(false));
+    let confirmed: Vec<_> = told.channels.iter().map(|c| c.confirmed).collect();
+    assert_eq!(
+        confirmed.last(),
+        Some(&Some(false)),
+        "element 27: {confirmed:?}"
+    );
     service.stop().await;
     assert!(leftover_java(&dir).is_empty(), "{:?}", leftover_java(&dir));
 }

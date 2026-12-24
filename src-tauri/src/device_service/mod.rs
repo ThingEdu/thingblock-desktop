@@ -222,6 +222,23 @@ pub struct Resolved {
     pub user_file_refused: bool,
 }
 
+/// A file in the app data dir that switches the service to `delivered_if_online` (a command the box
+/// took for an online device counts, marked as not confirmed). Read at each start of the service, so a
+/// tester changes it with a restart of the app and no new build.
+pub const CONFIRM_FLAG: &str = "device-service-delivered-if-online.flag";
+
+/// The policy for the service's environment; `readback` unless the flag file is there.
+fn confirm_policy(data_dir: &Path) -> &'static str {
+    let flagged = data_dir
+        .parent()
+        .is_some_and(|app_data| app_data.join(CONFIRM_FLAG).is_file());
+    if flagged {
+        "delivered_if_online"
+    } else {
+        "readback"
+    }
+}
+
 /// The defaults file written into the package at build time.
 pub const BUNDLED_KEYS: &str = "default.env";
 
@@ -534,6 +551,11 @@ impl DeviceService {
         for (name, value) in config.env() {
             command.env(name, value.as_str());
         }
+        // Always set, so nothing in the shell's own environment chooses it. As a variable: an
+        // older service exits on an argument it does not know.
+        let policy = confirm_policy(&config.data_dir);
+        trace::note("confirm policy", &[("policy", policy)]);
+        command.env("THINGEDGES_CONFIRM_POLICY", policy);
         ensure_private_dir(&config.data_dir)?;
         let mut child: Child = command.spawn()?;
         *self.inner.pid.lock().unwrap() = child.id();
