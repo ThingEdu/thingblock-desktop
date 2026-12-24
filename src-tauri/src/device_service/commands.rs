@@ -35,6 +35,12 @@ impl Notify for TauriNotify {
         }
         reconcile(&self.0);
     }
+
+    fn pair(&self, event: &super::pairing::PairEvent) {
+        if let Err(e) = self.0.emit_to(HOME, super::pairing::PAIR_EVENT, event) {
+            log::warn!("could not tell the home window about the new device: {e}");
+        }
+    }
 }
 
 pub struct DeviceState {
@@ -109,6 +115,8 @@ pub fn reconcile(app: &AppHandle) {
             return;
         }
         let shell = identity.identity.state().await;
+        // Whoever started adding a device is no longer at the computer: it ends.
+        devices.service.cancel_pairing_unless(&shell).await;
         let shell_sub = matches!(shell.state, Phase::SignedIn | Phase::Offline)
             .then(|| shell.sub.clone())
             .flatten();
@@ -374,6 +382,8 @@ where
     if id.is_empty() || id.len() > 128 {
         return Err("not_found");
     }
+    // A device being added goes to the location that is open: it ends first.
+    service.cancel_pairing().await;
     let result = service
         .set_location(id, || {
             let shell = current();

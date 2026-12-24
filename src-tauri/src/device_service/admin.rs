@@ -67,7 +67,7 @@ pub(super) fn code_of(reply: &Value) -> &'static str {
     }
 }
 
-fn ok(reply: &Value) -> bool {
+pub(super) fn ok(reply: &Value) -> bool {
     reply.get("ok").and_then(Value::as_bool) == Some(true)
 }
 
@@ -89,7 +89,7 @@ pub(super) fn a_name(typed: &str) -> Result<String, &'static str> {
     }
 }
 
-fn same_name(a: &str, b: &str) -> bool {
+pub(super) fn same_name(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 

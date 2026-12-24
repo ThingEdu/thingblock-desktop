@@ -95,6 +95,12 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
             device_service::commands::devices_control,
             device_service::commands::devices_set_location,
             device_service::commands::devices_sign_in,
+            device_service::pairing::devices_pair_cancel,
+            device_service::pairing::devices_pair_finish,
+            device_service::pairing::devices_pair_hubs,
+            device_service::pairing::devices_pair_scan,
+            device_service::pairing::devices_pair_select,
+            device_service::pairing::devices_pair_start,
             device_service::admin::devices_delete,
             device_service::admin::devices_rename,
             device_service::admin::devices_rename_channel,
@@ -144,6 +150,18 @@ pub fn run() {
         .manage(windows::EditorOwner::default())
         .manage(device_service::editor::EditorDevices::default())
         .invoke_handler(invoke_handler())
+        // A home page that loads anew has no screen for an addition it had started.
+        .on_page_load(|webview, payload| {
+            if webview.label() == windows::HOME
+                && payload.event() == tauri::webview::PageLoadEvent::Started
+            {
+                if let Some(devices) = webview.try_state::<device_service::commands::DeviceState>()
+                {
+                    let service = devices.service.clone();
+                    tauri::async_runtime::spawn(async move { service.cancel_pairing().await });
+                }
+            }
+        })
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(

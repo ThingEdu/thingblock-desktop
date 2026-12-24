@@ -8,8 +8,10 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::*;
+use crate::device_service::pairing::PairEvent;
 
 mod admin;
+mod pairing;
 use crate::device_service::editor::EditorDevices;
 
 /// The fake. Behaviour comes from `<data-dir>/mode` (written by the test, so tests do not share
@@ -221,6 +223,39 @@ for line in sys.stdin:
         elif cmd == "delete_device":
             here.remove(device)
         out(answer)
+    elif cmd.startswith("pair_") and cmd != "pair_request":
+        with open(os.path.join(data_dir, "pair.log"), "a") as f:
+            f.write(json.dumps({k: v for k, v in c.items() if k != "req"}) + "\n")
+        def step(name, **more):
+            out(dict({"event": "pair", "session": state["pair"], "step": name, "percent": 0, "may_have_changed": state.get("changed", False)}, **more))
+        def answer(ok=True, **more):
+            out(dict({"event": "reply", "cmd": cmd, "req": req, "ok": ok}, **more))
+        fault = rd("pair_error", "")
+        found = [{"id": "c1", "name": "AT20 moi", "product": "p", "rssi": -50}]
+        if fault:
+            answer(False, error=fault)
+        elif cmd == "pair_hubs":
+            answer(hubs=[{"id": d["id"], "name": d["name"]} for d in HOME.get(place(), []) if d["kind"] == "gateway"])
+        elif cmd == "pair_start":
+            time.sleep(float(rd("pair_start_delay", "0")))
+            state["n_pair"] = state.get("n_pair", 0) + 1
+            state["pair"] = "p%d" % state["n_pair"]
+            state["changed"] = False
+            answer(session=state["pair"])
+            step("loading"); step("scanning", candidates=found); step("choose", candidates=found)
+        elif c.get("session") != state.get("pair"):
+            answer(False, error="no such session")
+        elif cmd == "pair_scan":
+            answer(); step("scanning", candidates=[]); step("choose", candidates=found)
+        elif cmd == "pair_select":
+            answer(); state["changed"] = True
+            step("identifying"); step("commissioning", percent=50); step("naming")
+        elif cmd == "pair_finish":
+            answer(); step("syncing")
+            HOME[place()].append({"id": "new1", "name": c["name"], "kind": "light", "room": None, "channels": [{"element": 1}], "capabilities": ["power"]})
+            step("done", device_id="new1"); state["pair"] = None
+        elif cmd == "pair_cancel":
+            answer(); step("cancelled"); state["pair"] = None
     elif cmd == "list_paired":
         out({"event": "reply", "cmd": cmd, "req": req, "ok": True,
              "paired": [{"app": "ThingEdu Desktop", "id": "abcdef%06d" % state["n"], "created": 1}] if state["tokens"] else []})
@@ -238,11 +273,15 @@ out({"event": "shutdown", "children_stopped": 0})
 "#;
 
 #[derive(Default)]
-struct Recorder(Mutex<Vec<PublicState>>);
+struct Recorder(Mutex<Vec<PublicState>>, Mutex<Vec<PairEvent>>);
 
 impl Notify for Recorder {
     fn changed(&self, state: &PublicState) {
         self.0.lock().unwrap().push(state.clone());
+    }
+
+    fn pair(&self, event: &PairEvent) {
+        self.1.lock().unwrap().push(event.clone());
     }
 }
 

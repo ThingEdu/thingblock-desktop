@@ -18,6 +18,7 @@ pub mod commands;
 pub mod editor;
 pub mod manifest;
 pub mod pacer;
+pub mod pairing;
 pub mod protocol;
 pub mod trace;
 
@@ -317,6 +318,9 @@ impl PublicState {
 
 pub trait Notify: Send + Sync {
     fn changed(&self, state: &PublicState);
+
+    /// A step of the addition that is under way.
+    fn pair(&self, _event: &pairing::PairEvent) {}
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -409,6 +413,8 @@ struct Shared {
 }
 
 struct Inner {
+    /// The addition of a device under way (see `pairing`).
+    pairing: Mutex<pairing::Track>,
     /// The last read, shared (see `read`).
     shared_read: AsyncMutex<Option<Shared>>,
     /// Bumped by everything that makes a read somebody else's: a sign-in, a sign-out, a restart.
@@ -455,6 +461,7 @@ impl DeviceService {
         let (exited, _) = watch::channel(true);
         Self {
             inner: Arc::new(Inner {
+                pairing: Mutex::default(),
                 shared_read: AsyncMutex::new(None),
                 changes: AtomicU64::new(0),
                 bridge: Mutex::new(Bridge::default()),
@@ -486,6 +493,14 @@ impl DeviceService {
                 timing,
             }),
         }
+    }
+
+    fn pair_track(&self) -> std::sync::MutexGuard<'_, pairing::Track> {
+        self.inner.pairing.lock().unwrap()
+    }
+
+    fn notify_pair(&self, event: &pairing::PairEvent) {
+        self.inner.notify.pair(event);
     }
 
     pub fn state(&self) -> PublicState {
@@ -677,8 +692,12 @@ impl DeviceService {
             Event::Reply {
                 req: Some(req),
                 body,
+                cmd,
                 ..
             } => {
+                if cmd == "pair_start" {
+                    self.on_pair_started(&body);
+                }
                 if let Some(sender) = self.inner.pending.lock().unwrap().remove(&req) {
                     let _ = sender.send(body.clone());
                 }
@@ -713,6 +732,7 @@ impl DeviceService {
                 });
             }
             Event::AlreadyRunning { pid } => self.on_already_running(pid),
+            Event::Pair(body) => self.on_pair(&body),
             _ => {}
         }
     }
@@ -1153,6 +1173,7 @@ impl DeviceService {
     /// The process is gone or its stdout ended: whatever was waiting is released.
     fn ended(&self) {
         self.inner.pending.lock().unwrap().clear();
+        self.pair_lost();
         self.outdate_reads();
         *self.inner.port.lock().unwrap() = None;
         *self.inner.bridge.lock().unwrap() = Bridge::default();
@@ -1346,6 +1367,7 @@ impl DeviceService {
             // No process (never started, no package): nothing is signed in anywhere.
             "absent" => {}
             "ready" => {
+                self.cancel_pairing().await;
                 // This app's own pairings end with the person's session.
                 self.revoke_entries(true).await;
                 // Done only when the service says `ok:true` (`pending` included: the service
@@ -1465,6 +1487,8 @@ impl DeviceService {
     /// Close the service's stdin and wait for it to exit; SIGKILL after `stop_wait`. Safe to call
     /// at any time, any number of times.
     pub async fn stop(&self) {
+        // While the stdin is still open: an addition under way is ended, not left to the exit.
+        self.cancel_pairing().await;
         self.inner.stopping.store(true, Ordering::SeqCst);
         if let Some(pid) = *self.inner.pid.lock().unwrap() {
             self.inner.told_to_stop.lock().unwrap().insert(pid);

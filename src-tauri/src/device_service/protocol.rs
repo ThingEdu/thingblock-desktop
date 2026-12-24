@@ -35,6 +35,8 @@ pub enum Event {
     Status(Value),
     PairRequest(Value),
     Shutdown,
+    /// A step of adding a device. Holds the addresses of nearby devices: never print it.
+    Pair(Value),
     /// A start error (`KEYS_MISSING`, `SERVICE_UNREACHABLE`, `BAD_OPTION`, ...) or a runtime one.
     Error {
         code: Option<String>,
@@ -56,6 +58,7 @@ impl std::fmt::Debug for Event {
             Event::Status(_) => f.write_str("Status(..)"),
             Event::PairRequest(_) => f.write_str("PairRequest(..)"),
             Event::Shutdown => f.write_str("Shutdown"),
+            Event::Pair(_) => f.write_str("Pair(..)"),
             Event::Error { code } => write!(f, "Error {{ code: {code:?} }}"),
             Event::AlreadyRunning { pid } => write!(f, "AlreadyRunning({pid:?})"),
             Event::Other => f.write_str("Other"),
@@ -90,6 +93,7 @@ pub fn parse_line(line: &str) -> Option<Event> {
         "thingedu" | "sign_out_done" => Event::Status(value.clone()),
         "pair_request" => Event::PairRequest(value.clone()),
         "shutdown" => Event::Shutdown,
+        "pair" => Event::Pair(value.clone()),
         "error" => Event::Error { code: text("code") },
         "already_running" => Event::AlreadyRunning {
             pid: object

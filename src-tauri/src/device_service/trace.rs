@@ -244,6 +244,20 @@ pub fn format_event(event: &Event) -> String {
         }
         Event::PairRequest(_) => "< pair_request (ignored)".to_string(),
         Event::Shutdown => "< shutdown".to_string(),
+        Event::Pair(body) => {
+            let mut out = "< pair".to_string();
+            field(
+                &mut out,
+                "step",
+                code(body.get("step").and_then(Value::as_str)),
+            );
+            field(
+                &mut out,
+                "error",
+                code(body.pointer("/error/code").and_then(Value::as_str)),
+            );
+            out
+        }
         Event::Error { code: c } => {
             format!("< error code={}", code(c.as_deref()).unwrap_or_default())
         }
