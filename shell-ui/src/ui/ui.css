@@ -2015,3 +2015,9 @@ button.te-setting {
   font-size: var(--te-fs-caption);
   font-weight: 700;
 }
+
+.te-dev-why {
+  margin: 8px 0 0;
+  color: var(--te-muted);
+  font-size: var(--te-fs-caption);
+}

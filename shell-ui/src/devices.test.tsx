@@ -145,6 +145,79 @@ describe('class devices in the frame', () => {
     },
   );
 
+  // On the PO's machine: the lamp was not there, the command went unanswered after 10 s, and the
+  // list already showed what had been asked (the SDK had written it itself). The card said "Bật".
+  it('a command with no answer stays unanswered although the list shows what was asked', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let now = { ...lamp, power: 'off', channels: [{ element: 1, label: '', power: 'off' }] };
+      handlers.set('devices_control', () => {
+        now = { ...lamp, power: 'on', channels: [{ element: 1, label: '', power: 'on' }] };
+        throw 'no_answer';
+      });
+      await listed(() => ({ devices: [now] }));
+      const toggle = await screen.findByRole('switch', { name: 'Đèn bàn' });
+      await userEvent.click(toggle);
+      const unanswered = () => {
+        expect(card('Đèn bàn')).toHaveTextContent('Không phản hồi');
+        expect(within(card('Đèn bàn')).getByRole('button', { name: 'Thử lại' })).toBeInTheDocument();
+        expect(toggle).not.toBeChecked();
+      };
+      unanswered();
+      await act(() => vi.advanceTimersByTimeAsync(POLL_MS * 3));
+      unanswered();
+      await userEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+      unanswered();
+      // A retry asks for the same again, and only its confirmation ends the warning.
+      await userEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+      expect(called('devices_control').map((c) => c.args.on)).toEqual([true, true]);
+      unanswered();
+      handlers.set('devices_control', () => undefined);
+      await userEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+      expect(card('Đèn bàn')).not.toHaveTextContent('Không phản hồi');
+      expect(toggle).toBeChecked();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a late confirmation, a change from the old value to the asked one, ends the warning', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let power = 'off';
+      handlers.set('devices_control', () => {
+        throw 'no_answer';
+      });
+      await listed(() => ({ devices: [{ ...lamp, power, channels: [{ element: 1, label: '', power }] }] }));
+      const toggle = await screen.findByRole('switch', { name: 'Đèn bàn' });
+      await userEvent.click(toggle);
+      await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+      expect(card('Đèn bàn')).toHaveTextContent('Không phản hồi');
+      power = 'on';
+      await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+      expect(card('Đèn bàn')).not.toHaveTextContent('Không phản hồi');
+      expect(toggle).toBeChecked();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('an offline device says so, with why, and cannot be switched; unknown says nothing', async () => {
+    await listed([
+      { ...lamp, online: false },
+      { ...gang, online: false },
+      { ...plug, online: null },
+    ]);
+    await screen.findByRole('article', { name: 'Đèn bàn' });
+    for (const name of ['Đèn bàn', 'Công tắc 2 kênh']) {
+      expect(card(name)).toHaveTextContent('Ngoại tuyến');
+      expect(card(name)).toHaveTextContent('Kiểm tra nguồn điện của thiết bị.');
+      for (const s of within(card(name)).getAllByRole('switch')) expect(s).toBeDisabled();
+    }
+    expect(card('Ổ cắm')).not.toHaveTextContent(/Ngoại tuyến|Trực tuyến/);
+    expect(within(card('Ổ cắm')).getByRole('switch')).toBeEnabled();
+  });
+
   it('AC6: nothing is made up: no "offline", no hub card, no location without a name', async () => {
     await listed([{ ...lamp, room: null }]);
     await screen.findByRole('article', { name: 'Đèn bàn' });

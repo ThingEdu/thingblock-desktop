@@ -58,6 +58,8 @@ export interface DeviceRow {
   channels?: DeviceChannel[];
   /** Only a device with `power` can be switched. */
   capabilities?: string[];
+  /** `false` only when the service says so; `null` when it does not know. */
+  online?: boolean | null;
 }
 
 export interface DevicesList {

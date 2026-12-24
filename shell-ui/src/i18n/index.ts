@@ -255,6 +255,8 @@ const vi = {
   'devices.overview.on': 'Đang bật',
   'devices.overview.off': 'Đang tắt',
   'devices.location': 'Địa điểm',
+  'devices.state.offline': 'Ngoại tuyến',
+  'devices.offline.hint': 'Kiểm tra nguồn điện của thiết bị.',
 } as const;
 
 export type Key = keyof typeof vi;
@@ -511,6 +513,8 @@ const en: Record<Key, string> = {
   'devices.overview.on': 'On',
   'devices.overview.off': 'Off',
   'devices.location': 'Location',
+  'devices.state.offline': 'Offline',
+  'devices.offline.hint': 'Check the device’s power.',
 };
 
 export const TABLES: Record<Lang, Record<Key, string>> = { vi, en };

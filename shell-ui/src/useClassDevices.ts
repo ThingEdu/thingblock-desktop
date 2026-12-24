@@ -46,6 +46,12 @@ const placesOf = (list: DevicesList): Places => ({
 export interface Send {
   status: 'sending' | 'failed';
   on: boolean;
+  /** What the switch showed when it was pressed; it goes back to that if nothing confirms. */
+  before?: Power;
+  /** Failed only: reads numbered above this one began after the command was given up. */
+  since?: number;
+  /** A read since then showed something else than what was asked. */
+  differed?: boolean;
 }
 
 /** One channel of one device, or the whole device (`element` null). */
@@ -102,6 +108,10 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
   const placesNow = useRef(places);
   placesNow.current = places;
 
+  const rowsNow = useRef<DeviceRow[]>([]);
+  const sendsNow = useRef(sends);
+  sendsNow.current = sends;
+
   // Answers the devices it put on screen; `undefined` when this read changed nothing. A `quiet`
   // read (waiting for a command to show) does not count towards giving the list up.
   const read = useCallback(async (quiet = false): Promise<DeviceRow[] | undefined> => {
@@ -116,14 +126,25 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
       if (stale()) return;
       o.shown = seq;
       o.misses = 0;
+      rowsNow.current = list.devices;
       setListing({ kind: 'rows', rows: list.devices });
       setPlaces(placesOf(list));
-      // A "no answer" that turns out to have been carried out says nothing any more.
+      // A list that merely agrees with what was asked proves nothing about a command that was not
+      // confirmed. Only a change to it, seen after the command was given up, is a confirmation
+      // that came late (or a report from the device).
       setSends((all) => {
-        const kept = Object.entries(all).filter(
-          ([key, send]) => !(send.status === 'failed' && stateOf(list.devices, key) === (send.on ? 'on' : 'off')),
-        );
-        return kept.length === Object.keys(all).length ? all : Object.fromEntries(kept);
+        let changed = false;
+        const kept: Record<string, Send> = {};
+        for (const [key, send] of Object.entries(all)) {
+          const now = stateOf(list.devices, key);
+          if (send.status !== 'failed' || now === undefined || seq <= (send.since ?? 0)) kept[key] = send;
+          else if (now !== (send.on ? 'on' : 'off')) {
+            kept[key] = send.differed ? send : { ...send, differed: true };
+            changed ||= !send.differed;
+          } else if (send.differed) changed = true;
+          else kept[key] = send;
+        }
+        return changed ? kept : all;
       });
       return list.devices;
     } catch (error) {
@@ -183,7 +204,10 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
       const key = sendKey(id, element);
       const session = order.current.session;
       const same = () => session === order.current.session;
-      setSends((all) => ({ ...all, [key]: { status: 'sending', on } }));
+      // After a command nothing confirmed, the list may hold the asked value: not that one.
+      const earlier = sendsNow.current[key];
+      const before = earlier?.status === 'failed' ? earlier.before : stateOf(rowsNow.current, key);
+      setSends((all) => ({ ...all, [key]: { status: 'sending', on, before } }));
       const done = () =>
         setSends(({ [key]: _, ...rest }) => rest);
       try {
@@ -203,7 +227,7 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
         done();
       } catch {
         if (!same()) return;
-        setSends((all) => ({ ...all, [key]: { status: 'failed', on } }));
+        setSends((all) => ({ ...all, [key]: { status: 'failed', on, before, since: order.current.sent } }));
         void read();
       }
     },
