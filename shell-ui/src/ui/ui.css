@@ -1695,8 +1695,9 @@ button.te-setting {
   padding: 15px;
 }
 
+/* Several channels: two columns of the grid (there are always two), the channels two by two. */
 .te-dev-multi {
-  grid-row: span 2;
+  grid-column: span 2;
 }
 
 .te-dev-head {
@@ -1766,9 +1767,10 @@ button.te-setting {
 }
 
 .te-dev-channels {
-  display: flex;
+  display: grid;
   flex: 1;
-  flex-direction: column;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 18px;
   margin: 10px 0 0;
   padding: 0;
   list-style: none;
@@ -1776,7 +1778,7 @@ button.te-setting {
 
 .te-dev-channels li {
   display: flex;
-  flex: 1;
+  min-width: 0;
   align-items: center;
   gap: 8px;
   min-height: 44px;
