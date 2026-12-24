@@ -22,7 +22,11 @@ yet). macOS arm64.
 - "No location could be opened" is no longer shown as "no devices", and an empty location points at
   one that has some.
 - The central controller and devices of unknown kinds are listed, without a switch.
-- Needs the device service of `components.lock.json` (ThingEdges, commit `b2bbdfa`).
+- A switch command counts only when the device confirms it: without that the card says "Không
+  phản hồi" and the switch goes back, also when the list already shows what was asked. A device the
+  service reports offline says "Ngoại tuyến" and cannot be switched.
+- A switch's unnamed channels read "Nút 1" to "Nút 4", not their internal numbers.
+- Needs the device service of `components.lock.json` (ThingEdges, commit `473a491`).
 
 Second trial features (T-444, draft PR, not merged, no bundle built yet). macOS arm64.
 

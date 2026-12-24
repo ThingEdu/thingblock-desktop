@@ -3,7 +3,7 @@
   "editor": {
     "source": "https://github.com/ThingEdu/thingblock-editor, branch integration/thingedu-desktop-trial-2 (draft PR 80: PR 77 + 78 + 79 with the F74/F75/F77 fixes, plus 73 and 74; none merged yet)",
     "sibling": "thingblock-editor",
-    "commit": "826cb885b73ab8d3f266cb2316c9320f89ecc82c"
+    "commit": "852d90d76b4afdca00b2d8ebb895d2e4c675892f"
   },
   "link": {
     "source": "https://github.com/ThingEdu/thingblock-link, branch feat/t-325c-quit-clean (Bluetooth/macOS fixes not yet on develop)",
@@ -11,16 +11,16 @@
     "commit": "052ac35518dbedfee55b59417aac482eb8aa4e28"
   },
   "deviceService": {
-    "source": "ThingEdges device service T-446 (locations, gateway/other), macOS arm64 (ThingEdges-Desktop, local branch steam/t-446-locations-and-kinds)",
-    "sourceCommit": "b2bbdfa",
-    "filesSha256": "02d627e46e90f01facbc8e2b219c906ae675943a9b758226bcb19d488eef9790",
+    "source": "ThingEdges device service T-446 (locations, confirmed commands only, online), macOS arm64 (ThingEdges-Desktop, local branch steam/t-446-locations-and-kinds)",
+    "sourceCommit": "473a491",
+    "filesSha256": "3c2d127b40c47c3d4c0940785c164783265353dcfb8e4ff067100399c250ed38",
     "profiles": {
       "test": {
-        "zipSha256": "c27fa9a63e5b243d742867b8d31504d344c11f6411ddd9630c79de8465e1f360",
+        "zipSha256": "f99eb04a7a51900f421585e7916e41e4c5500acff4e5afd09b4e66b0b2e891b3",
         "pair": "test"
       },
       "release": {
-        "zipSha256": "54f2b058287906bc4943b50d520f87c7ecf0bedd9868741eeeef0889ee64dc21",
+        "zipSha256": "d62769b13f21068b06d3b0848be9fd5730d86f990a7e11a82971f3756746bc7f",
         "pair": "release"
       }
     }
