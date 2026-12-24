@@ -133,9 +133,15 @@ released independently; this shell pins to built artifacts.
   log out). The link quits when its stdin closes, so it also goes when the shell is killed.
   `scripts/check-quit-clean.sh <ThingBlock.app>` quits the packaged app four ways, five times each,
   and checks nothing is left (macOS, opens real windows).
-- A native window close never runs the editor's `beforeunload` guard, so on a close request the
-  shell runs that guard itself (`windows::close_editor_with_guard`, script `ask_guard.js`: both an
-  `addEventListener` guard and `window.onbeforeunload`) and asks before dropping unsaved work. Links that leave the app origin open in the system browser
+- A native window close never runs the editor's `beforeunload` guard, so every way out of the
+  programming window (close button, quit, sign-out, another account's sign-in) goes through
+  `windows::close_editor_with_guard` and `unsaved_question.rs`: the guard is run in the page
+  (`ask_guard.js`), then the "Save changes?" box is drawn in it (`unsaved_question.js`). Save is
+  the editor's `window.__thingblockHost.save()`, and only its `"saved"` closes; without it the box
+  has two buttons. The page answers with `editor_close_answer { question, answer }`; an old number
+  is ignored. A page that does not answer within 5 s gets the system's two button question, so it
+  is never closed by itself. One question at a time: a second request shows the window again and
+  gets the same answer. A project opened from the home screen is asked about by the page. Links that leave the app origin open in the system browser
   (`navigation::decide`); they never replace an app page or open an app window.
 - `shell-ui/` is the home screen: Vite + React 18 + TypeScript, tested with Vitest + Testing
   Library (`npm run test:shell-ui`, `invoke` mocked). It never imports editor code.
