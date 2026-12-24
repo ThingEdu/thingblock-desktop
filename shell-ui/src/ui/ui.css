@@ -2036,3 +2036,10 @@ button.te-setting {
 .te-switch[data-unknown] .te-switch-track::after {
   left: 13px;
 }
+
+.te-dev-unconfirmed {
+  padding: 0 5px;
+  border: 1px dashed var(--te-outline);
+  border-radius: 6px;
+  font-style: normal;
+}

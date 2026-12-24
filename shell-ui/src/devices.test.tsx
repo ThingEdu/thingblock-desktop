@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { roomsOf } from './devices';
 import { called, emit, handlers } from './test/tauriMock';
-import { POLL_MS } from './useClassDevices';
+import { DEVICES_POLL_MS, POLL_MS } from './useClassDevices';
 
 const channel = (element: number, label: string, power: string) => ({ element, label, power });
 const lamp = { id: 'l1', name: 'Đèn bàn', kind: 'light', room: 'Lab', power: 'on', channels: [channel(1, '', 'on')], capabilities: ['power'] };
@@ -98,29 +98,7 @@ describe('class devices in the frame', () => {
     expect(called('devices_control')[0].args).toEqual({ id: 'l1', element: 1, on: true });
   });
 
-  it('AC5: while it is sent the switch is locked; afterwards the state is the one read back', async () => {
-    let lampNow = lamp;
-    let finish: () => void = () => undefined;
-    handlers.set('devices_control', () => new Promise<void>((resolve) => (finish = resolve)));
-    await listed(() => ({ devices: [lampNow, plug] }));
-    const toggle = await screen.findByRole('switch', { name: 'Đèn bàn' });
-    await userEvent.click(toggle);
-    expect(card('Đèn bàn')).toHaveTextContent('Đang gửi…');
-    expect(card('Đèn bàn').querySelector('.te-spin')).not.toBeNull();
-    expect(toggle).toBeDisabled();
-    expect(toggle).not.toBeChecked();
-    expect(screen.getByRole('switch', { name: 'Ổ cắm' })).toBeEnabled();
-    const reads = called('devices_list').length;
-    lampNow = { ...lamp, power: 'off', channels: [{ element: 1, label: '', power: 'off' }] };
-    await act(async () => finish());
-    expect(called('devices_list').length).toBe(reads + 1);
-    expect(toggle).toBeEnabled();
-    expect(toggle).not.toBeChecked();
-    expect(card('Đèn bàn')).toHaveTextContent('Tắt');
-    expect(card('Đèn bàn')).not.toHaveTextContent('Đang gửi…');
-  });
-
-  it.each(['refused', 'busy', 'no_answer', 'not_found', 'unavailable'])(
+  it.each(['refused', 'not_found', 'unavailable'])(
     'AC5: "%s" puts the switch back and offers "Thử lại" in that card only',
     async (code) => {
       let works = false;
@@ -144,63 +122,6 @@ describe('class devices in the frame', () => {
       expect(screen.queryByText('Không phản hồi')).toBeNull();
     },
   );
-
-  // On the PO's machine: the lamp was not there, the command went unanswered after 10 s, and the
-  // list already showed what had been asked (the SDK had written it itself). The card said "Bật".
-  it('a command with no answer stays unanswered although the list shows what was asked', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      let now = { ...lamp, power: 'off', channels: [{ element: 1, label: '', power: 'off' }] };
-      handlers.set('devices_control', () => {
-        now = { ...lamp, power: 'on', channels: [{ element: 1, label: '', power: 'on' }] };
-        throw 'no_answer';
-      });
-      await listed(() => ({ devices: [now] }));
-      const toggle = await screen.findByRole('switch', { name: 'Đèn bàn' });
-      await userEvent.click(toggle);
-      const unanswered = () => {
-        expect(card('Đèn bàn')).toHaveTextContent('Không phản hồi');
-        expect(within(card('Đèn bàn')).getByRole('button', { name: 'Thử lại' })).toBeInTheDocument();
-        expect(toggle).not.toBeChecked();
-      };
-      unanswered();
-      await act(() => vi.advanceTimersByTimeAsync(POLL_MS * 3));
-      unanswered();
-      await userEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
-      unanswered();
-      // A retry asks for the same again, and only its confirmation ends the warning.
-      await userEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
-      expect(called('devices_control').map((c) => c.args.on)).toEqual([true, true]);
-      unanswered();
-      handlers.set('devices_control', () => undefined);
-      await userEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
-      expect(card('Đèn bàn')).not.toHaveTextContent('Không phản hồi');
-      expect(toggle).toBeChecked();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('a late confirmation, a change from the old value to the asked one, ends the warning', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      let power = 'off';
-      handlers.set('devices_control', () => {
-        throw 'no_answer';
-      });
-      await listed(() => ({ devices: [{ ...lamp, power, channels: [{ element: 1, label: '', power }] }] }));
-      const toggle = await screen.findByRole('switch', { name: 'Đèn bàn' });
-      await userEvent.click(toggle);
-      await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
-      expect(card('Đèn bàn')).toHaveTextContent('Không phản hồi');
-      power = 'on';
-      await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
-      expect(card('Đèn bàn')).not.toHaveTextContent('Không phản hồi');
-      expect(toggle).toBeChecked();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
 
   it('an offline device says so, with why, and cannot be switched; unknown says nothing', async () => {
     await listed([
@@ -232,21 +153,145 @@ describe('class devices in the frame', () => {
     expect(screen.getByRole('button', { name: /2 thiết bị · 1 đang bật/ })).toBeInTheDocument();
   });
 
-  // The service waits up to 8 s for the device (ack, or reading it back) before it answers.
-  it('stays "Đang gửi…" while a confirmation takes longer than 8 seconds', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      handlers.set('devices_control', () => new Promise<void>((resolve) => setTimeout(resolve, 9000)));
-      await listed([lamp]);
-      const toggle = await screen.findByRole('switch', { name: 'Đèn bàn' });
-      await userEvent.click(toggle);
-      await act(() => vi.advanceTimersByTimeAsync(8500));
+  // PO, build A2: "bản này nó lock nút không cho bấm làm đợi mãi không thao tác được".
+  describe('pressing a switch never locks anything', () => {
+    const off = { ...lamp, power: 'off', channels: [{ element: 1, label: '', power: 'off', confirmed: true }] };
+    const on = { ...lamp, power: 'on', channels: [{ element: 1, label: '', power: 'on', confirmed: true }] };
+    const never = () => new Promise<never>(() => undefined);
+    const lampSwitch = () => screen.getByRole('switch', { name: 'Đèn bàn' });
+    const sent = () => called('devices_control').map((c) => c.args.on);
+    const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    const shown = async (devices: () => unknown[]) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      await listed(() => ({ devices: devices() }));
+      await screen.findByRole('article', { name: 'Đèn bàn' });
+    };
+
+    it('moves at once, stays pressable, and the latest press wins', async () => {
+      let failFirst: (code: string) => void = () => undefined;
+      handlers.set('devices_control', () =>
+        sent().length === 1 ? new Promise<void>((_, reject) => (failFirst = reject)) : never(),
+      );
+      await shown(() => [off]);
+      await userEvent.click(lampSwitch());
+      expect(lampSwitch()).toBeChecked();
+      expect(lampSwitch()).toBeEnabled();
       expect(card('Đèn bàn')).toHaveTextContent('Đang gửi…');
-      expect(toggle).toBeDisabled();
-      expect(card('Đèn bàn')).not.toHaveTextContent('Không phản hồi');
-    } finally {
-      vi.useRealTimers();
-    }
+      await userEvent.click(lampSwitch());
+      expect(lampSwitch()).not.toBeChecked();
+      expect(sent()).toEqual([true, false]);
+      // The answer of the replaced command says nothing any more.
+      await act(async () => failFirst('unavailable'));
+      expect(card('Đèn bàn')).toHaveTextContent('Đang gửi…');
+      expect(card('Đèn bàn')).not.toHaveTextContent(/Không phản hồi|Chưa xác nhận/);
+      expect(lampSwitch()).not.toBeChecked();
+    });
+
+    it('holds each channel and each device on its own', async () => {
+      handlers.set('devices_control', never);
+      await shown(() => [off, gang]);
+      await userEvent.click(screen.getByRole('switch', { name: 'Công tắc 2 kênh · Đèn bảng' }));
+      await userEvent.click(screen.getByRole('switch', { name: 'Công tắc 2 kênh · Quạt' }));
+      await userEvent.click(lampSwitch());
+      expect(called('devices_control')).toHaveLength(3);
+      for (const toggle of screen.getAllByRole('switch')) expect(toggle).toBeEnabled();
+      expect(screen.getByRole('switch', { name: 'Công tắc 2 kênh · Đèn bảng' })).not.toBeChecked();
+      expect(screen.getByRole('switch', { name: 'Công tắc 2 kênh · Quạt' })).toBeChecked();
+    });
+
+    it('after 3 s says "Chưa xác nhận", keeps the position and can be pressed', async () => {
+      handlers.set('devices_control', never);
+      await shown(() => [off]);
+      await userEvent.click(lampSwitch());
+      await later(2900);
+      expect(card('Đèn bàn')).toHaveTextContent('Đang gửi…');
+      await later(200);
+      expect(card('Đèn bàn')).toHaveTextContent('Chưa xác nhận');
+      expect(card('Đèn bàn')).not.toHaveTextContent(/Đang gửi|Không phản hồi/);
+      expect(card('Đèn bàn').querySelector('.te-dev-status-bad')).toBeNull();
+      // The list still has the old value: no jumping back while the service is still asking.
+      await later(5000);
+      expect(lampSwitch()).toBeChecked();
+      expect(lampSwitch()).toBeEnabled();
+    });
+
+    it('when the service gives up, the next read puts the switch where the device is', async () => {
+      handlers.set('devices_control', () => {
+        throw 'no_answer';
+      });
+      await shown(() => [off]);
+      await userEvent.click(lampSwitch());
+      await later(2000);
+      expect(lampSwitch()).not.toBeChecked();
+      expect(lampSwitch()).toBeEnabled();
+      expect(card('Đèn bàn')).toHaveTextContent('Chưa xác nhận');
+      expect(within(card('Đèn bàn')).queryByRole('button', { name: 'Thử lại' })).toBeNull();
+    });
+
+    it('a list that only repeats what was asked is not a confirmation: not left "Bật"', async () => {
+      let poisoned = false;
+      handlers.set('devices_control', () => {
+        poisoned = true;
+        throw 'no_answer';
+      });
+      // An older store: the asked value, with nothing saying the device reported it.
+      await shown(() => [poisoned ? { ...on, channels: [{ element: 1, label: '', power: 'on' }] } : off]);
+      await userEvent.click(lampSwitch());
+      await later(6000);
+      expect(lampSwitch()).not.toBeChecked();
+      expect(card('Đèn bàn')).toHaveTextContent('Chưa xác nhận');
+    });
+
+    it('a report that comes late corrects the switch and ends the mark', async () => {
+      let now = off;
+      handlers.set('devices_control', () => {
+        throw 'no_answer';
+      });
+      await shown(() => [now]);
+      await userEvent.click(lampSwitch());
+      await later(2000);
+      expect(lampSwitch()).not.toBeChecked();
+      now = on;
+      await later(2000);
+      expect(lampSwitch()).toBeChecked();
+      expect(card('Đèn bàn')).not.toHaveTextContent('Chưa xác nhận');
+    });
+
+    it('a report while the command is still out ends the waiting', async () => {
+      let now = off;
+      handlers.set('devices_control', never);
+      await shown(() => [now]);
+      await userEvent.click(lampSwitch());
+      now = on;
+      await later(2000);
+      expect(card('Đèn bàn')).not.toHaveTextContent(/Đang gửi|Chưa xác nhận/);
+      expect(lampSwitch()).toBeChecked();
+    });
+
+    it('counts only what is confirmed', async () => {
+      handlers.set('devices_control', never);
+      await shown(() => [off, { ...plug, power: 'on', channels: [{ element: 1, label: '', power: 'on', confirmed: false }] }]);
+      await userEvent.click(lampSwitch());
+      const counts = screen.getByRole('region', { name: 'Thiết bị thông minh' });
+      expect(Array.from(counts.querySelectorAll('.te-metric')).map((m) => m.textContent).slice(2)).toEqual([
+        'Đang bật0',
+        'Đang tắt1',
+      ]);
+    });
+
+    it('a service told it is too fast is asked once more', async () => {
+      handlers.set('devices_control', () => {
+        throw 'busy';
+      });
+      await shown(() => [off]);
+      await userEvent.click(lampSwitch());
+      await later(1100);
+      expect(sent()).toEqual([true, true]);
+      await later(1100);
+      expect(sent()).toHaveLength(2);
+      expect(card('Đèn bàn')).toHaveTextContent('Không phản hồi');
+      expect(lampSwitch()).toBeEnabled();
+    });
   });
 
   describe('a device that has not reported since the location was opened', () => {
@@ -283,12 +328,62 @@ describe('class devices in the frame', () => {
     it('"Làm mới" has the devices asked again before the list is read', async () => {
       await listed([silent]);
       await screen.findByRole('article', { name: 'Công tắc 2 kênh' });
-      expect(called('devices_refresh')).toHaveLength(0);
+      const asked = called('devices_refresh').length;
       const reads = called('devices_list').length;
       await userEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
-      expect(called('devices_refresh')).toHaveLength(1);
+      expect(called('devices_refresh')).toHaveLength(asked + 1);
       expect(called('devices_list').length).toBeGreaterThan(reads);
     });
+  });
+
+  // Service policy `delivered_if_online`: taken as done without the device saying so.
+  it('marks a value the device has not confirmed, on the device or the channel', async () => {
+    await listed([
+      { ...lamp, channels: [{ element: 1, label: '', power: 'on', confirmed: false }] },
+      { ...gang, channels: [{ ...gang.channels[0], confirmed: true }, { ...gang.channels[1], confirmed: false }] },
+      plug,
+    ]);
+    await screen.findByRole('article', { name: 'Đèn bàn' });
+    expect(card('Đèn bàn')).toHaveTextContent('Bậtchưa xác nhận');
+    const rows = within(card('Công tắc 2 kênh')).getAllByRole('listitem').map((li) => li.textContent);
+    expect(rows).toEqual(['Đèn bảngBật', 'QuạtTắtchưa xác nhận']);
+    expect(card('Ổ cắm')).not.toHaveTextContent('chưa xác nhận');
+  });
+
+  // A press on the switch itself must show on the computer at once.
+  it('reads at least every 2 seconds on the Devices screen, every 5 on the home page', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await listed([lamp]);
+      await screen.findByRole('article', { name: 'Đèn bàn' });
+      for (let i = 0; i < 3; i += 1) {
+        const before = called('devices_list').length;
+        await act(() => vi.advanceTimersByTimeAsync(2000));
+        expect(called('devices_list').length).toBeGreaterThan(before);
+      }
+      await userEvent.click(screen.getByRole('button', { name: 'Trang chủ' }));
+      await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+      const home = called('devices_list').length;
+      await act(() => vi.advanceTimersByTimeAsync(POLL_MS * 4));
+      expect(called('devices_list').length - home).toBeGreaterThanOrEqual(3);
+      expect(called('devices_list').length - home).toBeLessThanOrEqual(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('has the devices asked again each time the Devices screen is entered', async () => {
+    await listed([lamp]);
+    await screen.findByRole('article', { name: 'Đèn bàn' });
+    expect(called('devices_refresh')).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Trang chủ' }));
+    expect(called('devices_refresh')).toHaveLength(1);
+    await openDevices();
+    expect(called('devices_refresh')).toHaveLength(2);
+    // Back from the programming window to the same screen is entering it again.
+    await act(async () => emit('shell://home-visible', false));
+    await act(async () => emit('shell://home-visible', true));
+    expect(called('devices_refresh')).toHaveLength(3);
   });
 
   it('AC6: nothing is made up: no "offline", no hub card, no location without a name', async () => {
@@ -316,14 +411,14 @@ describe('class devices in the frame', () => {
     expect(screen.queryByRole('button', { name: /^Địa điểm/ })).toBeNull();
   });
 
-  it('reads again every 5 seconds on the Devices screen and at home, not on another screen', async () => {
+  it('reads again and again on the Devices screen and at home, not on another screen', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       await listed([lamp]);
       await screen.findByRole('article', { name: 'Đèn bàn' });
       const reads = called('devices_list').length;
-      await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
-      await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+      await act(() => vi.advanceTimersByTimeAsync(DEVICES_POLL_MS));
+      await act(() => vi.advanceTimersByTimeAsync(DEVICES_POLL_MS));
       expect(called('devices_list').length).toBe(reads + 2);
       await userEvent.click(screen.getByRole('button', { name: 'Trang chủ' }));
       const home = called('devices_list').length;
@@ -392,10 +487,10 @@ describe('class devices in the frame', () => {
       const hidden = called('devices_list').length;
       await act(() => vi.advanceTimersByTimeAsync(POLL_MS * 4));
       expect(called('devices_list').length).toBe(hidden);
-      // Back on the home window, the editor still open: read at once, then every 5 s.
+      // Back on the home window, the editor still open: read at once, then again and again.
       await act(async () => emit('shell://home-visible', true));
       expect(called('devices_list').length).toBe(hidden + 1);
-      await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+      await act(() => vi.advanceTimersByTimeAsync(DEVICES_POLL_MS));
       expect(called('devices_list').length).toBe(hidden + 2);
     } finally {
       vi.useRealTimers();
@@ -425,7 +520,7 @@ describe('class devices in the frame', () => {
       await act(async () => toggle.click());
       // The list still says "on": the card keeps what was asked, and says it is on its way.
       expect(toggle).not.toBeChecked();
-      expect(toggle).toBeDisabled();
+      expect(toggle).toBeEnabled();
       expect(card('Đèn bàn')).toHaveTextContent('Đang gửi…');
       await act(() => vi.advanceTimersByTimeAsync(3000));
       expect(toggle).toBeEnabled();
@@ -444,7 +539,7 @@ describe('class devices in the frame', () => {
     try {
       await act(async () => toggle.click());
       await act(() => vi.advanceTimersByTimeAsync(4000));
-      expect(toggle).toBeDisabled();
+      expect(toggle).toBeEnabled();
       await act(() => vi.advanceTimersByTimeAsync(1500));
       expect(toggle).toBeEnabled();
       expect(toggle).toBeChecked();

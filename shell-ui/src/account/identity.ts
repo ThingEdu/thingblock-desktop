@@ -45,6 +45,8 @@ export interface DeviceChannel {
   element: number;
   label: string;
   power: Power;
+  /** `false`: taken as done without the device saying so. */
+  confirmed?: boolean | null;
 }
 
 /** One device of the list. No token ever. */

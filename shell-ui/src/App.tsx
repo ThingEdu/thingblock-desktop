@@ -135,6 +135,7 @@ export function App() {
   const devices = useClassDevices(
     hasDevices && (!offline || shown === 'devices'),
     (shown === 'devices' || shown === 'home') && homeVisible,
+    shown === 'devices' && homeVisible,
   );
   const listed = hasDevices && devices.listing.kind === 'rows' ? devices.listing : null;
   // Read when the home screen or the list is looked at; coming back from ThingBlock reads again.

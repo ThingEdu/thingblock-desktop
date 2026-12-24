@@ -18,7 +18,7 @@ import {
   type IconName,
   type Tone,
 } from './ui';
-import { sendKey, type ClassDevices, type Places, type Send } from './useClassDevices';
+import { sendKey, shownPower, type ClassDevices, type Places, type Send } from './useClassDevices';
 
 /** Icon, tint and name of a kind; a kind this build does not know is "other". */
 const KINDS: Record<string, { icon: IconName; tone: Tone; name: Key }> = {
@@ -147,8 +147,13 @@ function NoDevices({
 
 const roomOf = (device: DeviceRow) => device.room?.trim() || null;
 
-/** What is counted: an offline device is neither on nor off. */
-export const powerOf = (device: DeviceRow): Power => (device.online === false ? 'unknown' : device.power);
+/** What is counted: only what is confirmed. An offline device is neither on nor off. */
+export function powerOf(device: DeviceRow): Power {
+  if (device.online === false) return 'unknown';
+  const channels = device.channels ?? [];
+  if (!channels.some((c) => c.confirmed === false)) return device.power;
+  return channels.some((c) => c.power === 'on' && c.confirmed !== false) ? 'on' : 'unknown';
+}
 
 /** The groups of the devices, in the order they first appear. */
 export function roomsOf(rows: DeviceRow[]): string[] {
@@ -161,8 +166,11 @@ function Status({
   send,
   offline,
   asking,
+  unconfirmed,
   onRetry,
 }: {
+  /** Taken as done without the device saying so. */
+  unconfirmed?: boolean;
   power: Power;
   send?: Send;
   offline?: boolean;
@@ -183,6 +191,14 @@ function Status({
       <span className="te-dev-status" role="status">
         <span className="te-spin" aria-hidden="true" />
         {t('devices.state.sending')}
+      </span>
+    );
+  }
+  if (send?.status === 'unconfirmed') {
+    return (
+      <span className="te-dev-status" role="status">
+        <i className="te-dot te-dot-off" aria-hidden="true" />
+        {t('devices.state.notConfirmed')}
       </span>
     );
   }
@@ -208,35 +224,36 @@ function Status({
     <span className="te-dev-status">
       <i className={`te-dot te-dot-${power === 'on' ? 'ok' : 'off'}`} aria-hidden="true" />
       {t(power === 'on' ? 'devices.state.on' : power === 'off' ? 'devices.state.off' : 'devices.state.unknown')}
+      {unconfirmed && power !== 'unknown' && <em className="te-dev-unconfirmed">{t('devices.state.unconfirmed')}</em>}
     </span>
   );
 }
 
-/** While it is being sent the switch already shows what was asked, locked; an unknown state is off. */
-function PowerSwitch({
+/** Never locked by a press: it moves at once, and the next press replaces the one before. */
+export function PowerSwitch({
   label,
   power,
+  confirmed,
   send,
   offline,
   onPress,
 }: {
   label: string;
   power: Power;
+  confirmed?: boolean | null;
   send?: Send;
   offline: boolean;
   onPress: (on: boolean) => void;
 }) {
-  const sending = send?.status === 'sending';
-  // Not confirmed: back to where it was, whatever the list says.
-  const shown = send?.status === 'failed' ? (send.before ?? power) : power;
+  const shown = shownPower(power, confirmed, send);
   // Offline: whatever was last heard of it is not shown as its state.
-  const checked = !offline && (sending ? send.on : shown === 'on');
+  const checked = !offline && shown === 'on';
   return (
     <Switch
       label={label}
       checked={checked}
-      unknown={!sending && !offline && shown === 'unknown'}
-      disabled={sending || offline}
+      unknown={!offline && shown === 'unknown'}
+      disabled={offline}
       onToggle={() => onPress(!checked)}
     />
   );
@@ -286,13 +303,21 @@ function DeviceCard({
         <span className="te-dev-name">
           <b title={device.name}>{device.name}</b>
           {(offline || (switchable && !many)) && (
-            <Status power={device.power} send={onlySend} offline={offline} asking={asking} onRetry={press(only)} />
+            <Status
+              power={device.power}
+              send={onlySend}
+              offline={offline}
+              asking={asking}
+              unconfirmed={channels[0]?.confirmed === false}
+              onRetry={press(only)}
+            />
           )}
         </span>
         {switchable && !many && (
           <PowerSwitch
             label={device.name}
             power={device.power}
+            confirmed={channels[0]?.confirmed}
             send={onlySend}
             offline={offline}
             onPress={press(only)}
@@ -309,12 +334,19 @@ function DeviceCard({
                 <span className="te-dev-name">
                   <span>{label}</span>
                   {!offline && (
-                    <Status power={channel.power} send={send} asking={asking} onRetry={press(channel.element)} />
+                    <Status
+                      power={channel.power}
+                      send={send}
+                      asking={asking}
+                      unconfirmed={channel.confirmed === false}
+                      onRetry={press(channel.element)}
+                    />
                   )}
                 </span>
                 <PowerSwitch
                   label={`${device.name} · ${label}`}
                   power={channel.power}
+                  confirmed={channel.confirmed}
                   send={send}
                   offline={offline}
                   onPress={press(channel.element)}
