@@ -60,13 +60,13 @@ describe('front page, signed out (AC3)', () => {
   it('introduces the three products and the devices, with nothing of them to press', async () => {
     handlers.set('shell_capabilities', () => release);
     render(<App />);
-    expect(await screen.findByText('Thiết bị trong lớp')).toBeInTheDocument();
+    expect(await screen.findByText('Thiết bị thông minh')).toBeInTheDocument();
     expect(screen.getByText('Giáo dục STEM')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Học bằng cách làm.' })).toBeInTheDocument();
     for (const text of ['ThingBlock', 'Thing Notebook', 'Thing Remote', 'Lập trình kéo thả cho robot.']) {
       expect(screen.getByText(text).closest('button')).toBeNull();
     }
-    expect(screen.getByText('Thiết bị trong lớp').closest('button')).toBeNull();
+    expect(screen.getByText('Thiết bị thông minh').closest('button')).toBeNull();
     // Only the language, the sign-in steps and the account web page can be pressed.
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual([
       'Tiếng Việt',
@@ -83,7 +83,7 @@ describe('front page, signed out (AC3)', () => {
     render(<App />);
     await screen.findByText('Thing Remote');
     await waitFor(() => expect(called('shell_capabilities')).toHaveLength(1));
-    expect(screen.queryByText('Thiết bị trong lớp')).toBeNull();
+    expect(screen.queryByText('Thiết bị thông minh')).toBeNull();
   });
 
   it('without a network the first sign-in waits: pill, line, locked button', async () => {
@@ -140,7 +140,7 @@ describe('the frame after sign-in (AC5)', () => {
       'Thing Remote',
     ]);
     const devices = within(side().getByRole('navigation', { name: 'Thiết bị' }));
-    expect(devices.getByRole('button', { name: 'Thiết bị trong lớp' })).toBeEnabled();
+    expect(devices.getByRole('button', { name: 'Thiết bị thông minh' })).toBeEnabled();
     const bar = within(screen.getByRole('banner'));
     expect(bar.getByText('09:41')).toBeInTheDocument();
     expect(bar.getByText('Thứ Năm')).toBeInTheDocument();
@@ -175,7 +175,7 @@ describe('home screen (AC6)', () => {
     handlers.set('devices_state', () => ({ state: 'ready', signedIn: true, thingeduState: 'active' }));
     handlers.set('devices_list', () => new Promise((resolve) => (answer = resolve)));
     await signedIn();
-    expect(main().getByRole('button', { name: /^Thiết bị trong lớp/ })).toHaveTextContent(/^Thiết bị trong lớp$/);
+    expect(main().getByRole('button', { name: /^Thiết bị thông minh/ })).toHaveTextContent(/^Thiết bị thông minh$/);
     await waitFor(() => expect(called('devices_list')).toHaveLength(1));
     await act(async () =>
       answer({ devices: [{ id: '1', power: 'on' }, { id: '2', power: 'off' }] }),
@@ -226,7 +226,7 @@ describe('student (AC7)', () => {
     await signedIn({ kind: 'student' });
     for (const name of ['ThingBlock', 'Thing Notebook', 'Thing Remote']) expect(card(name)).toBeEnabled();
     expect(screen.queryByRole('navigation', { name: 'Thiết bị' })).toBeNull();
-    expect(screen.queryByText('Thiết bị trong lớp')).toBeNull();
+    expect(screen.queryByText('Thiết bị thông minh')).toBeNull();
     expect(called('devices_list')).toHaveLength(0);
   });
 });
@@ -237,8 +237,8 @@ describe('no network, session ended (AC8)', () => {
     expect(screen.getByText('Chưa có mạng')).toBeInTheDocument();
     expect(card('Thing Notebook')).toBeDisabled();
     expect(side().getByRole('button', { name: 'Thing Notebook' })).toBeDisabled();
-    expect(card('Thiết bị trong lớp')).toBeDisabled();
-    expect(side().getByRole('button', { name: 'Thiết bị trong lớp' })).toBeDisabled();
+    expect(card('Thiết bị thông minh')).toBeDisabled();
+    expect(side().getByRole('button', { name: 'Thiết bị thông minh' })).toBeDisabled();
     await userEvent.click(card('ThingBlock'));
     expect(called('open_editor')).toHaveLength(1);
     await userEvent.click(card('Thing Remote'));

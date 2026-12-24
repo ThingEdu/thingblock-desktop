@@ -15,7 +15,7 @@ const vi = {
   'product.remote.line': 'Điều khiển robot, xe.',
   'home.hero.eyebrow': 'Giáo dục STEM',
   'home.hero.title': 'Học bằng cách làm.',
-  'band.title': 'Thiết bị trong lớp',
+  'band.title': 'Thiết bị thông minh',
   'band.intro': 'Đèn, công tắc, bộ điều khiển trung tâm',
   'band.count': '{n} thiết bị · {on} đang bật',
   'band.countOne': '{n} thiết bị · {on} đang bật',
@@ -165,11 +165,10 @@ const vi = {
   'devices.state.sending': 'Đang gửi…',
   'devices.state.noAnswer': 'Không phản hồi',
   'devices.send.retry': 'Thử lại',
-  'devices.overview.title': 'Trong lớp',
   'devices.overview.groups': 'Nhóm',
   'devices.overview.on': 'Đang bật',
   'devices.overview.off': 'Đang tắt',
-  'devices.location': 'Lớp học',
+  'devices.location': 'Địa điểm',
 } as const;
 
 export type Key = keyof typeof vi;
@@ -186,7 +185,7 @@ const en: Record<Key, string> = {
   'product.remote.line': 'Drive robots and cars.',
   'home.hero.eyebrow': 'STEM education',
   'home.hero.title': 'Learn by making.',
-  'band.title': 'Class devices',
+  'band.title': 'Smart devices',
   'band.intro': 'Lights, switches, central controller',
   'band.count': '{n} devices · {on} on',
   'band.countOne': '{n} device · {on} on',
@@ -336,11 +335,10 @@ const en: Record<Key, string> = {
   'devices.state.sending': 'Sending…',
   'devices.state.noAnswer': 'No response',
   'devices.send.retry': 'Retry',
-  'devices.overview.title': 'In this class',
   'devices.overview.groups': 'Groups',
   'devices.overview.on': 'On',
   'devices.overview.off': 'Off',
-  'devices.location': 'Classroom',
+  'devices.location': 'Location',
 };
 
 export const TABLES: Record<Lang, Record<Key, string>> = { vi, en };

@@ -20,7 +20,7 @@ describe('product card and devices strip', () => {
     render(
       <>
         <ProductCard art="a.webp" tone="blue" name="ThingBlock" line="Kéo thả." />
-        <DeviceBand title="Thiết bị trong lớp" />
+        <DeviceBand title="Thiết bị thông minh" />
       </>,
     );
     expect(screen.queryByRole('button')).toBeNull();

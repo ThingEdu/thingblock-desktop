@@ -17,7 +17,7 @@ const adult = { state: 'signed_in', kind: 'adult', displayName: 'Cô Lan', remem
 
 /** The sidebar item; the home strip has the same name. */
 const sideItem = async () =>
-  within(await screen.findByRole('complementary')).findByRole('button', { name: 'Thiết bị trong lớp' });
+  within(await screen.findByRole('complementary')).findByRole('button', { name: 'Thiết bị thông minh' });
 const openDevices = async () => userEvent.click(await sideItem());
 const atHome = () => screen.getByRole('heading', { name: 'Sản phẩm' });
 
@@ -28,13 +28,13 @@ describe('class devices in the frame', () => {
     handlers.set('identity_state', () => adult);
     render(<App />);
     await screen.findByRole('complementary');
-    expect(screen.queryByText('Thiết bị trong lớp')).toBeNull();
+    expect(screen.queryByText('Thiết bị thông minh')).toBeNull();
     devices = true;
     await act(async () => emit('devices://changed', ready));
     expect(await sideItem()).toBeInTheDocument();
     devices = false;
     await act(async () => emit('devices://changed', { ...ready, state: 'stopped' }));
-    expect(screen.queryByText('Thiết bị trong lớp')).toBeNull();
+    expect(screen.queryByText('Thiết bị thông minh')).toBeNull();
   });
 
   const listed = async (devices: unknown[] | (() => unknown)) => {
@@ -52,7 +52,7 @@ describe('class devices in the frame', () => {
 
   it('AC4: title, chips from the groups, kinds with their counts, a footer per card', async () => {
     await listed([sensor, lamp, plug, gang]);
-    expect(await screen.findByRole('heading', { level: 1, name: 'Thiết bị trong lớp' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Thiết bị thông minh' })).toBeInTheDocument();
     expect(screen.getByText('Đèn, công tắc, cảm biến dùng trong bài học')).toBeInTheDocument();
     expect(inMain().getAllByRole('radio').map((c) => c.textContent)).toEqual(['Tất cả', 'Lab', 'Góc robot', 'Chưa xếp nhóm']);
     await screen.findByRole('article', { name: 'Đèn bàn' });
@@ -151,14 +151,14 @@ describe('class devices in the frame', () => {
     await screen.findByRole('article', { name: 'Đèn bàn' });
     expect(inMain().getAllByRole('radio').map((c) => c.textContent)).toEqual(['Tất cả', 'Chưa xếp nhóm']);
     for (const gone of ['Ngoại tuyến', 'Đã kết nối', 'Bộ điều khiển trung tâm']) expect(screen.queryByText(gone)).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Lớp học/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Địa điểm/ })).toBeNull();
   });
 
   it('AC7: the location by name, not pressable, and the counts only on this screen', async () => {
     await listed(() => ({ devices: [lamp, plug, gang, sensor], location: 'Phòng STEM' }));
-    const place = await screen.findByRole('button', { name: 'Lớp học: Phòng STEM' });
+    const place = await screen.findByRole('button', { name: 'Địa điểm: Phòng STEM' });
     expect(place).toBeDisabled();
-    const counts = screen.getByRole('region', { name: 'Trong lớp' });
+    const counts = screen.getByRole('region', { name: 'Thiết bị thông minh' });
     expect(Array.from(counts.querySelectorAll('.te-metric')).map((m) => m.textContent)).toEqual([
       'Thiết bị4',
       'Nhóm2',
@@ -166,8 +166,8 @@ describe('class devices in the frame', () => {
       'Đang tắt1',
     ]);
     await userEvent.click(screen.getByRole('button', { name: 'Trang chủ' }));
-    expect(screen.queryByRole('region', { name: 'Trong lớp' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Lớp học: Phòng STEM' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Thiết bị thông minh' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Địa điểm: Phòng STEM' })).toBeInTheDocument();
   });
 
   it('reads again every 5 seconds while the screen is open, and not after leaving it', async () => {
@@ -219,7 +219,7 @@ describe('class devices in the frame', () => {
     await screen.findByRole('article', { name: 'Đèn bàn' });
     await act(async () => emit('devices://changed', { ...ready, signingIn: true }));
     expect(screen.queryByRole('article')).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Trong lớp' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Thiết bị thông minh' })).toBeNull();
     expect(screen.getByText('Đang kết nối thiết bị…')).toBeInTheDocument();
   });
 
@@ -517,7 +517,7 @@ describe('the password box on the Devices screen', () => {
     handlers.set('identity_state', () => ({ ...adult, kind: 'student' }));
     render(<App />);
     await screen.findByRole('complementary');
-    expect(screen.queryByText('Thiết bị trong lớp')).toBeNull();
+    expect(screen.queryByText('Thiết bị thông minh')).toBeNull();
   });
 
   it('an account with no location shows the empty state, not an error', async () => {

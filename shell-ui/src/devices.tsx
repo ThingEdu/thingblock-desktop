@@ -322,7 +322,7 @@ export function DevicesScreen({ devices, onBack }: { devices: ClassDevices; onBa
   );
 }
 
-/** The sidebar's "Trong lớp": counted from the list on screen, so nothing is made up. */
+/** The sidebar's counts, with no visible heading: counted from the list on screen, so nothing is made up. */
 export function ClassOverview({ rows }: { rows: DeviceRow[] }) {
   useLang();
   const cells: [Tone, number, Key][] = [
@@ -332,8 +332,7 @@ export function ClassOverview({ rows }: { rows: DeviceRow[] }) {
     ['orange', rows.filter((d) => d.power === 'off').length, 'devices.overview.off'],
   ];
   return (
-    <section className="te-overview" aria-label={t('devices.overview.title')}>
-      <h2>{t('devices.overview.title')}</h2>
+    <section className="te-overview" aria-label={t('band.title')}>
       <dl>
         {cells.map(([tone, n, name]) => (
           <div key={name} className={`te-metric te-metric-${tone}`}>
