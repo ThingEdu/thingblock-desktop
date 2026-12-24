@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { App } from '../App';
 import { setLang } from '../i18n';
-import { called, emit, handlers, listenMock } from '../test/tauriMock';
+import { called, emit, handlers, listenMock, shellAnswered } from '../test/tauriMock';
 
 // The language is module state: one test switches it.
 afterEach(() => setLang('vi'));
@@ -23,6 +23,7 @@ async function openAccount(extra: object = {}, editorOpen = false) {
   handlers.set('identity_state', () => signedIn(extra));
   handlers.set('editor_is_open', () => editorOpen);
   const view = render(<App />);
+  await shellAnswered();
   await userEvent.click(await screen.findByRole('button', { name: 'Tài khoản' }));
   await waitFor(() => expect(called('editor_is_open')).toHaveLength(1));
   return view;
@@ -69,6 +70,7 @@ describe('account screen', () => {
 
   it('follows changes the shell reports', async () => {
     render(<App />);
+    await shellAnswered();
     await waitFor(() => expect(listenMock).toHaveBeenCalledWith('identity://changed', expect.any(Function)));
     await act(async () => emit('identity://changed', signedIn({ displayName: 'Em Bi', kind: 'student' })));
     expect(screen.getByRole('button', { name: 'Tài khoản' })).toHaveTextContent('E');
@@ -131,6 +133,7 @@ describe('vocabulary', () => {
   it('the sign-in steps never say "xác minh", "kích hoạt" or "đồng bộ", and "Rogo" only names the sender', async () => {
     handlers.set('identity_login', () => ({ next: 'need_code', email: 'co.lan@example.com' }));
     render(<App />);
+    await shellAnswered();
     const seen: string[] = [];
     const grab = () => seen.push(document.body.textContent ?? '');
     grab();

@@ -7,7 +7,8 @@ export const RESTORE_POLL_MS = 1000;
 
 /** The session as the shell reports it, kept current from `identity://changed`. */
 export function useIdentity(): IdentityState {
-  const [state, setState] = useState<IdentityState>(GUEST);
+  // Until the shell has answered, a kept session is still possible: offer no sign-in yet.
+  const [state, setState] = useState<IdentityState>({ ...GUEST, restoring: true });
   useEffect(() => {
     let alive = true;
     let stop: (() => void) | undefined;
