@@ -7,7 +7,7 @@ import { useEditorOpen, useIdentity } from './account/useIdentity';
 import { ClassOverview, DevicesScreen } from './devices';
 import { GuestScreen } from './GuestScreen';
 import { HomeScreen } from './HomeScreen';
-import { onLanguageChosen, openEditor, setHomeLanguage } from './host';
+import { onHomeVisible, onLanguageChosen, openEditor, setHomeLanguage } from './host';
 import { setLang, t, useLang } from './i18n';
 import { PRODUCTS, type ProductId } from './products';
 import { RemoteScreen } from './remote';
@@ -67,6 +67,23 @@ function useCapabilities(): Capabilities {
   return caps;
 }
 
+function useHomeVisible(): boolean {
+  // The shell starts with home on screen and says when that changes.
+  const [visible, setVisible] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    let stop: (() => void) | undefined;
+    onHomeVisible((next) => alive && setVisible(next))
+      .then((unlisten) => (alive ? (stop = unlisten) : unlisten()))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+      stop?.();
+    };
+  }, []);
+  return visible;
+}
+
 export function App() {
   const lang = useLang();
   useEffect(() => {
@@ -87,6 +104,7 @@ export function App() {
 
   const identityState = useIdentity();
   const editorOpen = useEditorOpen();
+  const homeVisible = useHomeVisible();
   const caps = useCapabilities();
   const { toast, showToast } = useToast();
   const [screen, setScreen] = useState<Screen>('home');
@@ -109,7 +127,7 @@ export function App() {
   const hasDevices = signedIn && tiles.includes('devices');
   const devices = useClassDevices(
     hasDevices && (!offline || shown === 'devices'),
-    shown === 'devices' && !editorOpen,
+    shown === 'devices' && homeVisible,
   );
   const listed = hasDevices && devices.listing.kind === 'rows' ? devices.listing : null;
 

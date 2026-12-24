@@ -19,3 +19,8 @@ export function onLanguageChosen(handler: (lang: Lang) => void): Promise<Unliste
     if (event.payload === 'vi' || event.payload === 'en') handler(event.payload);
   });
 }
+
+/** Whether the home window is on screen: the shell hides it while the programming window is in front. */
+export function onHomeVisible(handler: (visible: boolean) => void): Promise<UnlistenFn> {
+  return listen<boolean>('shell://home-visible', (event) => handler(event.payload === true));
+}

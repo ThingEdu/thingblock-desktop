@@ -223,6 +223,96 @@ describe('class devices in the frame', () => {
     expect(screen.getByText('Đang kết nối thiết bị…')).toBeInTheDocument();
   });
 
+  it('F59: on screen it is read every 5 s also while the ThingBlock window is open', async () => {
+    let fail = true;
+    handlers.set('editor_is_open', () => true);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await listed(() => {
+        if (fail) throw 'not_signed_in';
+        return { devices: [lamp] };
+      });
+      await screen.findByText('Chưa kết nối được thiết bị');
+      fail = false;
+      await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+      // The error screen heals by itself.
+      expect(screen.getByRole('article', { name: 'Đèn bàn' })).toBeInTheDocument();
+      // The programming window in front, this one hidden: nothing is read.
+      await act(async () => emit('shell://home-visible', false));
+      const hidden = called('devices_list').length;
+      await act(() => vi.advanceTimersByTimeAsync(POLL_MS * 4));
+      expect(called('devices_list').length).toBe(hidden);
+      // Back on the home window, the editor still open: read at once, then every 5 s.
+      await act(async () => emit('shell://home-visible', true));
+      expect(called('devices_list').length).toBe(hidden + 1);
+      await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+      expect(called('devices_list').length).toBe(hidden + 2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['a little later', false],
+    ['after a read that fails', true],
+  ])('F60: the state that arrives %s is waited for; the switch does not jump back', async (_, fails) => {
+    // Reads since the command; `null` before it.
+    let since: number | null = null;
+    const off = { ...lamp, power: 'off', channels: [{ element: 1, label: '', power: 'off' }] };
+    handlers.set('devices_control', () => void (since = 0));
+    await listed(() => {
+      if (since === null) return { devices: [lamp] };
+      since += 1;
+      if (since === 1) {
+        if (fails) throw 'unavailable';
+        return { devices: [lamp] };
+      }
+      return { devices: [off] };
+    });
+    const toggle = await screen.findByRole('switch', { name: 'Đèn bàn' });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await act(async () => toggle.click());
+      // The list still says "on": the card keeps what was asked, and says it is on its way.
+      expect(toggle).not.toBeChecked();
+      expect(toggle).toBeDisabled();
+      expect(card('Đèn bàn')).toHaveTextContent('Đang gửi…');
+      await act(() => vi.advanceTimersByTimeAsync(3000));
+      expect(toggle).toBeEnabled();
+      expect(toggle).not.toBeChecked();
+      expect(card('Đèn bàn')).toHaveTextContent('Tắt');
+      expect(called('devices_control')).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('F60: a state that never follows is shown as read after about 5 s; nothing is sent again', async () => {
+    await listed([lamp]);
+    const toggle = await screen.findByRole('switch', { name: 'Đèn bàn' });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await act(async () => toggle.click());
+      await act(() => vi.advanceTimersByTimeAsync(4000));
+      expect(toggle).toBeDisabled();
+      await act(() => vi.advanceTimersByTimeAsync(1500));
+      expect(toggle).toBeEnabled();
+      expect(toggle).toBeChecked();
+      expect(card('Đèn bàn')).toHaveTextContent('Bật');
+      expect(called('devices_control')).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('F62: curtain, air conditioner and TV are "Khác"; fan, sensor and button keep their names', async () => {
+    const of = (kind: string) => ({ ...sensor, id: kind, name: kind, kind });
+    await listed(['curtain', 'ac', 'tv', 'fan', 'button', 'sensor'].map(of));
+    await screen.findByRole('article', { name: 'curtain' });
+    for (const [kind, name] of Object.entries({ curtain: 'Khác', ac: 'Khác', tv: 'Khác', fan: 'Quạt', button: 'Nút bấm', sensor: 'Cảm biến' }))
+      expect(card(kind)).toHaveTextContent(`Chưa xếp nhóm${name}`);
+  });
+
   it('"Làm mới" reads the state and the list again, and the sidebar goes home', async () => {
     await listed([lamp]);
     await screen.findByRole('article', { name: 'Đèn bàn' });

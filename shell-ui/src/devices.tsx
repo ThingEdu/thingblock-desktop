@@ -22,10 +22,7 @@ const KINDS: Record<string, { icon: IconName; tone: Tone; name: Key }> = {
   light: { icon: 'bulb', tone: 'orange', name: 'devices.kind.light' },
   switch: { icon: 'plug', tone: 'teal', name: 'devices.kind.switch' },
   plug: { icon: 'plug', tone: 'teal', name: 'devices.kind.plug' },
-  curtain: { icon: 'hub', tone: 'blue', name: 'devices.kind.curtain' },
-  ac: { icon: 'hub', tone: 'blue', name: 'devices.kind.ac' },
   fan: { icon: 'hub', tone: 'blue', name: 'devices.kind.fan' },
-  tv: { icon: 'hub', tone: 'blue', name: 'devices.kind.tv' },
   button: { icon: 'hub', tone: 'blue', name: 'devices.kind.button' },
   sensor: { icon: 'hub', tone: 'blue', name: 'devices.kind.sensor' },
 };
