@@ -657,6 +657,24 @@ mod tests {
         assert_eq!(sign_in_result(&json!({"ok": false})), Err("unavailable"));
     }
 
+    #[test]
+    fn an_intent_is_the_shape_the_editor_reads() {
+        let target = DeviceTarget::from(DeviceIntent {
+            id: "at20".into(),
+            element: Some(2),
+        });
+        assert_eq!(
+            serde_json::to_value(&target).unwrap(),
+            serde_json::json!({"kind": "device", "id": "at20", "element": 2})
+        );
+        // For the editor's own contract test (`SHELL_CONTRACT_DIR`).
+        if let Some(dir) = std::env::var_os("SHELL_CONTRACT_DIR") {
+            std::fs::create_dir_all(&dir).unwrap();
+            let file = Path::new(&dir).join("intent-device.json");
+            std::fs::write(file, serde_json::to_vec_pretty(&target).unwrap()).unwrap();
+        }
+    }
+
     use super::needs_sign_out_idle;
 
     #[test]
