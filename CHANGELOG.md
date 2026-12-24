@@ -36,7 +36,7 @@ yet). macOS arm64.
   phản hồi" and the switch goes back, also when the list already shows what was asked. A device the
   service reports offline says "Ngoại tuyến" and cannot be switched.
 - A switch's unnamed channels read "Nút 1" to "Nút 4", not their internal numbers.
-- Needs the device service of `components.lock.json` (ThingEdges, commit `473a491`).
+- Needs the device service of `components.lock.json` (ThingEdges, commit `f84d704`).
 
 Second trial features (T-444, draft PR, not merged, no bundle built yet). macOS arm64.
 

@@ -269,6 +269,26 @@ pub fn format_event(event: &Event) -> String {
     }
 }
 
+/// The one line of the service's stderr that is kept: how a command was acknowledged
+/// (`control ack status=N detail=N`; 2 = handed over, 3 = the device confirmed). Two numbers,
+/// nothing else of the line.
+pub fn format_ack(line: &str) -> Option<String> {
+    let rest = line.split_once("control ack status=")?.1;
+    let mut words = rest.split_whitespace();
+    let number = |word: &str| word.parse::<i64>().ok();
+    let status = number(words.next()?)?;
+    let detail = number(words.next()?.strip_prefix("detail=")?)?;
+    Some(format!("< control ack status={status} detail={detail}"))
+}
+
+pub fn stderr_line(line: &str) {
+    if SINK.get().is_some() {
+        if let Some(ack) = format_ack(line) {
+            write(&ack);
+        }
+    }
+}
+
 pub fn event(event: &Event) {
     if SINK.get().is_some() {
         write(&format_event(event));
@@ -292,6 +312,25 @@ mod tests {
     fn assert_clean(text: &str) {
         for secret in SECRETS {
             assert!(!text.contains(secret), "{secret} leaked: {text}");
+        }
+    }
+
+    #[test]
+    fn of_the_services_stderr_only_the_two_numbers_of_an_ack_are_kept() {
+        assert_eq!(
+            format_ack("[probe 14:02:11] control ack status=3 detail=0").as_deref(),
+            Some("< control ack status=3 detail=0")
+        );
+        assert_eq!(
+            format_ack("control ack status=2 detail=-1 id=secret").as_deref(),
+            Some("< control ack status=2 detail=-1")
+        );
+        for other in [
+            "control ack status=abc detail=0",
+            "control ack status=3",
+            "DEVICE id=secret name=Den",
+        ] {
+            assert_eq!(format_ack(other), None, "{other}");
         }
     }
 
