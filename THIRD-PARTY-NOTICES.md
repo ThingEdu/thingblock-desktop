@@ -25,6 +25,14 @@ Owner: Google LLC. Licence: Apache License 2.0 (text below). Shipped unchanged.
 
 Other bundled components keep their own licences (see their folders under `Resources/`).
 
+## Thing Remote protocol and control loop (from ThingEdu's thingbot-remote)
+
+Owner: the ThingEdu team. `shell-ui/src/remote/protocol.ts`, `loop.ts` and the two-wheel mix in
+`drive.ts` are ported (rewritten and reduced to driving two wheels) from the protocol core of
+`ThingEdu/thingbot-remote`, commit `fc28e8e`, a repository that is not public. The product owner
+approved publishing this part here under AGPL-3.0-only (24/12/2026). The Bluetooth service and
+characteristic UUIDs and the packet format are also public in `thingblock-editor`.
+
 ## Material Icons (the icons of the desktop screens)
 
 Owner: Google LLC. Licence: Apache License 2.0 (text below). The path data of the "filled" set is

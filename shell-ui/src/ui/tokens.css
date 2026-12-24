@@ -18,6 +18,8 @@
   --te-violet: #8b5cf6;
   --te-danger: #e85353;
   --te-error: #d92d45;
+  /* The stop button of Thing Remote. */
+  --te-stop: #b3261e;
   --te-error-container: #fde8ea;
   --te-on-error-container: #8a1c2b;
   --te-surface-variant: #f0f3f8;

@@ -9,13 +9,32 @@ preview installer can contain work that no `main`/`master` has yet.
 
 ## Unreleased
 
+## 0.9.0-preview-20261224
+
+Desktop only, macOS arm64 trial build for the team, not published and not yet checked by QA. Editor
+and link are the commits pinned in `components.lock.json` (no device blocks, no cloud save yet).
+
+- The account service is asked for before a refresh token is sent: an outage or a quit while
+  connecting no longer costs the kept sign-in. No sign-in box before the shell has answered.
+- Devices: called "smart devices"; the list keeps reading with the programming window open and waits
+  for a switch to follow; the account is checked again before every command send.
+
+Desktop only (T-439, draft PR, not merged).
+
+- Thing Remote drives a ThingBot over Bluetooth (through the bundled thingblock-link): find,
+  connect, drive with the arrows, WASD or the on-screen buttons, speed 20-100% (starts at 40%),
+  wheel setup. The robot is stopped on release, loss of focus, any box or menu, leaving the
+  screen, sign-out and quit. It needs the Live mode firmware. The firmware does not stop the motors
+  by itself when the connection is lost (thingblock-editor#76).
+- Source: the protocol and control loop come from ThingEdu's thingbot-remote (commit fc28e8e).
+
 Desktop only (T-434, draft PR, not merged).
 
 - Signing in is required before any product is used; a kept session still works without a network.
   The shell refuses to open the programming window otherwise.
 - New light look: front page introducing ThingBlock, Thing Notebook, Thing Remote and the class
   devices; after sign-in a sidebar, a clock bar, a home screen and the account screen.
-- Thing Remote has its place; the driving screen is not built yet.
+- Thing Remote has its place (the driving screen is T-439).
 
 ## 0.9.0-preview-20261223
 

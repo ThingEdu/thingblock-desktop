@@ -26,6 +26,6 @@ export {
   useEscape,
 } from './layout';
 export { Card, IconBox, ListCard, Row, SectionHeader, SettingCard, StatusDot, type Tone } from './list';
-export { Dialog, Toast, TOAST_MS, useToast, type DialogAction, type ToastMessage } from './overlay';
+export { Dialog, DIALOG_OPEN_EVENT, Toast, TOAST_MS, useToast, type DialogAction, type ToastMessage } from './overlay';
 export { EmptyState, NetworkBanner, Skeleton, SkeletonList } from './states';
 export { usePress, type Press } from './usePress';

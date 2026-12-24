@@ -26,6 +26,9 @@ export interface DialogProps {
   children?: ReactNode;
 }
 
+/** Fired on the window when a box opens: whatever is being held down no longer counts. */
+export const DIALOG_OPEN_EVENT = 'te:dialog-open';
+
 const FOCUSABLE =
   'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 
@@ -57,6 +60,7 @@ function DialogBox({ title, actions, onClose, busy, children }: Omit<DialogProps
   const [before] = useState(() => document.activeElement as HTMLElement | null);
 
   useEffect(() => {
+    window.dispatchEvent(new Event(DIALOG_OPEN_EVENT));
     const node = layer.current!;
     const hidden = Array.from(document.body.children).filter(
       (el) => el !== node && !el.hasAttribute('data-te-toast') && !el.hasAttribute('inert'),

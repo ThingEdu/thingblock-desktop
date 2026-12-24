@@ -173,12 +173,12 @@ describe('the frame after sign-in (AC5)', () => {
     expect(called('notebook_open')).toHaveLength(0);
   });
 
-  it('Thing Remote leads to a placeholder with a way out', async () => {
+  it('Thing Remote leads to the robot picker, with a way out', async () => {
     await signedIn();
     await userEvent.click(card('Thing Remote'));
     expect(screen.getByRole('heading', { level: 1, name: 'Thing Remote' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Sắp có' })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Quay lại' }));
+    expect(screen.getByRole('heading', { name: 'Chọn robot để lái' })).toBeInTheDocument();
+    await userEvent.click(side().getByRole('button', { name: 'Trang chủ' }));
     await userEvent.click(side().getByRole('button', { name: 'Thing Remote' }));
     await userEvent.keyboard('{Escape}');
     expect(card('ThingBlock')).toBeInTheDocument();

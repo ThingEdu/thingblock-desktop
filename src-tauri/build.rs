@@ -29,6 +29,7 @@ const COMMANDS: &[&str] = &[
     "pick_open_path",
     "pick_save_path",
     "read_project_file",
+    "remote_stopped",
     "set_window_title",
     "show_home_window",
     "write_project_file",
