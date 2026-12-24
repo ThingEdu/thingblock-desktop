@@ -833,29 +833,35 @@ impl Identity {
             let elapsed_ms = (now_ms() - first).max(0) as u64;
             unit.mul_f64(elapsed_ms as f64 / 1000.0)
         });
-        let mark = resume_first.unwrap_or_else(now_ms);
-        // The mark is written BEFORE the first request leaves, so a restart in the middle can
-        // tell whether a re-send is still allowed.
         let superseded = || self.shared.generation.load(Ordering::SeqCst) != generation;
-        if superseded() {
-            return;
-        }
-        if let (true, Some(sub), None) = (remembered, sub.as_ref(), resume_first) {
-            let marked = StoredSession {
-                refresh: token.expose().to_string(),
-                window_sec,
-                first_send_ms: Some(mark),
-            };
-            self.store_save(sub, &marked).await;
-            // Signed out between the check above and the write: take back what was just written.
-            if superseded() && self.shared.session.lock().await.profile.is_none() {
-                self.forget_stored().await;
+        // Before the token is marked as sent: is the service there at all? A front door answering
+        // for a service that is down, or a quit while still connecting, must not leave a mark that
+        // costs the session. A refresh already marked is a re-send and follows the schedule.
+        let outcome = if resume_first.is_none() && !api.reachable().await {
+            refresh::Outcome::NotRotated(ApiFailure::Network)
+        } else {
+            let mark = resume_first.unwrap_or_else(now_ms);
+            // The mark is written BEFORE the first request leaves, so a restart in the middle can
+            // tell whether a re-send is still allowed.
+            if superseded() {
                 return;
             }
-        }
-        let schedule = refresh::Schedule { unit, window_sec };
-        let outcome =
-            refresh::run(schedule, resume, superseded, || api.refresh(token.expose())).await;
+            if let (true, Some(sub), None) = (remembered, sub.as_ref(), resume_first) {
+                let marked = StoredSession {
+                    refresh: token.expose().to_string(),
+                    window_sec,
+                    first_send_ms: Some(mark),
+                };
+                self.store_save(sub, &marked).await;
+                // Signed out between the check above and the write: take back what was just written.
+                if superseded() && self.shared.session.lock().await.profile.is_none() {
+                    self.forget_stored().await;
+                    return;
+                }
+            }
+            let schedule = refresh::Schedule { unit, window_sec };
+            refresh::run(schedule, resume, superseded, || api.refresh(token.expose())).await
+        };
 
         let mut session = self.shared.session.lock().await;
         if session.generation != generation {

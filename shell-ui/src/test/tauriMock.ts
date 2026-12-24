@@ -1,3 +1,4 @@
+import { act } from '@testing-library/react';
 import { vi } from 'vitest';
 
 type Handler = (args: Record<string, unknown>) => unknown;
@@ -40,3 +41,6 @@ export function reset() {
 }
 
 export const called = (cmd: string) => calls.filter((c) => c.cmd === cmd);
+
+/** Let the shell's first answers arrive: until then the screen does not know whether anyone is signed in. */
+export const shellAnswered = () => act(async () => {});

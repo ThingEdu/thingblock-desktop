@@ -4,13 +4,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../App';
 import { setLang } from '../i18n';
-import { called, handlers } from '../test/tauriMock';
+import { called, handlers, shellAnswered } from '../test/tauriMock';
 
 type User = ReturnType<typeof userEvent.setup>;
 
 async function openLogin(): Promise<User> {
   const user = userEvent.setup(vi.isFakeTimers() ? { advanceTimers: vi.advanceTimersByTime.bind(vi) } : {});
   render(<App />);
+  await shellAnswered();
   return user;
 }
 
