@@ -23,7 +23,7 @@ done
 case "$PROFILE" in test|release) ;; *) echo "usage: $0 --profile test|release" >&2; exit 2 ;; esac
 
 DESKTOP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DIST="${DEVICE_SERVICE_DIST:-/Volumes/ExternalSSD/DevData/tmp/thingedges/device-service-dist}"
+DIST="${DEVICE_SERVICE_DIST:-/Volumes/ExternalSSD/DevData/tmp/thingedu/t-446/out-1b}"
 LOCK="$DESKTOP_DIR/components.lock.json"
 OUT="$DESKTOP_DIR/src-tauri/resources/device-service"
 SRC_DIR="$DIST/$([ "$PROFILE" = release ] && echo production || echo test)"

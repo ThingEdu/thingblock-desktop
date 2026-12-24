@@ -22,7 +22,7 @@ yet). macOS arm64.
 - "No location could be opened" is no longer shown as "no devices", and an empty location points at
   one that has some.
 - The central controller and devices of unknown kinds are listed, without a switch.
-- Needs the device service of `components.lock.json` (ThingEdges, commit `5cb9abb`).
+- Needs the device service of `components.lock.json` (ThingEdges, commit `b2bbdfa`).
 
 Second trial features (T-444, draft PR, not merged, no bundle built yet). macOS arm64.
 

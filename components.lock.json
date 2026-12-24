@@ -12,15 +12,15 @@
   },
   "deviceService": {
     "source": "ThingEdges device service T-446 (locations, gateway/other), macOS arm64 (ThingEdges-Desktop, local branch steam/t-446-locations-and-kinds)",
-    "sourceCommit": "5cb9abb",
-    "filesSha256": "186b663d4c567644e97711aad5bf8f31207e3408bef683fdbed6d401533ec720",
+    "sourceCommit": "b2bbdfa",
+    "filesSha256": "02d627e46e90f01facbc8e2b219c906ae675943a9b758226bcb19d488eef9790",
     "profiles": {
       "test": {
-        "zipSha256": "aa1f4c876b2ec6b247dfedaa09056a7a3d4ca2d3c9f3b5db6baec6b26e87700d",
+        "zipSha256": "c27fa9a63e5b243d742867b8d31504d344c11f6411ddd9630c79de8465e1f360",
         "pair": "test"
       },
       "release": {
-        "zipSha256": "206176d8cb592414cc89c7f33f334da77e05beb36ec2ac1644649d6fd9f6a2d1",
+        "zipSha256": "54f2b058287906bc4943b50d520f87c7ecf0bedd9868741eeeef0889ee64dc21",
         "pair": "release"
       }
     }
