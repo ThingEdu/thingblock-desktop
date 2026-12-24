@@ -150,6 +150,9 @@ fn editor_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window(EDITOR)
 }
 
+/// Event the home window listens to: whether it is on screen (it reads nothing while it is not).
+pub const HOME_VISIBLE_EVENT: &str = "shell://home-visible";
+
 /// Tell the home window whether the editor window exists.
 pub fn announce_editor_open(app: &AppHandle, open: bool) {
     let _ = app.emit_to(HOME, EDITOR_OPEN_EVENT, open);
@@ -175,6 +178,7 @@ pub fn show_home(app: &AppHandle) {
         let _ = home.unminimize();
         let _ = home.set_focus();
     }
+    let _ = app.emit_to(HOME, HOME_VISIBLE_EVENT, true);
 }
 
 /// Bring the window the user is most likely looking for to the front: the editor when it is open,
@@ -214,6 +218,7 @@ pub async fn open_editor(app: AppHandle) -> Result<(), String> {
     if let Some(home) = app.get_webview_window(HOME) {
         let _ = home.hide();
     }
+    let _ = app.emit_to(HOME, HOME_VISIBLE_EVENT, false);
     announce_editor_open(&app, true);
     Ok(())
 }
@@ -529,6 +534,21 @@ mod tests {
         let ask = body.find("may_open_editor(").expect("asks the session");
         let create = body.find("create_editor(").unwrap();
         assert!(ask < create);
+    }
+
+    // No window exists in a unit test: F59, the home page learns when it is hidden and shown.
+    #[test]
+    fn the_home_window_is_told_when_it_leaves_and_returns_to_the_screen() {
+        let source = include_str!("windows.rs");
+        let after = |start: &str, end: &str| {
+            let body = source.split(start).nth(1).unwrap();
+            body[..body.find(end).unwrap()].to_string()
+        };
+        assert!(after("pub fn show_home(app", "\n}\n").contains("HOME_VISIBLE_EVENT, true"));
+        let open = after("pub async fn open_editor", "\n}\n");
+        assert!(
+            open.find("home.hide()").unwrap() < open.find("HOME_VISIBLE_EVENT, false").unwrap()
+        );
     }
 
     #[test]

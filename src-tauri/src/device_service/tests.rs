@@ -83,6 +83,11 @@ class H(http.server.BaseHTTPRequestHandler):
         POSTS["n"] += 1
         if not state["signed"]:
             return self.reply(503, {"error": "not signed in"})
+        if mode == "control_401_switch" and POSTS["n"] == 1:
+            # Somebody else is signed in while this command is on its way.
+            with open(os.path.join(data_dir, "..", "account-marker"), "w") as f:
+                f.write("tu_b")
+            state["tokens"] = set()
         if mode == "control_401_always" or (mode == "control_401" and POSTS["n"] == 1):
             state["tokens"] = set()
         if token not in state["tokens"]:
@@ -1414,6 +1419,39 @@ async fn each_refusal_of_a_command_has_its_own_stable_code() {
         assert_eq!(posts(&f.config).len(), 1, "{mode} is not sent again");
         f.service.stop().await;
     }
+}
+
+#[tokio::test]
+async fn a_command_is_not_sent_again_once_the_account_has_changed() {
+    let f = signed_in_fixture("control_401_switch", fast()).await;
+    assert_eq!(
+        commands::control_for_shell(&f.service, &adult("tu_a"), "l1", None, false).await,
+        Err("not_signed_in")
+    );
+    assert_eq!(f.service.account_marker().as_deref(), Some("tu_b"));
+    assert_eq!(posts(&f.config).len(), 1, "not sent with B's token");
+    f.service.stop().await;
+}
+
+#[tokio::test]
+async fn a_command_is_not_sent_again_once_the_shell_has_signed_out() {
+    let f = signed_in_fixture("control_401", fast()).await;
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    // Signed in when pressed and before the first send; gone when the retry is about to go.
+    let current = || {
+        let n = asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut shell = adult("tu_a");
+        if n >= 2 {
+            shell.state = crate::identity::Phase::Guest;
+        }
+        std::future::ready(shell)
+    };
+    assert_eq!(
+        commands::control_for(&f.service, current, "l1", None, false).await,
+        Err("not_signed_in")
+    );
+    assert_eq!(posts(&f.config).len(), 1);
+    f.service.stop().await;
 }
 
 #[tokio::test]

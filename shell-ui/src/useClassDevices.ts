@@ -6,6 +6,10 @@ import { identity, onDevicesChanged, type DeviceRow, type DevicesState, type Pow
 export const POLL_MS = 5000;
 /** Background reads that may fail in a row before the list is given up. */
 export const MISSES = 3;
+/** After a command: how often the list is read until it shows what was asked, and for how long. */
+export const CONFIRM_EVERY_MS = 1000;
+export const CONFIRM_FOR_MS = 5000;
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export type Listing =
   | { kind: 'loading' }
@@ -69,7 +73,9 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
   // applied. `session` changes whenever what was read so far stops being this person's.
   const order = useRef({ sent: 0, shown: 0, session: 0, misses: 0 });
 
-  const read = useCallback(async () => {
+  // Answers the devices it put on screen; `undefined` when this read changed nothing. A `quiet`
+  // read (waiting for a command to show) does not count towards giving the list up.
+  const read = useCallback(async (quiet = false): Promise<DeviceRow[] | undefined> => {
     const o = order.current;
     const seq = ++o.sent;
     const session = o.session;
@@ -87,8 +93,9 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
         );
         return kept.length === Object.keys(all).length ? all : Object.fromEntries(kept);
       });
+      return list.devices;
     } catch (error) {
-      if (stale()) return;
+      if (stale() || (quiet && String(error) === 'unavailable')) return;
       o.shown = seq;
       const code = String(error);
       o.misses += 1;
@@ -141,9 +148,18 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
         setSends(({ [key]: _, ...rest }) => rest);
       try {
         await identity.devicesControl(id, element, on);
-        // The switch waits for the list to say how it went.
-        await read();
-        if (same()) done();
+        // Accepted only means "handed over": the state can arrive later. The switch stays where
+        // it was put until the list agrees, or for so long; the command is not sent again.
+        const until = Date.now() + CONFIRM_FOR_MS;
+        for (;;) {
+          const rows = await Promise.race([read(true), wait(until - Date.now()).then(() => undefined)]);
+          if (!same()) return;
+          if (rows && stateOf(rows, key) === (on ? 'on' : 'off')) break;
+          if (Date.now() >= until) break;
+          await wait(Math.min(CONFIRM_EVERY_MS, until - Date.now()));
+          if (!same()) return;
+        }
+        done();
       } catch {
         if (!same()) return;
         setSends((all) => ({ ...all, [key]: { status: 'failed', on } }));

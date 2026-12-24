@@ -1548,15 +1548,6 @@ button.te-setting {
   padding-top: 14px;
 }
 
-.te-overview h2 {
-  margin: 0;
-  padding: 0 0 6px 10px;
-  color: var(--te-muted);
-  font-size: var(--te-fs-micro);
-  font-weight: 600;
-  text-transform: uppercase;
-}
-
 .te-overview dl {
   display: grid;
   grid-template-columns: 1fr 1fr;

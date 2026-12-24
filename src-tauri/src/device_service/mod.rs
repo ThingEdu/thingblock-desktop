@@ -346,6 +346,8 @@ pub enum ControlError {
     NotFound,
     /// Anything else, the local port not answering included.
     Unavailable,
+    /// The person who pressed may no longer use these devices; carries the screen's code.
+    NotAllowed(&'static str),
 }
 
 impl ControlError {
@@ -358,6 +360,7 @@ impl ControlError {
             ControlError::NoAnswer => "no_answer",
             ControlError::NotFound => "not_found",
             ControlError::Unavailable => "unavailable",
+            ControlError::NotAllowed(code) => code,
         }
     }
 }
@@ -823,14 +826,33 @@ impl DeviceService {
             .map(str::to_string)
     }
 
-    /// Switch a device on or off: every channel, or only `element`. A refused token is replaced
-    /// once and the command sent again (a 401 means it was not carried out).
+    /// [`Self::control_power_if`] with nobody to ask (tests).
+    #[cfg(test)]
     pub async fn control_power(
         &self,
         id: &str,
         element: Option<i64>,
         on: bool,
     ) -> Result<(), ControlError> {
+        self.control_power_if(id, element, on, || std::future::ready(Ok(())))
+            .await
+    }
+
+    /// Switch a device on or off: every channel, or only `element`. A refused token is replaced
+    /// once and the command sent again (a 401 means it was not carried out). `may_send` is asked
+    /// right before EVERY send, with the token already in hand: getting one takes time, and the
+    /// account may have changed meanwhile.
+    pub async fn control_power_if<F, Fut>(
+        &self,
+        id: &str,
+        element: Option<i64>,
+        on: bool,
+        may_send: F,
+    ) -> Result<(), ControlError>
+    where
+        F: Fn() -> Fut,
+        Fut: std::future::Future<Output = Result<(), &'static str>>,
+    {
         if self.state().state != "ready" {
             return Err(ControlError::Bridge(BridgeError::NotReady));
         }
@@ -853,6 +875,7 @@ impl DeviceService {
             url.path_segments_mut()
                 .expect("an http URL has a path")
                 .extend(["v1", "devices", id, "control"]);
+            may_send().await.map_err(ControlError::NotAllowed)?;
             // No error text is logged: it would carry the URL and with it the device id.
             let reply = self
                 .inner

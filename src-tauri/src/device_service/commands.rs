@@ -284,8 +284,14 @@ pub async fn devices_control(
     element: Option<i64>,
     on: bool,
 ) -> Result<(), &'static str> {
-    let shell = identity.identity.state().await;
-    control_for_shell(&state.service, &shell, &id, element, on).await
+    control_for(
+        &state.service,
+        || identity.identity.state(),
+        &id,
+        element,
+        on,
+    )
+    .await
 }
 
 /// The devices belong to the adult the service is signed in as: never a guest, a student or
@@ -316,7 +322,42 @@ pub async fn list_for_shell(
     Ok(DeviceList { devices, location })
 }
 
-/// The command, under the same checks before and after as the list.
+/// The command, under the same checks as the list: before, after, and again right before each
+/// send, where the account must also still be the one that pressed. `current` reads the shell's
+/// session as it is at that moment.
+pub async fn control_for<F, Fut>(
+    service: &DeviceService,
+    current: F,
+    id: &str,
+    element: Option<i64>,
+    on: bool,
+) -> Result<(), &'static str>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = crate::identity::PublicState>,
+{
+    let pressed = current().await;
+    allowed(service, &pressed)?;
+    let result = service
+        .control_power_if(id, element, on, || {
+            let shell = current();
+            let sub = pressed.sub.clone();
+            async move {
+                let shell = shell.await;
+                allowed(service, &shell)?;
+                if shell.sub != sub {
+                    return Err("not_signed_in");
+                }
+                Ok(())
+            }
+        })
+        .await;
+    allowed(service, &current().await)?;
+    result.map_err(|e| e.code())
+}
+
+/// [`control_for`] for a session that does not change while it runs (tests).
+#[cfg(test)]
 pub async fn control_for_shell(
     service: &DeviceService,
     shell: &crate::identity::PublicState,
@@ -324,10 +365,14 @@ pub async fn control_for_shell(
     element: Option<i64>,
     on: bool,
 ) -> Result<(), &'static str> {
-    allowed(service, shell)?;
-    let result = service.control_power(id, element, on).await;
-    allowed(service, shell)?;
-    result.map_err(|e| e.code())
+    control_for(
+        service,
+        || std::future::ready(shell.clone()),
+        id,
+        element,
+        on,
+    )
+    .await
 }
 
 /// The service's answer to `sign_in` as the Devices screen needs it: `Ok`, or a stable code.
