@@ -67,6 +67,7 @@ describe('the detail panel', () => {
     const shown = await openPanel('Đèn AT20');
     await userEvent.click(within(shown).getByRole('switch', { name: 'Đèn AT20' }));
     expect(shown).toHaveTextContent('Thiết bị không phản hồi');
+    expect(within(shown).getAllByRole('button', { name: 'Thử lại' })).toHaveLength(1);
     expect(within(shown).getByRole('switch', { name: 'Đèn AT20' })).toBeChecked();
     await userEvent.click(within(shown).getAllByRole('button', { name: 'Thử lại' })[0]);
     expect(called('devices_control')).toHaveLength(2);

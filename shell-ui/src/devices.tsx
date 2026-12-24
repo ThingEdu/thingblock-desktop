@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { AddDevice } from './addDevice';
 import { DevicePanel } from './devicePanel';
 import { EditBox, type Ask } from './deviceEdit';
 import { identity, type DeviceRow, type LocationRow, type Power } from './account/identity';
@@ -8,7 +9,6 @@ import {
   Button,
   ChipGroup,
   Dialog,
-  EmptyState,
   Icon,
   IconBox,
   Menu,
@@ -96,6 +96,15 @@ function LocationPicker({ places, onChoose }: { places: Places; onChoose: (to: L
   );
 }
 
+export function AddButton({ onPress }: { onPress: () => void }) {
+  return (
+    <button type="button" className="te-add" onClick={onPress}>
+      <Icon name="add" size={18} />
+      {t('add.button')}
+    </button>
+  );
+}
+
 /**
  * Nothing to show in this list: not opened, empty here with devices (or an unknown number of them)
  * elsewhere, or really empty.
@@ -104,8 +113,10 @@ function NoDevices({
   places,
   onRetry,
   onChoose,
+  onAdd,
 }: {
   places: Places;
+  onAdd: () => void;
   onRetry: () => void;
   onChoose: (to: LocationRow) => void;
 }) {
@@ -126,7 +137,17 @@ function NoDevices({
   const other = places.locations
     .filter((l) => l.id !== places.locationId && l.deviceCount !== 0)
     .sort((a, b) => count(b) - count(a))[0];
-  if (!other) return <EmptyState icon="devices" title={t('devices.empty.title')} hint={t('devices.empty.hint')} />;
+  if (!other) {
+    return (
+      <div className="te-empty">
+        <span className="te-empty-icon">
+          <Icon name="devices" size={30} />
+        </span>
+        <h2>{t('devices.empty.title')}</h2>
+        <AddButton onPress={onAdd} />
+      </div>
+    );
+  }
   const known = count(other) > 0;
   const heading = known
     ? t(count(other) === 1 ? 'devices.location.elsewhereOne' : 'devices.location.elsewhere', {
@@ -232,7 +253,8 @@ function DeviceCard({
   onOpen,
   onAsk,
   onProgram,
-}: { device: DeviceRow } & CardActions &
+  fresh,
+}: { device: DeviceRow; fresh: boolean } & CardActions &
   Pick<ClassDevices, 'sends'> & {
     onSend: ClassDevices['send'];
   }) {
@@ -246,7 +268,7 @@ function DeviceCard({
   const onlySend = sends[sendKey(device.id, only)];
   const press = (element: number | null) => (on: boolean) => void onSend(device.id, element, on);
   return (
-    <article className={`te-card te-dev${many ? ' te-dev-multi' : ''}`} aria-label={device.name}>
+    <article className={`te-card te-dev${many ? ' te-dev-multi' : ''}${fresh ? ' te-dev-new' : ''}`} aria-label={device.name}>
       <div className="te-dev-head">
         {/* For the mouse; the keyboard and the screen reader have the name. */}
         <button type="button" className="te-dev-icon" tabIndex={-1} aria-hidden="true" onClick={() => onOpen(device.id)}>
@@ -329,8 +351,9 @@ function DeviceCard({
 function DeviceGrid({
   rows,
   devices,
+  fresh,
   ...actions
-}: { rows: DeviceRow[]; devices: ClassDevices } & CardActions) {
+}: { rows: DeviceRow[]; devices: ClassDevices; fresh: string | null } & CardActions) {
   const [chosen, setChosen] = useState('');
   const rooms = roomsOf(rows);
   const options = [
@@ -363,6 +386,7 @@ function DeviceGrid({
                   device={device}
                   sends={devices.sends}
                   onSend={devices.send}
+                  fresh={device.id === fresh}
                   {...actions}
                 />
               ))}
@@ -472,7 +496,11 @@ export function DevicesScreen({
   onProgram,
   onChoose,
   onToast,
+  adding,
+  onAdding,
 }: {
+  adding: boolean;
+  onAdding: (open: boolean) => void;
   devices: ClassDevices;
   onBack: () => void;
   onProgram?: (id: string) => Promise<void>;
@@ -488,13 +516,20 @@ export function DevicesScreen({
   const seen = useRef(new Map<string, DeviceRow>());
   rows?.forEach((d) => seen.current.set(d.id, d));
   const open = openId === null || !rows ? undefined : seen.current.get(openId);
+  /** The device just added, framed in the list. */
+  const [fresh, setFresh] = useState<string | null>(null);
   // Nothing of one session is left on screen for the next.
   useEffect(() => {
     if (rows) return;
+    onAdding(false);
     seen.current.clear();
     setOpenId(null);
     setAsked(null);
-  }, [rows]);
+  }, [rows, onAdding]);
+  // The location the box was opened in; a switch by the service is said inside it, not by closing.
+  const place = useRef('');
+  if (!adding) place.current = devices.places.location ?? '';
+  const closeAdd = useCallback(() => onAdding(false), [onAdding]);
   useEscape(open ? () => setOpenId(null) : onBack);
   // While the shell signs the service in there is nothing to ask and nothing to list yet. A box
   // the person already sent stays: it is the one that says how that attempt went.
@@ -524,10 +559,17 @@ export function DevicesScreen({
       </p>
     );
   } else if (listing.rows.length === 0) {
-    body = <NoDevices places={devices.places} onRetry={devices.refresh} onChoose={onChoose} />;
+    body = <NoDevices places={devices.places} onRetry={devices.refresh} onChoose={onChoose} onAdd={() => onAdding(true)} />;
   } else {
     body = (
-      <DeviceGrid rows={listing.rows} devices={devices} onProgram={onProgram} onOpen={setOpenId} onAsk={setAsked} />
+      <DeviceGrid
+        rows={listing.rows}
+        devices={devices}
+        onProgram={onProgram}
+        onOpen={setOpenId}
+        onAsk={setAsked}
+        fresh={fresh}
+      />
     );
   }
 
@@ -553,6 +595,9 @@ export function DevicesScreen({
         />
       )}
     </div>
+    {adding && rows && (
+      <AddDevice location={place.current} devices={devices} onClose={closeAdd} onAdded={setFresh} />
+    )}
     {open && (
       <DevicePanel
         device={open}

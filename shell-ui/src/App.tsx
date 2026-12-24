@@ -4,7 +4,7 @@ import { AccountScreen, displayName } from './account/AccountScreen';
 import { identity, onDevicesChanged, type LocationRow as Location, type NotebookResult } from './account/identity';
 import type { CardView } from './account/SignInPanel';
 import { useEditorOpen, useIdentity } from './account/useIdentity';
-import { ClassOverview, DevicesScreen, notOpen } from './devices';
+import { AddButton, ClassOverview, DevicesScreen, notOpen } from './devices';
 import { GuestScreen } from './GuestScreen';
 import { HomeScreen } from './HomeScreen';
 import { onHomeVisible, onLanguageChosen, openEditor, setHomeLanguage } from './host';
@@ -116,6 +116,7 @@ export function App() {
   const [screen, setScreen] = useState<Screen>('home');
   const [card, setCard] = useState<CardView>({ name: 'login' });
   const openingNotebook = useRef(false);
+  const [adding, setAdding] = useState(false);
   // The session ran out with the programming window open: said again after the next sign-in, with
   // the way back, until that window is closed.
   const [leftOpen, setLeftOpen] = useState(false);
@@ -136,6 +137,9 @@ export function App() {
     hasDevices && (!offline || shown === 'devices'),
     (shown === 'devices' || shown === 'home') && homeVisible,
   );
+  useEffect(() => {
+    if (shown !== 'devices') setAdding(false);
+  }, [shown]);
   const { moved, clearMoved } = devices;
   useEffect(() => {
     if (!moved) return;
@@ -277,7 +281,7 @@ export function App() {
   const home = () => setScreen('home');
   let body;
   if (shown === 'devices') {
-    body = <DevicesScreen devices={devices} onBack={home} onProgram={program} onChoose={chooseLocation} onToast={showToast} />;
+    body = <DevicesScreen devices={devices} onBack={home} onProgram={program} onChoose={chooseLocation} onToast={showToast} adding={adding} onAdding={setAdding} />;
   } else if (shown === 'projects') {
     body = (
       <ProjectsScreen
@@ -375,6 +379,9 @@ export function App() {
                 {shown === 'projects' && !offline && !editorOpen && <NewProjectButton onPress={openThingBlock} />}
                 {shown === 'devices' && listed && listed.rows.length > 0 && (
                   <IconButton label={t('devices.refresh')} icon="refresh" onPress={devices.refresh} />
+                )}
+                {shown === 'devices' && listed && devices.places.location && (
+                  <AddButton onPress={() => setAdding(true)} />
                 )}
               </>
             }

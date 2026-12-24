@@ -100,7 +100,13 @@ export function DevicePanel({
           <IconBox icon={kind.icon} tone={kind.tone} />
           <span className="te-dev-name">
             <b title={device.name}>{device.name}</b>
-            {switchable && !many && !gone && <Status power={device.power} send={onlySend} onRetry={retry} />}
+            {switchable && !many && !gone && silent && (
+              // The one "Thử lại" is in the box below.
+              <span className="te-dev-status te-dev-status-bad">{t('devices.state.noAnswer')}</span>
+            )}
+            {switchable && !many && !gone && !silent && (
+              <Status power={device.power} send={onlySend} onRetry={retry} />
+            )}
           </span>
           {!gone && (
             <button

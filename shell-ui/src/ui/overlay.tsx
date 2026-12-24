@@ -27,6 +27,8 @@ export interface DialogProps {
   busy?: boolean;
   /** The first button at the left end, the others at the right. */
   spread?: boolean;
+  /** Added to the box, e.g. for a wider one. */
+  className?: string;
   /** A field or a short line between the title and the buttons. */
   children?: ReactNode;
 }
@@ -50,7 +52,7 @@ export function Dialog({ open = true, onClosed, ...rest }: DialogProps) {
   return open ? <DialogBox {...rest} /> : null;
 }
 
-function DialogBox({ title, actions, onClose, busy, spread, children }: Omit<DialogProps, 'open' | 'onClosed'>) {
+function DialogBox({ title, actions, onClose, busy, spread, className, children }: Omit<DialogProps, 'open' | 'onClosed'>) {
   const titleId = useId();
   const layer = useRef<HTMLDivElement>(null);
   const downOnScrim = useRef(false);
@@ -107,7 +109,7 @@ function DialogBox({ title, actions, onClose, busy, spread, children }: Omit<Dia
     };
   }, [before]);
 
-  const stacked = actions.length > 2;
+  const stacked = actions.length > 2 && !spread;
   return createPortal(
     <div
       ref={layer}
@@ -121,7 +123,7 @@ function DialogBox({ title, actions, onClose, busy, spread, children }: Omit<Dia
         if (e.target === e.currentTarget && downOnScrim.current && !locked) onClose();
       }}
     >
-      <div className="te-dialog" role="alertdialog" aria-modal="true" aria-labelledby={titleId}>
+      <div className={className ? `te-dialog ${className}` : 'te-dialog'} role="alertdialog" aria-modal="true" aria-labelledby={titleId}>
         <h2 id={titleId}>{title}</h2>
         {children && <div className="te-dialog-body">{children}</div>}
         <div className={`te-dialog-actions${stacked ? ' te-dialog-stacked' : ''}${spread ? ' te-dialog-spread' : ''}`}>

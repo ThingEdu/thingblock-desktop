@@ -9,6 +9,16 @@ preview installer can contain work that no `main`/`master` has yet.
 
 ## Unreleased
 
+Full device management on the computer (T-448, draft PR on top of T-447, not merged, no bundle built
+yet). macOS arm64.
+
+- A side panel per device: switches, brightness of lamps that have it, group and type.
+- Rename a device or a channel, move a device to another group, delete it (asked first; the central
+  controller cannot be deleted).
+- Add a Bluetooth Mesh device through the central controller, confirmed before it is written. Not yet
+  tried on real hardware.
+- Needs the device service of `components.lock.json` (ThingEdges, commit `8a8fc9d`).
+
 Smart devices for an account with several locations (T-447, draft PR, not merged, no bundle built
 yet). macOS arm64.
 

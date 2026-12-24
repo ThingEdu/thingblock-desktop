@@ -101,6 +101,30 @@ export interface Room {
   name: string;
 }
 
+/** A controller box of the open location. */
+export interface Hub {
+  id: string;
+  name: string;
+}
+
+/** A device the search found. */
+export interface Candidate {
+  id: string;
+  name: string;
+  rssi: number;
+}
+
+/** A step of the addition under way. */
+export interface PairEvent {
+  session: string;
+  step: string;
+  percent: number;
+  mayHaveChanged: boolean;
+  candidates: Candidate[];
+  error: string | null;
+  deviceId: string | null;
+}
+
 export interface OpenedWeb {
   url: string;
   opened: boolean;
@@ -143,6 +167,15 @@ export const identity = {
   /** Only after the person answered the question on screen. */
   devicesDelete: (id: string) => invoke<void>('devices_delete', { id, confirm: true }),
   devicesSetBrightness: (id: string, value: number) => invoke<void>('devices_set_brightness', { id, value }),
+  devicesPairHubs: () => invoke<Hub[]>('devices_pair_hubs'),
+  devicesPairStart: (hub: string) => invoke<string>('devices_pair_start', { hub }),
+  devicesPairScan: (session: string) => invoke<void>('devices_pair_scan', { session }),
+  /** The service then writes the device to the controller: only after the person confirmed. */
+  devicesPairSelect: (session: string, candidate: string) =>
+    invoke<void>('devices_pair_select', { session, candidate, confirm: true }),
+  devicesPairFinish: (session: string, name: string, room: string | null) =>
+    invoke<void>('devices_pair_finish', { session, name, room }),
+  devicesPairCancel: () => invoke<void>('devices_pair_cancel'),
   devicesState: () => invoke<DevicesState>('devices_state'),
   capabilities: () => invoke<Capabilities>('shell_capabilities'),
   serverReachable: () => invoke<boolean>('identity_server_reachable'),
@@ -162,4 +195,8 @@ export function onDevicesChanged(handler: (state: DevicesState) => void): Promis
 
 export function onEditorOpen(handler: (open: boolean) => void): Promise<UnlistenFn> {
   return listen<boolean>('shell://editor-open', (event) => handler(event.payload));
+}
+
+export function onPair(handler: (event: PairEvent) => void): Promise<UnlistenFn> {
+  return listen<PairEvent>('devices://pair', (event) => handler(event.payload));
 }

@@ -246,11 +246,29 @@ the choice and answers with `home_language`; the menu words and marks follow tha
 Every screen of the home window is built from `shell-ui/src/ui/` (tokens, components, icons);
 `styles.css` only sizes the page. All texts are in `shell-ui/src/i18n` in both languages. The
 sign-in steps change the card beside the tiles; Devices and Account replace the window body and
-have `‹` (Esc). The Devices screen switches power only (no brightness, colour or pairing), reads the
-list again after a command and every 5 s while it or the home page is on screen, and shows nothing the service does not say
-(no online/offline, no hub). Automated tests never send a command to a real device: the fake service
+have `‹` (Esc). The Devices screen switches power and brightness (no colour), renames devices and
+channels, moves a device to a group, deletes it and adds a Bluetooth Mesh device (see "Changing
+devices"), reads the list again after a command and every 5 s while it or the home page is on screen,
+and shows nothing the service does not say (no online/offline). Automated tests never send a command to a real device: the fake service
 in `device_service/tests.rs`, or the package in `--demo`. Smallest window 900x600: no horizontal
 scroll, only Devices scrolls vertically.
+
+## Changing devices (`device_service/admin.rs`, `pairing.rs`)
+
+- The service only knows that a Rogo account is signed in; who is at the computer is the shell's
+  question. Every command that changes something goes through `DeviceService::request_if`, whose
+  check runs with the service's stdin already in hand: adult, same account as when the button was
+  pressed. A new command of this kind must use it, be granted to `home` only, and get the tests of
+  `device_service/tests/` (wrong account, account changing between press and send).
+- Delete needs `confirm` from the screen and again in the line; the controller is refused. So does
+  `pair_select`, because the service writes the device to the controller as soon as it has
+  identified it.
+- A device being added is cancelled on: closing the box, a reload of the home page, sign-out,
+  another account, another location, quit. A new way out must cancel too.
+- `no_answer` means the outcome is unknown: read the list again and claim nothing.
+- The pinned package in demo mode runs the same lines: `cargo test real_package_demo -- --ignored`
+  with `THINGEDU_DEVICE_SERVICE_DIR`. Never try these commands against a real account without the
+  owner asking.
 
 ## Way back from the editor
 
