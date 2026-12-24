@@ -111,10 +111,12 @@ pub fn reconcile(app: &AppHandle) {
             return;
         };
         // Until start-up has looked for the kept session, "no session" may just mean "not yet".
-        if !identity.identity.is_restored() {
+        let shell = identity.identity.state().await;
+        // Until the kept session was looked for, "no session" may just mean "not yet"; a session
+        // there is (a sign-in made without waiting) is judged at once.
+        if !identity.identity.is_restored() && shell.sub.is_none() {
             return;
         }
-        let shell = identity.identity.state().await;
         // Whoever started adding a device is no longer at the computer: it ends.
         devices.service.cancel_pairing_unless(&shell).await;
         let shell_sub = matches!(shell.state, Phase::SignedIn | Phase::Offline)
@@ -191,6 +193,8 @@ pub fn install(app: &AppHandle, data_dir: &Path, api_base: Option<&str>) {
     });
     let app = app.clone();
     let data_dir = data_dir.to_path_buf();
+    // What a killed run left, also when this run starts no service.
+    super::remove_keys_file(&data_dir.join("device-service"));
     let api_base = api_base.map(str::to_string);
     tauri::async_runtime::spawn(async move {
         let prepared = prepare(&app, &data_dir, api_base.as_deref());

@@ -170,7 +170,9 @@ anything. Tests use `src/test/fakeLink.ts`; they never touch Bluetooth.
 
 `src-tauri/src/device_service/`: the shell starts the ThingEdges service with `--control stdio`, reads
 `ready.profile` (test build: `test`, release build: `release`; anything else stops it), passes the
-Rogo keys only in the child's environment (never on the command line, never logged or traced; source order:
+Rogo keys only in `local.properties` (mode 0600) in the child's working directory, its private data
+dir, deleted at `ready`, when a start fails, and at the next launch (never in its environment, which a
+process listing shows, never on the command line, never logged or traced; source order:
 the shell's environment, then a valid user file, then the bundled defaults, see "Keys" below), hands the typed password over once after an
 adult sign-in, asks for `local_token` (replace:true) after every service sign-in, reads
 `/v1/devices` + `/v1/states` + `/v1/info` (location name) with it and switches power with

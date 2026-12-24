@@ -28,8 +28,11 @@ mode = rd("mode", "ok")
 profile = rd("profile", "test")
 with open(os.path.join(data_dir, "starts.log"), "a") as f:
     f.write("start\n")
+keys_file = "local.properties"
 with open(os.path.join(data_dir, "seen.json"), "w") as f:
-    json.dump({"argv": args, "pid": os.getpid(),
+    json.dump({"argv": args, "pid": os.getpid(), "cwd": os.getcwd(),
+               "keys": open(keys_file).read() if os.path.exists(keys_file) else None,
+               "keys_mode": oct(os.stat(keys_file).st_mode & 0o777) if os.path.exists(keys_file) else None,
                "env": {k: v for k, v in os.environ.items() if k.startswith("THINGEDGES_")}}, f)
 def out(o):
     sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
@@ -432,15 +435,7 @@ fn the_command_line_never_carries_a_key_and_only_the_test_pair_passes_a_url() {
     for arg in &args {
         assert!(!arg.contains("VALUE"), "{arg}");
     }
-    let env: Vec<_> = f.config.env().into_iter().map(|(k, _)| k).collect();
-    assert_eq!(
-        env,
-        [
-            "THINGEDGES_APP_ID",
-            "THINGEDGES_APP_SECRET",
-            "THINGEDGES_PRODUCTION"
-        ]
-    );
+    assert!(f.config.properties().is_some());
     let release = fixture("ok", "release", "release");
     assert!(!release
         .config
@@ -449,11 +444,11 @@ fn the_command_line_never_carries_a_key_and_only_the_test_pair_passes_a_url() {
     let mut demo = fixture("ok", "test", "test").config;
     demo.demo = true;
     assert!(demo.args().contains(&"--demo".to_string()));
-    assert!(demo.env().is_empty(), "no keys in a demo run");
+    assert!(demo.properties().is_none(), "no keys in a demo run");
 }
 
 #[tokio::test]
-async fn a_service_with_the_expected_profile_becomes_ready_and_the_keys_reach_it_only_through_its_environment(
+async fn a_service_with_the_expected_profile_becomes_ready_and_the_keys_reach_it_only_through_a_private_file(
 ) {
     let f = fixture("ok", "test", "test");
     f.service.start(f.config.clone()).await.unwrap();
@@ -461,8 +456,30 @@ async fn a_service_with_the_expected_profile_becomes_ready_and_the_keys_reach_it
     assert!(f.service.state().tile_visible());
     assert!(f.service.port().is_some());
     let seen = seen(&f.config);
-    assert_eq!(seen["env"]["THINGEDGES_APP_ID"], "ID-VALUE-0001");
-    assert_eq!(seen["env"]["THINGEDGES_PRODUCTION"], "true");
+    // A process listing shows another process's environment: no key goes there.
+    for name in [
+        "THINGEDGES_APP_ID",
+        "THINGEDGES_APP_SECRET",
+        "THINGEDGES_PRODUCTION",
+    ] {
+        assert!(seen["env"].get(name).is_none(), "{name}");
+    }
+    assert_eq!(
+        seen["keys"],
+        "THINGEDGES_APP_ID=ID-VALUE-0001\nTHINGEDGES_APP_SECRET=SECRET-VALUE-0002\nTHINGEDGES_PRODUCTION=true\n"
+    );
+    assert_eq!(seen["keys_mode"], "0o600");
+    let listed = process_listing(seen["pid"].as_u64().unwrap());
+    assert!(
+        listed.contains("fake-service"),
+        "the listing is of the service"
+    );
+    assert!(
+        !listed.contains("VALUE-000"),
+        "a key is visible in the process list"
+    );
+    // Read once, before `ready`: gone with it.
+    assert!(!f.config.data_dir.join(KEYS_PROPERTIES).exists());
     let argv = seen["argv"].to_string();
     assert!(
         !argv.contains("VALUE"),
@@ -988,6 +1005,16 @@ async fn real_package_with_keys_reaches_ready_and_the_profile_matches() {
     let state = service.state();
     println!("state: {state:?}");
     assert_eq!(state.state, "ready", "{state:?}");
+    // The real package took the keys from the file, which is gone, and they are in no listing.
+    assert!(!data.path().join("ds").join(KEYS_PROPERTIES).exists());
+    let pid = seen_pid(&dir);
+    assert!(!pid.is_empty(), "the service's process is found");
+    let keys = Keys::load(&|n| std::env::var(n).ok(), keys_file.as_deref()).unwrap();
+    for pid in pid {
+        let listed = process_listing(pid);
+        assert!(!listed.contains(keys.app_id.as_str()), "app id listed");
+        assert!(!listed.contains(keys.app_secret.as_str()), "secret listed");
+    }
     assert_eq!(state.profile.as_deref(), Some(expected_profile()));
     assert!(!state.signed_in, "a fresh data dir has no account");
     service.stop().await;
@@ -2124,21 +2151,12 @@ fn keys_stay_out_of_debug_output_the_command_line_and_the_trace() {
     };
     assert!(!format!("{config:?}").contains("SHOWN-NEVER"));
     assert!(config.args().iter().all(|a| !a.contains("SHOWN-NEVER")));
-    let env: Vec<_> = config
-        .env()
-        .into_iter()
-        .map(|(k, v)| (k, v.to_string()))
-        .collect();
+    let written = config.properties().expect("keys");
     assert_eq!(
-        env.iter()
-            .filter(|(_, v)| v.contains("SHOWN-NEVER"))
-            .count(),
+        written.matches("SHOWN-NEVER").count(),
         2,
-        "only the child's environment carries them"
+        "both, in the file only"
     );
-    assert!(env
-        .iter()
-        .any(|(k, v)| *k == "THINGEDGES_PRODUCTION" && v == "true"));
 }
 
 fn script() -> Option<PathBuf> {
@@ -3089,4 +3107,65 @@ async fn real_package_demo_says_what_it_is_still_asking_and_asks_again() {
     );
     service.stop().await;
     assert!(leftover_java(&dir).is_empty(), "{:?}", leftover_java(&dir));
+}
+
+/// `ps eww`: the command line and the environment, as anyone listing processes sees them.
+fn process_listing(pid: u64) -> String {
+    let out = std::process::Command::new("ps")
+        .args(["eww", "-p", &pid.to_string()])
+        .output()
+        .expect("ps runs");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Every way a start can end without `ready` takes the keys file away.
+#[tokio::test]
+async fn the_keys_file_does_not_outlive_a_start_that_fails() {
+    for mode in ["noready", "exit11_always"] {
+        let f = fixture(mode, "test", "test");
+        f.service.start(f.config.clone()).await.unwrap();
+        until("the start to fail", || {
+            !matches!(f.service.state().state, "starting" | "absent")
+        })
+        .await;
+        f.service.stop().await;
+        assert!(!f.config.data_dir.join(KEYS_PROPERTIES).exists(), "{mode}");
+    }
+}
+
+/// The app was killed while the service was starting: the next launch removes what was left,
+/// also when this run has no service to start.
+#[test]
+fn a_keys_file_left_by_a_killed_run_is_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let left = dir.path().join(KEYS_PROPERTIES);
+    std::fs::write(&left, "THINGEDGES_APP_SECRET=x").unwrap();
+    remove_keys_file(dir.path());
+    assert!(!left.exists());
+    remove_keys_file(dir.path());
+    assert!(include_str!("commands.rs").contains("super::remove_keys_file(&data_dir.join("));
+}
+
+#[test]
+fn a_backslash_in_a_key_is_written_as_the_properties_format_wants_it() {
+    let keys = Keys {
+        app_id: Zeroizing::new("a\\b".into()),
+        app_secret: Zeroizing::new("c=d:e".into()),
+    };
+    assert_eq!(
+        keys.properties().as_str(),
+        "THINGEDGES_APP_ID=a\\\\b\nTHINGEDGES_APP_SECRET=c=d:e\nTHINGEDGES_PRODUCTION=true\n"
+    );
+}
+
+/// The processes started from this package.
+fn seen_pid(dir: &Path) -> Vec<u64> {
+    let out = std::process::Command::new("pgrep")
+        .args(["-f", &dir.display().to_string()])
+        .output()
+        .expect("pgrep runs");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.trim().parse().ok())
+        .collect()
 }

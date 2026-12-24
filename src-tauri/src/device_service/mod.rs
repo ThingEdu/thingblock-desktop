@@ -107,6 +107,16 @@ impl std::fmt::Debug for Keys {
 }
 
 impl Keys {
+    /// Java properties text: a backslash is written twice. Production Rogo, as before.
+    pub fn properties(&self) -> Zeroizing<String> {
+        let escaped = |value: &str| Zeroizing::new(value.replace('\\', "\\\\"));
+        Zeroizing::new(format!(
+            "THINGEDGES_APP_ID={}\nTHINGEDGES_APP_SECRET={}\nTHINGEDGES_PRODUCTION=true\n",
+            escaped(&self.app_id).as_str(),
+            escaped(&self.app_secret).as_str(),
+        ))
+    }
+
     /// The key set from KEY=VALUE text (`#` comments; the names `THINGEDGES_APP_ID` / `APP_ID` /
     /// `APP_KEY` and `THINGEDGES_APP_SECRET` / `APP_SECRET`). Both halves are needed.
     pub fn parse(text: &str) -> Option<Self> {
@@ -247,6 +257,35 @@ fn confirm_policy(data_dir: &Path) -> &'static str {
     }
 }
 
+/// The file the service reads the keys from, once, before `ready`. It lies in the service's own
+/// working directory (its private data dir) only that long: an environment variable would show in
+/// every process listing.
+pub const KEYS_PROPERTIES: &str = "local.properties";
+
+/// Take the keys file away: after `ready`, after a start that failed, and at launch for what a
+/// killed run left.
+pub fn remove_keys_file(data_dir: &Path) {
+    match std::fs::remove_file(data_dir.join(KEYS_PROPERTIES)) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => log::warn!("could not remove the keys file of the device service: {e}"),
+    }
+}
+
+/// A new file that only this user can read.
+fn write_keys_file(data_dir: &Path, text: &str) -> std::io::Result<()> {
+    remove_keys_file(data_dir);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(data_dir.join(KEYS_PROPERTIES))?;
+    std::io::Write::write_all(&mut file, text.as_bytes())
+}
+
 /// The defaults file written into the package at build time.
 pub const BUNDLED_KEYS: &str = "default.env";
 
@@ -286,15 +325,12 @@ impl Config {
         args
     }
 
-    /// The child's environment additions: the key set, and the production Rogo server.
-    pub fn env(&self) -> Vec<(&'static str, Zeroizing<String>)> {
-        let mut env = Vec::new();
-        if let (false, Some(keys)) = (self.demo, &self.keys) {
-            env.push(("THINGEDGES_APP_ID", keys.app_id.clone()));
-            env.push(("THINGEDGES_APP_SECRET", keys.app_secret.clone()));
-            env.push(("THINGEDGES_PRODUCTION", Zeroizing::new("true".into())));
+    /// The keys as the service reads them from `local.properties` in its working directory.
+    pub fn properties(&self) -> Option<Zeroizing<String>> {
+        match (self.demo, &self.keys) {
+            (false, Some(keys)) => Some(keys.properties()),
+            _ => None,
         }
-        env
     }
 }
 
@@ -570,16 +606,20 @@ impl DeviceService {
         ] {
             command.env_remove(name);
         }
-        for (name, value) in config.env() {
-            command.env(name, value.as_str());
-        }
         // Always set, so nothing in the shell's own environment chooses it. As a variable: an
         // older service exits on an argument it does not know.
         let policy = confirm_policy(&config.data_dir);
         trace::note("confirm policy", &[("policy", policy)]);
         command.env("THINGEDGES_CONFIRM_POLICY", policy);
         ensure_private_dir(&config.data_dir)?;
-        let mut child: Child = command.spawn()?;
+        command.current_dir(&config.data_dir);
+        match config.properties() {
+            Some(text) => write_keys_file(&config.data_dir, &text)?,
+            None => remove_keys_file(&config.data_dir),
+        }
+        let mut child: Child = command
+            .spawn()
+            .inspect_err(|_| remove_keys_file(&config.data_dir))?;
         *self.inner.pid.lock().unwrap() = child.id();
         if let Some(pid) = child.id() {
             self.inner.children.lock().unwrap().insert(pid);
@@ -684,6 +724,7 @@ impl DeviceService {
                 thingedu_state,
                 ..
             }) => {
+                self.drop_keys_file();
                 if profile != expected {
                     // A production shell must treat "test" as fatal, and the reverse: the pairs
                     // never mix (a hand-off code of one API means nothing to the other Notebook).
@@ -751,6 +792,7 @@ impl DeviceService {
                 }
             }
             Event::Error { code } if self.state().state == "starting" => {
+                self.drop_keys_file();
                 let code = code.unwrap_or_else(|| "error".into());
                 self.set(|s| {
                     s.state = "failed";
@@ -1222,8 +1264,22 @@ impl DeviceService {
         });
     }
 
+    fn drop_keys_file(&self) {
+        let data_dir = self
+            .inner
+            .config
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|c| c.data_dir.clone());
+        if let Some(data_dir) = data_dir {
+            remove_keys_file(&data_dir);
+        }
+    }
+
     /// The process is gone or its stdout ended: whatever was waiting is released.
     fn ended(&self) {
+        self.drop_keys_file();
         self.inner.pending.lock().unwrap().clear();
         self.pair_lost();
         self.outdate_reads();
