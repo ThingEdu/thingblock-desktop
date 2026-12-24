@@ -2,10 +2,11 @@
 // holds a central controller, a light and a four-button switch, "Tt1" holds nothing.
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { App } from './App';
 import { called, emit, handlers } from './test/tauriMock';
+import { POLL_MS } from './useClassDevices';
 
 const channel = (element: number, label: string, power = 'off') => ({ element, label, power });
 const neo = { id: 'gw', name: 'Neo One-2', kind: 'gateway', room: null, power: 'unknown', channels: [], capabilities: [] };
@@ -174,6 +175,21 @@ describe('an account with two locations', () => {
     shell('h-test');
     render(<App />);
     expect(await screen.findByText('Test · 3 thiết bị · 2 đang bật')).toBeInTheDocument();
+  });
+
+  it('the home strip reads again after a sign-in that had no devices yet', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let synced = false;
+      shell('h-test', () => (synced ? answer('h-test') : { ...answer('h-test'), devices: [] }));
+      render(<App />);
+      expect(await screen.findByText('Test · 0 thiết bị · 0 đang bật')).toBeInTheDocument();
+      synced = true;
+      await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+      expect(screen.getByText('Test · 3 thiết bị · 2 đang bật')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a student sees no location and cannot switch', async () => {

@@ -170,7 +170,7 @@ describe('class devices in the frame', () => {
     expect(screen.queryByRole('button', { name: /^Địa điểm/ })).toBeNull();
   });
 
-  it('reads again every 5 seconds while the screen is open, and not after leaving it', async () => {
+  it('reads again every 5 seconds on the Devices screen and at home, not on another screen', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       await listed([lamp]);
@@ -180,6 +180,10 @@ describe('class devices in the frame', () => {
       await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
       expect(called('devices_list').length).toBe(reads + 2);
       await userEvent.click(screen.getByRole('button', { name: 'Trang chủ' }));
+      const home = called('devices_list').length;
+      await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+      expect(called('devices_list').length).toBeGreaterThan(home);
+      await userEvent.click(screen.getByRole('button', { name: 'Tài khoản' }));
       const after = called('devices_list').length;
       await act(() => vi.advanceTimersByTimeAsync(POLL_MS * 4));
       expect(called('devices_list').length).toBe(after);

@@ -247,7 +247,7 @@ Every screen of the home window is built from `shell-ui/src/ui/` (tokens, compon
 `styles.css` only sizes the page. All texts are in `shell-ui/src/i18n` in both languages. The
 sign-in steps change the card beside the tiles; Devices and Account replace the window body and
 have `‹` (Esc). The Devices screen switches power only (no brightness, colour or pairing), reads the
-list again after a command and every 5 s while it is open, and shows nothing the service does not say
+list again after a command and every 5 s while it or the home page is on screen, and shows nothing the service does not say
 (no online/offline, no hub). Automated tests never send a command to a real device: the fake service
 in `device_service/tests.rs`, or the package in `--demo`. Smallest window 900x600: no horizontal
 scroll, only Devices scrolls vertically.

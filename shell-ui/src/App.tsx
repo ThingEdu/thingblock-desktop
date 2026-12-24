@@ -129,11 +129,12 @@ export function App() {
   // A screen that is no longer offered (the service stopped, a student account) falls back home.
   const shown: Screen = screen === 'devices' && !tiles.includes('devices') ? 'home' : screen;
   // The list is read for the Devices screen, and for the sidebar and home strip when there is a
-  // network; it is read again and again only while the screen is in front.
+  // network; it is read again and again only while one of the two is in front: in the first seconds
+  // after a sign-in the service may not have the devices yet.
   const hasDevices = signedIn && tiles.includes('devices');
   const devices = useClassDevices(
     hasDevices && (!offline || shown === 'devices'),
-    shown === 'devices' && homeVisible,
+    (shown === 'devices' || shown === 'home') && homeVisible,
   );
   const listed = hasDevices && devices.listing.kind === 'rows' ? devices.listing : null;
   // Read when the home screen or the list is looked at; coming back from ThingBlock reads again.

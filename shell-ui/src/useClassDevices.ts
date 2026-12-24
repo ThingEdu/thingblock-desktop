@@ -10,7 +10,7 @@ import {
   type Power,
 } from './account/identity';
 
-/** How often the list is read again while the Devices screen is open. */
+/** How often the list is read again while the Devices screen or the home strip is on screen. */
 export const POLL_MS = 5000;
 /** Background reads that may fail in a row before the list is given up. */
 export const MISSES = 3;
@@ -59,8 +59,8 @@ function stateOf(rows: DeviceRow[], key: string): Power | undefined {
 
 /**
  * The class devices, for the Devices screen, the sidebar and the home strip. `enabled`: this person
- * has devices and the list is wanted. `watching`: the Devices screen is on, so it is read every
- * `POLL_MS`. Nothing read for one session is kept once the service says it is no longer ready.
+ * has devices and the list is wanted. `watching`: the list is on screen (Devices screen or home
+ * strip), so it is read every `POLL_MS`. Nothing read for one session is kept once the service says it is no longer ready.
  */
 export function useClassDevices(enabled: boolean, watching: boolean) {
   const [state, setState] = useState<DevicesState | null>(null);

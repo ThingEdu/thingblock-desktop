@@ -12,8 +12,11 @@ preview installer can contain work that no `main`/`master` has yet.
 Smart devices for an account with several locations (T-447, draft PR, not merged, no bundle built
 yet). macOS arm64.
 
-- The location being looked at is named in the sidebar, on the Devices screen and on the home
-  strip, and can be changed; the programming window follows.
+- The location being looked at is named on the Devices screen and on the home strip, and can be
+  changed; the programming window follows.
+- The home strip reads the devices again every 5 seconds, so it does not keep the empty count of the
+  first seconds after a sign-in.
+- A switch with several channels is a wider card with its channels two by two.
 - "No location could be opened" is no longer shown as "no devices", and an empty location points at
   one that has some.
 - The central controller and devices of unknown kinds are listed, without a switch.
