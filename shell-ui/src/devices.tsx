@@ -1,5 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
+import { DevicePanel } from './devicePanel';
+import { EditBox, type Ask } from './deviceEdit';
 import { identity, type DeviceRow, type LocationRow, type Power } from './account/identity';
 import { t, useLang, type Key } from './i18n';
 import {
@@ -21,7 +23,7 @@ import {
 import { sendKey, type ClassDevices, type Places, type Send } from './useClassDevices';
 
 /** Icon, tint and name of a kind; a kind this build does not know is "other". */
-const KINDS: Record<string, { icon: IconName; tone: Tone; name: Key }> = {
+export const KINDS: Record<string, { icon: IconName; tone: Tone; name: Key }> = {
   light: { icon: 'bulb', tone: 'orange', name: 'devices.kind.light' },
   switch: { icon: 'plug', tone: 'teal', name: 'devices.kind.switch' },
   plug: { icon: 'plug', tone: 'teal', name: 'devices.kind.plug' },
@@ -30,7 +32,7 @@ const KINDS: Record<string, { icon: IconName; tone: Tone; name: Key }> = {
   sensor: { icon: 'hub', tone: 'blue', name: 'devices.kind.sensor' },
   gateway: { icon: 'hub', tone: 'purple', name: 'devices.kind.gateway' },
 };
-const OTHER = { icon: 'hub' as IconName, tone: 'blue' as Tone, name: 'devices.kind.other' as Key };
+export const OTHER = { icon: 'hub' as IconName, tone: 'blue' as Tone, name: 'devices.kind.other' as Key };
 
 const GROUPS: { title: Key; has: (kind: string) => boolean }[] = [
   { title: 'devices.group.switches', has: (kind) => kind === 'switch' || kind === 'plug' },
@@ -145,7 +147,7 @@ function NoDevices({
   );
 }
 
-const roomOf = (device: DeviceRow) => device.room?.trim() || null;
+export const roomOf = (device: DeviceRow) => device.room?.trim() || null;
 
 /** The groups of the devices, in the order they first appear. */
 export function roomsOf(rows: DeviceRow[]): string[] {
@@ -153,7 +155,7 @@ export function roomsOf(rows: DeviceRow[]): string[] {
 }
 
 /** A status line under a name: how the last press went, else what the service says. */
-function Status({ power, send, onRetry }: { power: Power; send?: Send; onRetry: (on: boolean) => void }) {
+export function Status({ power, send, onRetry }: { power: Power; send?: Send; onRetry: (on: boolean) => void }) {
   if (send?.status === 'sending') {
     return (
       <span className="te-dev-status" role="status">
@@ -181,7 +183,7 @@ function Status({ power, send, onRetry }: { power: Power; send?: Send; onRetry: 
 }
 
 /** While it is being sent the switch already shows what was asked, locked; an unknown state is off. */
-function PowerSwitch({
+export function PowerSwitch({
   label,
   power,
   send,
@@ -214,12 +216,24 @@ function ProgramLink({ name, onPress }: { name: string; onPress: () => Promise<v
   );
 }
 
+/** What a card can be asked to do besides switching. */
+interface CardActions {
+  onOpen: (id: string) => void;
+  onAsk: (ask: Ask) => void;
+  onProgram?: (id: string) => Promise<void>;
+}
+
+type Act = 'rename' | 'room' | 'program';
+
 function DeviceCard({
   device,
   sends,
   onSend,
+  onOpen,
+  onAsk,
   onProgram,
-}: { device: DeviceRow; onProgram?: (id: string) => Promise<void> } & Pick<ClassDevices, 'sends'> & {
+}: { device: DeviceRow } & CardActions &
+  Pick<ClassDevices, 'sends'> & {
     onSend: ClassDevices['send'];
   }) {
   const kind = KINDS[device.kind] ?? OTHER;
@@ -234,14 +248,39 @@ function DeviceCard({
   return (
     <article className={`te-card te-dev${many ? ' te-dev-multi' : ''}`} aria-label={device.name}>
       <div className="te-dev-head">
-        <IconBox icon={kind.icon} tone={kind.tone} />
+        {/* For the mouse; the keyboard and the screen reader have the name. */}
+        <button type="button" className="te-dev-icon" tabIndex={-1} aria-hidden="true" onClick={() => onOpen(device.id)}>
+          <IconBox icon={kind.icon} tone={kind.tone} />
+        </button>
         <span className="te-dev-name">
-          <b title={device.name}>{device.name}</b>
+          <button
+            type="button"
+            className="te-dev-open"
+            aria-label={t('devices.detail', { name: device.name })}
+            onClick={() => onOpen(device.id)}
+          >
+            <b title={device.name}>{device.name}</b>
+          </button>
           {switchable && !many && <Status power={device.power} send={onlySend} onRetry={press(only)} />}
         </span>
         {switchable && !many && (
           <PowerSwitch label={device.name} power={device.power} send={onlySend} onPress={press(only)} />
         )}
+        <Menu<Act>
+          icon="more"
+          label={t('devices.options', { name: device.name })}
+          options={[
+            { value: 'rename', icon: 'edit', label: t('devices.rename') },
+            { value: 'room', icon: 'devices', label: t('devices.room.change') },
+            ...(switchable && onProgram
+              ? [{ value: 'program' as const, icon: 'blocks' as const, label: t('devices.program') }]
+              : []),
+          ]}
+          onSelect={(act) => {
+            if (act === 'program') void onProgram?.(device.id);
+            else onAsk({ kind: act, id: device.id });
+          }}
+        />
       </div>
       {many && (
         <ul className="te-dev-channels">
@@ -281,12 +320,8 @@ function DeviceCard({
 function DeviceGrid({
   rows,
   devices,
-  onProgram,
-}: {
-  rows: DeviceRow[];
-  devices: ClassDevices;
-  onProgram?: (id: string) => Promise<void>;
-}) {
+  ...actions
+}: { rows: DeviceRow[]; devices: ClassDevices } & CardActions) {
   const [chosen, setChosen] = useState('');
   const rooms = roomsOf(rows);
   const options = [
@@ -319,7 +354,7 @@ function DeviceGrid({
                   device={device}
                   sends={devices.sends}
                   onSend={devices.send}
-                  onProgram={onProgram}
+                  {...actions}
                 />
               ))}
             </div>
@@ -427,15 +462,31 @@ export function DevicesScreen({
   onBack,
   onProgram,
   onChoose,
+  onToast,
 }: {
   devices: ClassDevices;
   onBack: () => void;
   onProgram?: (id: string) => Promise<void>;
   onChoose: (to: LocationRow) => void;
+  onToast: (text: string) => void;
 }) {
   useLang();
-  useEscape(onBack);
   const { state, listing } = devices;
+  const rows = listing.kind === 'rows' ? listing.rows : null;
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [asked, setAsked] = useState<Ask | null>(null);
+  // The panel and the boxes keep the device they were opened for while a read no longer has it.
+  const seen = useRef(new Map<string, DeviceRow>());
+  rows?.forEach((d) => seen.current.set(d.id, d));
+  const open = openId === null || !rows ? undefined : seen.current.get(openId);
+  // Nothing of one session is left on screen for the next.
+  useEffect(() => {
+    if (rows) return;
+    seen.current.clear();
+    setOpenId(null);
+    setAsked(null);
+  }, [rows]);
+  useEscape(open ? () => setOpenId(null) : onBack);
   // While the shell signs the service in there is nothing to ask and nothing to list yet. A box
   // the person already sent stays: it is the one that says how that attempt went.
   const [sent, setSent] = useState(false);
@@ -466,11 +517,19 @@ export function DevicesScreen({
   } else if (listing.rows.length === 0) {
     body = <NoDevices places={devices.places} onRetry={devices.refresh} onChoose={onChoose} />;
   } else {
-    body = <DeviceGrid rows={listing.rows} devices={devices} onProgram={onProgram} />;
+    body = (
+      <DeviceGrid rows={listing.rows} devices={devices} onProgram={onProgram} onOpen={setOpenId} onAsk={setAsked} />
+    );
   }
 
   return (
-    <div className="te-content te-devices" aria-busy={(listing.kind === 'loading' && !needsPassword) || undefined}>
+    <>
+    <div
+      className="te-content te-devices"
+      aria-busy={(listing.kind === 'loading' && !needsPassword) || undefined}
+      // While the panel is open the list is seen, not pressed.
+      {...(open ? { inert: '' } : {})}
+    >
       <div className="te-devices-head">
         <h1>{t('band.title')}</h1>
         <LocationPicker places={devices.places} onChoose={onChoose} />
@@ -485,6 +544,27 @@ export function DevicesScreen({
         />
       )}
     </div>
+    {open && (
+      <DevicePanel
+        device={open}
+        gone={!rows?.some((d) => d.id === open.id)}
+        devices={devices}
+        onClose={() => setOpenId(null)}
+        onAsk={setAsked}
+        onProgram={onProgram}
+      />
+    )}
+    {asked && rows && seen.current.has(asked.id) && (
+      <EditBox
+        key={`${asked.kind}:${asked.id}:${asked.kind === 'channel' ? asked.element : ''}`}
+        ask={asked}
+        device={seen.current.get(asked.id)!}
+        devices={devices}
+        onClose={() => setAsked(null)}
+        onToast={onToast}
+      />
+    )}
+    </>
   );
 }
 

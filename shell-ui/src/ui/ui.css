@@ -2015,3 +2015,215 @@ button.te-setting {
   font-size: var(--te-fs-caption);
   font-weight: 700;
 }
+
+/* ---- changing devices: card buttons, side panel, boxes ---- */
+
+.te-dev-icon,
+.te-dev-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.te-dev-open {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.te-dev-open b {
+  display: block;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.te-pop-up {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+.te-pop hr {
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--te-outline-variant);
+}
+
+.te-pop button.te-bad,
+.te-pop button.te-bad svg {
+  color: var(--te-error);
+}
+
+.te-pop button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.te-pop-note {
+  max-width: 240px;
+  margin: 0;
+  padding: 4px 16px 8px;
+  color: var(--te-muted);
+  font-size: var(--te-fs-caption);
+}
+
+.te-main {
+  position: relative;
+}
+
+.te-panel-outside {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  background: var(--te-scrim);
+}
+
+.te-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 9;
+  width: min(380px, 100%);
+  padding: 16px 18px;
+  background: var(--te-surface);
+  box-shadow: -8px 0 28px rgba(20, 33, 61, 0.18);
+}
+
+.te-panel > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.te-panel-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.te-panel-row,
+.te-panel-level {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--te-outline-variant);
+  font-size: var(--te-fs-body-small);
+}
+
+.te-panel-level {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 8px 0;
+}
+
+.te-panel-level input {
+  width: 100%;
+  accent-color: var(--te-brand);
+}
+
+.te-panel-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.te-panel-quiet {
+  color: var(--te-muted);
+}
+
+.te-panel > footer {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.te-panel-program {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  border: 0;
+  border-radius: var(--te-r-pill);
+  background: var(--te-brand);
+  color: var(--te-surface);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.te-panel-warn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--te-error-container);
+  color: var(--te-on-error-container);
+  font-size: var(--te-fs-body-small);
+}
+
+.te-overlay .te-dialog-actions button.te-primary,
+.te-overlay .te-dialog-actions button.te-primary:hover:not(:disabled) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 18px;
+  background: var(--te-brand);
+  color: var(--te-surface);
+}
+
+.te-overlay .te-dialog-actions button.te-danger,
+.te-overlay .te-dialog-actions button.te-danger:hover:not(:disabled) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 18px;
+  background: var(--te-error);
+  color: #fff;
+}
+
+.te-overlay .te-dialog-spread {
+  justify-content: space-between;
+}
+
+.te-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.te-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--te-outline-variant);
+  border-radius: 12px;
+  font-size: var(--te-fs-body-small);
+  font-weight: 500;
+}
+
+.te-choice:has(input:checked) {
+  border-color: var(--te-brand);
+}

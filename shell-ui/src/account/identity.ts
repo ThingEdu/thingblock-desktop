@@ -58,6 +58,8 @@ export interface DeviceRow {
   channels?: DeviceChannel[];
   /** Only a device with `power` can be switched. */
   capabilities?: string[];
+  /** 0 to 100, when the service reports one. */
+  brightness?: number;
 }
 
 export interface DevicesList {
@@ -93,6 +95,12 @@ export interface NotebookResult {
   notice?: 'rate_limited' | 'try_later' | 'signed_out' | 'not_configured' | 'browser' | null;
   retryAfterSec?: number | null;
 }
+/** A group of the open location. */
+export interface Room {
+  id: string;
+  name: string;
+}
+
 export interface OpenedWeb {
   url: string;
   opened: boolean;
@@ -127,6 +135,12 @@ export const identity = {
   devicesSetLocation: (id: string) => invoke<void>('devices_set_location', { id }),
   devicesControl: (id: string, element: number | null, on: boolean) =>
     invoke<void>('devices_control', { id, element, on }),
+  devicesRooms: () => invoke<Room[]>('devices_rooms'),
+  devicesRename: (id: string, name: string) => invoke<void>('devices_rename', { id, name }),
+  devicesRenameChannel: (id: string, element: number, name: string) =>
+    invoke<void>('devices_rename_channel', { id, element, name }),
+  devicesSetRoom: (id: string, room: string) => invoke<void>('devices_set_room', { id, room }),
+  devicesSetBrightness: (id: string, value: number) => invoke<void>('devices_set_brightness', { id, value }),
   devicesState: () => invoke<DevicesState>('devices_state'),
   capabilities: () => invoke<Capabilities>('shell_capabilities'),
   serverReachable: () => invoke<boolean>('identity_server_reachable'),

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
 import { Icon, type IconName } from './icons';
 import { usePress, type Press } from './usePress';
@@ -35,6 +35,13 @@ export interface Option<T extends string> {
   label: string;
   /** A second, quieter part of a menu entry, e.g. how many things are behind it. */
   detail?: string;
+  /** For a menu of commands: its picture, a destructive one, one that is closed and why. */
+  icon?: IconName;
+  bad?: boolean;
+  disabled?: boolean;
+  note?: string;
+  /** A line above it. */
+  divided?: boolean;
 }
 
 /** Chips of which one is chosen (Tiếng Việt / English). Arrow keys move the choice. */
@@ -130,7 +137,14 @@ export function Menu<T extends string>({
     setOpen(false);
     button.current?.focus();
   }, []);
-  const items = () => Array.from(list.current?.querySelectorAll<HTMLButtonElement>('button') ?? []);
+  const items = () => Array.from(list.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);
+  // Near the bottom of the window the list goes up instead, so none of it is out of reach.
+  const [up, setUp] = useState(false);
+  useLayoutEffect(() => {
+    if (!open) return setUp(false);
+    const node = list.current;
+    if (node && node.getBoundingClientRect().bottom > window.innerHeight) setUp(true);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -180,29 +194,39 @@ export function Menu<T extends string>({
       {open && (
         <>
           <div className="te-menu-outside" data-testid="te-menu-outside" onClick={close} />
-          <div ref={list} className={`te-pop te-pop-${align}`} role="menu">
+          <div ref={list} className={`te-pop te-pop-${align}${up ? ' te-pop-up' : ''}`} role="menu">
             {heading && (
               <span className="te-pop-heading" role="presentation">
                 {heading}
               </span>
             )}
             {options.map((o) => (
-              <button
-                key={o.value}
-                type="button"
-                // Without a `value` the items are commands, not a choice.
-                role={value === undefined ? 'menuitem' : 'menuitemradio'}
-                aria-checked={value === undefined ? undefined : o.value === value}
-                tabIndex={-1}
-                onClick={() => {
-                  close();
-                  onSelect(o.value);
-                }}
-              >
-                <span>{o.label}</span>
-                {o.detail && <small className="te-pop-detail">{o.detail}</small>}
-                {o.value === value && <Icon name="check" size={18} />}
-              </button>
+              <Fragment key={o.value}>
+                {o.divided && <hr />}
+                <button
+                  type="button"
+                  // Without a `value` the items are commands, not a choice.
+                  role={value === undefined ? 'menuitem' : 'menuitemradio'}
+                  aria-checked={value === undefined ? undefined : o.value === value}
+                  className={o.bad ? 'te-bad' : undefined}
+                  disabled={o.disabled}
+                  tabIndex={-1}
+                  onClick={() => {
+                    close();
+                    onSelect(o.value);
+                  }}
+                >
+                  {o.icon && <Icon name={o.icon} size={18} />}
+                  <span>{o.label}</span>
+                  {o.detail && <small className="te-pop-detail">{o.detail}</small>}
+                  {o.value === value && <Icon name="check" size={18} />}
+                </button>
+                {o.note && (
+                  <p className="te-pop-note" role="presentation">
+                    {o.note}
+                  </p>
+                )}
+              </Fragment>
             ))}
           </div>
         </>

@@ -136,6 +136,12 @@ export function App() {
     hasDevices && (!offline || shown === 'devices'),
     (shown === 'devices' || shown === 'home') && homeVisible,
   );
+  const { moved, clearMoved } = devices;
+  useEffect(() => {
+    if (!moved) return;
+    showToast(t('devices.location.moved', { name: moved }));
+    clearMoved();
+  }, [moved, clearMoved, showToast]);
   const listed = hasDevices && devices.listing.kind === 'rows' ? devices.listing : null;
   // Read when the home screen or the list is looked at; coming back from ThingBlock reads again.
   const saved = useProjects(
@@ -271,7 +277,7 @@ export function App() {
   const home = () => setScreen('home');
   let body;
   if (shown === 'devices') {
-    body = <DevicesScreen devices={devices} onBack={home} onProgram={program} onChoose={chooseLocation} />;
+    body = <DevicesScreen devices={devices} onBack={home} onProgram={program} onChoose={chooseLocation} onToast={showToast} />;
   } else if (shown === 'projects') {
     body = (
       <ProjectsScreen

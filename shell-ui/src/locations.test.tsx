@@ -84,7 +84,11 @@ describe('an account with two locations', () => {
     ]);
     expect(card).toHaveTextContent('Chưa xếp nhóm · Bộ điều khiển');
     expect(within(card).queryByRole('switch')).toBeNull();
-    expect(within(card).queryByRole('button')).toBeNull();
+    // Its name and its menu only.
+    expect(within(card).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Chi tiết Neo One-2',
+      'Tuỳ chọn Neo One-2',
+    ]);
     // Nothing says whether it is online, so the card does not.
     expect(card).not.toHaveTextContent(/Đã kết nối|Ngoại tuyến|Chưa rõ/);
   });

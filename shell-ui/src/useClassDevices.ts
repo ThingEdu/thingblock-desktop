@@ -48,6 +48,12 @@ export interface Send {
   on: boolean;
 }
 
+/** A brightness let go of: under way, or not carried out. */
+export interface Level {
+  status: 'sending' | 'failed';
+  value: number;
+}
+
 /** One channel of one device, or the whole device (`element` null). */
 export const sendKey = (id: string, element: number | null) => JSON.stringify([id, element]);
 
@@ -66,6 +72,9 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
   const [state, setState] = useState<DevicesState | null>(null);
   const [listing, setListing] = useState<Listing>({ kind: 'loading' });
   const [sends, setSends] = useState<Record<string, Send>>({});
+  const [levels, setLevels] = useState<Record<string, Level>>({});
+  // The service went to another location by itself (e.g. the last device of this one is gone).
+  const [moved, setMoved] = useState<string | null>(null);
   // Grows with every "Làm mới" / "Thử lại": the state and the list are read again.
   const [round, setRound] = useState(0);
 
@@ -117,7 +126,10 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
       o.shown = seq;
       o.misses = 0;
       setListing({ kind: 'rows', rows: list.devices });
-      setPlaces(placesOf(list));
+      const was = placesNow.current.locationId;
+      if (was && list.locationId && was !== list.locationId) setMoved(list.location ?? list.locationId);
+      placesNow.current = placesOf(list);
+      setPlaces(placesNow.current);
       // A "no answer" that turns out to have been carried out says nothing any more.
       setSends((all) => {
         const kept = Object.entries(all).filter(
@@ -153,6 +165,8 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
     setListing({ kind: 'loading' });
     setPlaces(NOWHERE);
     setSends({});
+    setLevels({});
+    setMoved(null);
   }, [ready]);
 
   useEffect(() => {
@@ -210,6 +224,29 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
     [read],
   );
 
+  const brightness = useCallback(
+    async (id: string, value: number) => {
+      const session = order.current.session;
+      const same = () => session === order.current.session;
+      setLevels((all) => ({ ...all, [id]: { status: 'sending', value } }));
+      try {
+        await identity.devicesSetBrightness(id, value);
+        if (!same()) return;
+        await read(true);
+        if (same()) setLevels(({ [id]: _, ...rest }) => rest);
+      } catch {
+        if (!same()) return;
+        setLevels((all) => ({ ...all, [id]: { status: 'failed', value } }));
+        void read();
+      }
+    },
+    [read],
+  );
+
+  /** After something was changed: read at once. */
+  const reload = useCallback(async () => void (await read()), [read]);
+  const clearMoved = useCallback(() => setMoved(null), []);
+
   const refresh = useCallback(() => {
     order.current.misses = 0;
     setListing((shown) => (shown.kind === 'error' ? { kind: 'loading' } : shown));
@@ -226,12 +263,15 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
       const session = ++o.session;
       o.switching = true;
       setSends({});
+      setLevels({});
       setListing({ kind: 'loading' });
-      setPlaces({ ...before, location: to.name, locationId: to.id, switching: true });
+      // Kept at hand too: the next read compares with it, and it was chosen, not moved to.
+      placesNow.current = { ...before, location: to.name, locationId: to.id, switching: true };
+      setPlaces(placesNow.current);
       try {
         await identity.devicesSetLocation(to.id);
       } catch (error) {
-        if (session === o.session) setPlaces(before);
+        if (session === o.session) setPlaces((placesNow.current = before));
         throw error;
       } finally {
         if (session === o.session) {
@@ -245,7 +285,20 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
 
   const down = state !== null && state.state !== 'ready' && state.state !== 'starting';
   const shown: Listing = down ? { kind: 'error' } : ready ? listing : { kind: 'loading' };
-  return { state, listing: shown, places: ready ? places : NOWHERE, sends, send, refresh, choose };
+  return {
+    state,
+    listing: shown,
+    places: ready ? places : NOWHERE,
+    sends,
+    send,
+    levels,
+    brightness,
+    moved,
+    clearMoved,
+    reload,
+    refresh,
+    choose,
+  };
 }
 
 export type ClassDevices = ReturnType<typeof useClassDevices>;
