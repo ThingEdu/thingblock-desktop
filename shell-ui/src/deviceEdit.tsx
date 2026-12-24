@@ -1,4 +1,4 @@
-/** The boxes that change a device: its name, the name of a channel, its group. */
+/** The boxes that change a device: its name, the name of a channel, its group; and delete it. */
 import { useEffect, useRef, useState } from 'react';
 
 import { identity, type DeviceRow, type Room } from './account/identity';
@@ -7,7 +7,7 @@ import { t, useLang, type Key } from './i18n';
 import { Dialog, TextField, type DialogAction } from './ui';
 import type { ClassDevices } from './useClassDevices';
 
-export type Ask = { id: string } & ({ kind: 'rename' | 'room' } | { kind: 'channel'; element: number });
+export type Ask = { id: string } & ({ kind: 'rename' | 'room' | 'delete' } | { kind: 'channel'; element: number });
 
 interface BoxProps {
   device: DeviceRow;
@@ -38,7 +38,8 @@ function useChange({ devices, onClose, onToast }: BoxProps, failed: Key) {
     setProblem(null);
     try {
       await change();
-      void devices.reload();
+      // Read again before the box goes: what is behind it is then the new list.
+      await devices.reload();
       done?.();
       if (alive.current) onClose();
     } catch (error) {
@@ -200,8 +201,62 @@ function RoomBox(props: BoxProps) {
   );
 }
 
-export function EditBox({ ask, ...props }: BoxProps & { ask: Ask }) {
+interface DeleteProps {
+  /** A command of this device went unanswered: it may not be reachable to be reset. */
+  unanswered: boolean;
+  onDeleted: () => void;
+}
+
+/** The question before a delete. "Huỷ" and the red button are at the two ends. */
+function DeleteBox(props: BoxProps & DeleteProps) {
+  const { device, onClose, unanswered, onDeleted } = props;
+  const { saving, problem, run } = useChange(props, 'devices.delete.failed');
+  const remove = () => void run(() => identity.devicesDelete(device.id), onDeleted);
+  const refused = problem === 'not_allowed';
+  const actions: DialogAction[] = refused
+    ? [{ label: t('devices.close'), onPress: onClose, tone: 'primary' }]
+    : [
+        { label: t(saving ? 'devices.close' : 'devices.cancel'), onPress: onClose },
+        {
+          label: t(saving ? 'devices.deleting' : problem ? 'devices.retry' : 'devices.delete'),
+          onPress: remove,
+          tone: 'danger',
+          disabled: saving,
+          spin: saving,
+        },
+      ];
+  return (
+    <Dialog title={t('devices.delete.title', { name: device.name })} onClose={onClose} actions={actions} spread={!refused}>
+      {problem === null ? (
+        <>
+          <p className="te-note">{t('devices.delete.leaves')}</p>
+          <p className="te-note">{t('devices.delete.lesson')}</p>
+          {unanswered && (
+            <div className="te-panel-warn">
+              <b>{t('devices.silent')}</b>
+              <span>{t('devices.delete.reset')}</span>
+            </div>
+          )}
+        </>
+      ) : refused ? (
+        <p className="te-note" role="alert">
+          {t('devices.delete.hub')}
+        </p>
+      ) : problem === 'no_answer' ? (
+        <Problem code={problem} failed="devices.delete.failed" />
+      ) : (
+        <div className="te-panel-warn" role="alert">
+          <b>{t('devices.delete.failed')}</b>
+          <span>{t('devices.delete.still')}</span>
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+export function EditBox({ ask, unanswered, onDeleted, ...props }: BoxProps & DeleteProps & { ask: Ask }) {
   useLang();
+  if (ask.kind === 'delete') return <DeleteBox {...props} unanswered={unanswered} onDeleted={onDeleted} />;
   if (ask.kind === 'room') return <RoomBox {...props} />;
   return <NameBox {...props} element={ask.kind === 'channel' ? ask.element : undefined} />;
 }

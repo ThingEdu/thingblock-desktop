@@ -140,6 +140,8 @@ export const identity = {
   devicesRenameChannel: (id: string, element: number, name: string) =>
     invoke<void>('devices_rename_channel', { id, element, name }),
   devicesSetRoom: (id: string, room: string) => invoke<void>('devices_set_room', { id, room }),
+  /** Only after the person answered the question on screen. */
+  devicesDelete: (id: string) => invoke<void>('devices_delete', { id, confirm: true }),
   devicesSetBrightness: (id: string, value: number) => invoke<void>('devices_set_brightness', { id, value }),
   devicesState: () => invoke<DevicesState>('devices_state'),
   capabilities: () => invoke<Capabilities>('shell_capabilities'),

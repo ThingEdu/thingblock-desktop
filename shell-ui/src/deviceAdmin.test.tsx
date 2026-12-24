@@ -90,7 +90,7 @@ describe('the ⋯ menu', () => {
   it('has rename, group and program, and leaves with Esc', async () => {
     await openDevices();
     await userEvent.click(within(card('Đèn AT20')).getByRole('button', { name: 'Tuỳ chọn Đèn AT20' }));
-    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Đổi tên', 'Đổi nhóm', 'Lập trình']);
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Đổi tên', 'Đổi nhóm', 'Lập trình', 'Xoá']);
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('menu')).toBeNull();
     expect(card('Đèn AT20')).toBeInTheDocument();

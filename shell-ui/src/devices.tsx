@@ -223,7 +223,7 @@ interface CardActions {
   onProgram?: (id: string) => Promise<void>;
 }
 
-type Act = 'rename' | 'room' | 'program';
+type Act = 'rename' | 'room' | 'program' | 'delete';
 
 function DeviceCard({
   device,
@@ -275,6 +275,15 @@ function DeviceCard({
             ...(switchable && onProgram
               ? [{ value: 'program' as const, icon: 'blocks' as const, label: t('devices.program') }]
               : []),
+            {
+              value: 'delete',
+              icon: 'trash',
+              label: t('devices.delete'),
+              bad: true,
+              divided: true,
+              disabled: device.kind === 'gateway',
+              note: device.kind === 'gateway' ? t('devices.delete.hub') : undefined,
+            },
           ]}
           onSelect={(act) => {
             if (act === 'program') void onProgram?.(device.id);
@@ -562,6 +571,14 @@ export function DevicesScreen({
         devices={devices}
         onClose={() => setAsked(null)}
         onToast={onToast}
+        unanswered={Object.entries(devices.sends).some(
+          ([key, send]) => send.status === 'failed' && (JSON.parse(key) as [string])[0] === asked.id,
+        ) || devices.levels[asked.id]?.status === 'failed'}
+        onDeleted={() => {
+          seen.current.delete(asked.id);
+          setOpenId((now) => (now === asked.id ? null : now));
+          onToast(t('devices.delete.done'));
+        }}
       />
     )}
     </>

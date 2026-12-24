@@ -2227,3 +2227,24 @@ button.te-setting {
 .te-choice:has(input:checked) {
   border-color: var(--te-brand);
 }
+
+.te-panel-delete {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  border: 0;
+  background: none;
+  color: var(--te-error);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.te-panel-reason {
+  margin: 0;
+  color: var(--te-muted);
+  font-size: var(--te-fs-caption);
+  text-align: center;
+}

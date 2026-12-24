@@ -195,10 +195,17 @@ export function DevicePanel({
         )}
 
         <footer>
+          {!gone && isHub && <p className="te-panel-reason">{t('devices.delete.hub')}</p>}
           {!gone && switchable && onProgram && (
             <button type="button" className="te-panel-program" onClick={() => void onProgram(device.id)}>
               <Icon name="blocks" size={18} />
               {t('devices.program')}
+            </button>
+          )}
+          {!gone && !isHub && (
+            <button type="button" className="te-panel-delete" onClick={() => onAsk({ kind: 'delete', id: device.id })}>
+              <Icon name="trash" size={16} />
+              {t('devices.delete.device')}
             </button>
           )}
         </footer>
