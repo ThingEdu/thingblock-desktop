@@ -1514,6 +1514,295 @@ button.te-setting {
   gap: var(--te-gap);
 }
 
+/* ---- class devices ---- */
+
+.te-location {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--te-soft-blue);
+  color: var(--te-ink);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+}
+
+.te-location svg {
+  flex: none;
+  color: var(--te-brand);
+}
+
+.te-location span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.te-overview {
+  flex: none;
+  margin-top: auto;
+  padding-top: 14px;
+}
+
+.te-overview h2 {
+  margin: 0;
+  padding: 0 0 6px 10px;
+  color: var(--te-muted);
+  font-size: var(--te-fs-micro);
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.te-overview dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 0;
+}
+
+.te-metric {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  min-height: 70px;
+  padding: 10px;
+  border-radius: 12px;
+}
+
+.te-metric dt {
+  color: var(--te-muted);
+  font-size: var(--te-fs-micro);
+}
+
+.te-metric dd {
+  margin: 0;
+  font-size: var(--te-fs-group);
+  font-weight: 700;
+}
+
+.te-metric-blue {
+  background: var(--te-soft-blue);
+}
+
+.te-metric-purple {
+  background: var(--te-soft-purple);
+}
+
+.te-metric-teal {
+  background: var(--te-soft-teal);
+}
+
+.te-metric-orange {
+  background: var(--te-soft-orange);
+}
+
+/* The smallest window has no room for the counts. */
+@media (max-height: 640px) {
+  .te-overview {
+    display: none;
+  }
+}
+
+.te-screen .te-devices h1 {
+  font-size: var(--te-fs-block);
+}
+
+.te-devices-sub {
+  color: var(--te-muted);
+  font-size: var(--te-fs-body-small);
+}
+
+.te-screen .te-devices-sub {
+  margin: 0;
+}
+
+.te-devices-wait,
+.te-devices-nomatch {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  color: var(--te-muted);
+}
+
+.te-devices-group {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.te-devices-group > header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.te-screen .te-devices-group h2 {
+  margin: 0;
+  font-size: var(--te-fs-group);
+  font-weight: 600;
+}
+
+.te-devices-group > header span {
+  color: var(--te-muted);
+  font-size: var(--te-fs-caption);
+}
+
+.te-devices-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--te-card-min), 1fr));
+  gap: var(--te-gap);
+}
+
+.te-dev {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 15px;
+}
+
+.te-dev-multi {
+  grid-row: span 2;
+}
+
+.te-dev-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+}
+
+.te-dev-name {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.te-dev-name b,
+.te-dev-name > span:first-child:not(.te-dev-status) {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.te-dev-status {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 16px;
+  color: var(--te-muted);
+  font-size: var(--te-fs-micro);
+  white-space: nowrap;
+}
+
+.te-dev-status .te-dot {
+  margin: 0;
+}
+
+.te-dev-status-bad {
+  color: var(--te-danger);
+  font-weight: 600;
+}
+
+.te-root .te-dev-retry {
+  font-size: var(--te-fs-caption);
+  font-weight: 700;
+}
+
+.te-spin {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--te-soft-blue);
+  border-top-color: var(--te-brand);
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .te-spin {
+    animation: te-spin 0.8s linear infinite;
+  }
+}
+
+@keyframes te-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.te-dev-channels {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.te-dev-channels li {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  border-top: 1px solid var(--te-outline-variant);
+  font-size: var(--te-fs-body-small);
+}
+
+.te-dev-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--te-outline-variant);
+  color: var(--te-muted);
+  font-size: var(--te-fs-caption);
+  white-space: nowrap;
+}
+
+.te-dev-head + .te-dev-foot {
+  margin-top: 14px;
+}
+
+.te-dev-foot span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.te-empty-warn .te-empty-icon {
+  width: auto;
+  height: auto;
+  background: none;
+}
+
+.te-empty-warn .te-iconbox {
+  width: 56px;
+  height: 56px;
+  border-radius: 18px;
+}
+
+.te-empty-warn .te-btn {
+  min-width: 240px;
+}
+
+/* Locked while its command is on the way, but still readable. */
+.te-root .te-dev .te-switch:disabled {
+  opacity: 0.65;
+}
+
+.te-root .te-location:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
 /* Where the sign-in will be, while the kept session is looked for. */
 .te-restoring {
   margin: auto 0;
@@ -1535,4 +1824,42 @@ button.te-setting {
 
 .te-session-ended p {
   margin: 0;
+}
+
+/* A long device name takes a second line, as in the mock-up. */
+.te-dev-head .te-dev-name b {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.te-root .te-dev-retry {
+  min-height: 0;
+  padding: 0 2px;
+  line-height: inherit;
+}
+
+.te-metric dd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.te-metric dd::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--te-brand);
+}
+
+.te-metric-purple dd::before {
+  background: var(--te-violet);
+}
+
+.te-metric-teal dd::before {
+  background: var(--te-teal);
+}
+
+.te-metric-orange dd::before {
+  background: var(--te-amber);
 }

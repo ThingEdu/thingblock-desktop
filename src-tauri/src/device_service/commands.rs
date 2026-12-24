@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use super::bridge::DeviceList;
 use super::{Config, DeviceService, Keys, Notify, PublicState, Timing};
 use crate::identity::commands::IdentityState;
 use crate::identity::Phase;
@@ -263,52 +264,70 @@ fn prepare(
     })
 }
 
-/// The device list for the Devices screen.
-#[derive(Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DevicesList {
-    pub devices: Vec<super::bridge::Device>,
-}
-
 /// `Err` carries a stable code the screen maps to a message: `not_ready`, `no_location`, `not_signed_in`, `unavailable`.
 #[tauri::command]
 pub async fn devices_list(
     state: State<'_, DeviceState>,
     identity: State<'_, IdentityState>,
-) -> Result<DevicesList, &'static str> {
+) -> Result<DeviceList, &'static str> {
     let shell = identity.identity.state().await;
-    list_for_shell(&state.service, &shell)
-        .await
-        .map(|devices| DevicesList { devices })
+    list_for_shell(&state.service, &shell).await
 }
 
-/// The list, only for the adult the service is signed in as: never for a guest, a student or
+/// Switch one device (or one of its channels). `Err` carries `refused`, `busy`, `no_answer`,
+/// `not_found`, `unavailable`, or one of the list's codes.
+#[tauri::command]
+pub async fn devices_control(
+    state: State<'_, DeviceState>,
+    identity: State<'_, IdentityState>,
+    id: String,
+    element: Option<i64>,
+    on: bool,
+) -> Result<(), &'static str> {
+    let shell = identity.identity.state().await;
+    control_for_shell(&state.service, &shell, &id, element, on).await
+}
+
+/// The devices belong to the adult the service is signed in as: never a guest, a student or
 /// somebody else's leftover account. While a sign-in runs the marker already names the new person
-/// but the service may still hold the previous one, so there is no list then; the check is made
-/// again after the read, for a sign-in that started during it.
+/// but the service may still hold the previous one, so nobody may use it then.
+fn allowed(
+    service: &DeviceService,
+    shell: &crate::identity::PublicState,
+) -> Result<(), &'static str> {
+    if service.sign_in_in_flight() {
+        Err("not_ready")
+    } else if !may_list(shell, service.account_marker().as_deref()) {
+        Err("not_signed_in")
+    } else {
+        Ok(())
+    }
+}
+
+/// The list, checked before the read and again after it, for a sign-in that started during it.
 pub async fn list_for_shell(
     service: &DeviceService,
     shell: &crate::identity::PublicState,
-) -> Result<Vec<super::bridge::Device>, &'static str> {
-    use super::BridgeError::*;
-    let allowed = || {
-        if service.sign_in_in_flight() {
-            Err("not_ready")
-        } else if !may_list(shell, service.account_marker().as_deref()) {
-            Err("not_signed_in")
-        } else {
-            Ok(())
-        }
-    };
-    allowed()?;
-    let devices = service.list_devices().await.map_err(|e| match e {
-        NotReady => "not_ready",
-        NoLocation => "no_location",
-        NotSignedIn => "not_signed_in",
-        Http => "unavailable",
-    })?;
-    allowed()?;
-    Ok(devices)
+) -> Result<DeviceList, &'static str> {
+    allowed(service, shell)?;
+    let devices = service.list_devices().await.map_err(|e| e.code())?;
+    let location = service.location_name().await;
+    allowed(service, shell)?;
+    Ok(DeviceList { devices, location })
+}
+
+/// The command, under the same checks before and after as the list.
+pub async fn control_for_shell(
+    service: &DeviceService,
+    shell: &crate::identity::PublicState,
+    id: &str,
+    element: Option<i64>,
+    on: bool,
+) -> Result<(), &'static str> {
+    allowed(service, shell)?;
+    let result = service.control_power(id, element, on).await;
+    allowed(service, shell)?;
+    result.map_err(|e| e.code())
 }
 
 /// The service's answer to `sign_in` as the Devices screen needs it: `Ok`, or a stable code.

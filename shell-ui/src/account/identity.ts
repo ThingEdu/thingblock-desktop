@@ -38,17 +38,32 @@ export interface ResendResult {
   nextResendInSec?: number | null;
   resendsLeftThisHour?: number | null;
 }
-/** One device of the read-only list. No token, no control. */
+export type Power = 'on' | 'off' | 'unknown';
+
+/** One channel of a device; `element` is sent back to switch just this one. */
+export interface DeviceChannel {
+  element: number;
+  label: string;
+  power: Power;
+}
+
+/** One device of the list. No token ever. */
 export interface DeviceRow {
   id: string;
   name: string;
   kind: string;
   room?: string | null;
-  power: 'on' | 'off' | 'unknown';
+  /** `on` when any channel is on. */
+  power: Power;
+  channels?: DeviceChannel[];
+  /** Only a device with `power` can be switched. */
+  capabilities?: string[];
 }
 
 export interface DevicesList {
   devices: DeviceRow[];
+  /** The name of the open location, when the service says one. */
+  location?: string | null;
 }
 
 /** The device service, as the home screen may know it. */
@@ -99,6 +114,8 @@ export const identity = {
   devicesSignIn: (password: string, email?: string) =>
     invoke<void>('devices_sign_in', { password, email: email ?? null }),
   devicesList: () => invoke<DevicesList>('devices_list'),
+  devicesControl: (id: string, element: number | null, on: boolean) =>
+    invoke<void>('devices_control', { id, element, on }),
   devicesState: () => invoke<DevicesState>('devices_state'),
   capabilities: () => invoke<Capabilities>('shell_capabilities'),
   openNotebook: () => invoke<NotebookResult>('notebook_open'),

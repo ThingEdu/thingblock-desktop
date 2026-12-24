@@ -123,6 +123,16 @@ export function NavItem({
   );
 }
 
+/** The open location, above the devices entry. It only names it: there is nothing to choose yet. */
+export function LocationButton({ label, name }: { label: string; name: string }) {
+  return (
+    <button type="button" className="te-location" aria-label={`${label}: ${name}`} title={name} disabled>
+      <Icon name="hub" size={18} />
+      <span>{name}</span>
+    </button>
+  );
+}
+
 /** Now, read again every second so the minute turns on time. */
 function useNow(): Date {
   const [now, setNow] = useState(() => new Date());

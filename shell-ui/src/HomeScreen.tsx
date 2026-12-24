@@ -3,18 +3,20 @@ import { PRODUCTS, type ProductId } from './products';
 import type { TileId } from './tiles';
 import { DeviceBand, ProductCard, Products } from './ui';
 import { UnsavedWork } from './UnsavedWork';
-import { useDeviceCount } from './useDeviceCount';
 
 /** Signed in: the products side by side, the class devices apart underneath. */
 export function HomeScreen({
   tiles,
   offline,
+  count,
   onProduct,
   onDevices,
   onBackToEditor,
 }: {
   tiles: TileId[];
   offline: boolean;
+  /** `null` until the list has really been read: a number that is not known is not shown. */
+  count: { n: number; on: number } | null;
   onProduct: (id: ProductId) => void | Promise<unknown>;
   onDevices: () => void;
   /** Given while a programming window from before the session ran out is still open. */
@@ -22,7 +24,6 @@ export function HomeScreen({
 }) {
   useLang();
   const devices = tiles.includes('devices');
-  const count = useDeviceCount(devices && !offline);
   return (
     <div className="te-content">
       {onBackToEditor && (

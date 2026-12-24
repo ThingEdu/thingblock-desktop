@@ -1,46 +1,180 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
-import { identity, onDevicesChanged, type DeviceRow, type DevicesState } from './account/identity';
+import { identity, type DeviceRow, type Power } from './account/identity';
 import { t, useLang, type Key } from './i18n';
 import {
-  Columns,
+  Button,
+  ChipGroup,
   Dialog,
   EmptyState,
-  IconButton,
-  ListCard,
-  NavBar,
+  IconBox,
   PasswordField,
-  Row,
-  ScreenBody,
-  SectionHeader,
-  SkeletonList,
-  StatusDot,
+  Switch,
   TextField,
   useEscape,
   type IconName,
+  type Tone,
 } from './ui';
+import { sendKey, type ClassDevices, type Send } from './useClassDevices';
 
-type Rows = { kind: 'loading' } | { kind: 'rows'; rows: DeviceRow[] } | { kind: 'error'; code: string };
+/** Icon, tint and name of a kind; a kind this build does not know is "other". */
+const KINDS: Record<string, { icon: IconName; tone: Tone; name: Key }> = {
+  light: { icon: 'bulb', tone: 'orange', name: 'devices.kind.light' },
+  switch: { icon: 'plug', tone: 'teal', name: 'devices.kind.switch' },
+  plug: { icon: 'plug', tone: 'teal', name: 'devices.kind.plug' },
+  curtain: { icon: 'hub', tone: 'blue', name: 'devices.kind.curtain' },
+  ac: { icon: 'hub', tone: 'blue', name: 'devices.kind.ac' },
+  fan: { icon: 'hub', tone: 'blue', name: 'devices.kind.fan' },
+  tv: { icon: 'hub', tone: 'blue', name: 'devices.kind.tv' },
+  button: { icon: 'hub', tone: 'blue', name: 'devices.kind.button' },
+  sensor: { icon: 'hub', tone: 'blue', name: 'devices.kind.sensor' },
+};
+const OTHER = { icon: 'hub' as IconName, tone: 'blue' as Tone, name: 'devices.kind.other' as Key };
 
-const ICONS: Record<string, IconName> = { light: 'bulb', switch: 'swt', plug: 'plug' };
+const GROUPS: { title: Key; has: (kind: string) => boolean }[] = [
+  { title: 'devices.group.switches', has: (kind) => kind === 'switch' || kind === 'plug' },
+  { title: 'devices.group.lights', has: (kind) => kind === 'light' },
+  { title: 'devices.group.other', has: (kind) => !['switch', 'plug', 'light'].includes(kind) },
+];
 
-/** Rooms in the order they first appear; devices without one come last. */
-export function byRoom(rows: DeviceRow[]): { room: string | null; devices: DeviceRow[] }[] {
-  const rooms = new Map<string | null, DeviceRow[]>();
-  for (const device of rows) {
-    const room = device.room?.trim() || null;
-    rooms.set(room, [...(rooms.get(room) ?? []), device]);
+const roomOf = (device: DeviceRow) => device.room?.trim() || null;
+
+/** The groups of the devices, in the order they first appear. */
+export function roomsOf(rows: DeviceRow[]): string[] {
+  return Array.from(new Set(rows.map(roomOf).filter((room): room is string => room !== null)));
+}
+
+/** A status line under a name: how the last press went, else what the service says. */
+function Status({ power, send, onRetry }: { power: Power; send?: Send; onRetry: (on: boolean) => void }) {
+  if (send?.status === 'sending') {
+    return (
+      <span className="te-dev-status" role="status">
+        <span className="te-spin" aria-hidden="true" />
+        {t('devices.state.sending')}
+      </span>
+    );
   }
-  return Array.from(rooms, ([room, devices]) => ({ room, devices })).sort(
-    (a, b) => Number(a.room === null) - Number(b.room === null),
+  if (send?.status === 'failed') {
+    return (
+      <span className="te-dev-status te-dev-status-bad" role="status">
+        {t('devices.state.noAnswer')}
+        <button type="button" className="te-link te-dev-retry" onClick={() => onRetry(send.on)}>
+          {t('devices.send.retry')}
+        </button>
+      </span>
+    );
+  }
+  return (
+    <span className="te-dev-status">
+      <i className={`te-dot te-dot-${power === 'on' ? 'ok' : 'off'}`} aria-hidden="true" />
+      {t(power === 'on' ? 'devices.state.on' : power === 'off' ? 'devices.state.off' : 'devices.state.unknown')}
+    </span>
   );
 }
 
-/** An unknown state says nothing: sensors and hubs always are, and it would look like a fault. */
-function power(device: DeviceRow) {
-  if (device.power === 'unknown') return undefined;
-  const on = device.power === 'on';
-  return <StatusDot tone={on ? 'ok' : 'off'}>{t(on ? 'devices.state.on' : 'devices.state.off')}</StatusDot>;
+/** While it is being sent the switch already shows what was asked, locked; an unknown state is off. */
+function PowerSwitch({
+  label,
+  power,
+  send,
+  onPress,
+}: {
+  label: string;
+  power: Power;
+  send?: Send;
+  onPress: (on: boolean) => void;
+}) {
+  const sending = send?.status === 'sending';
+  const checked = sending ? send.on : power === 'on';
+  return <Switch label={label} checked={checked} disabled={sending} onToggle={() => onPress(!checked)} />;
+}
+
+function DeviceCard({ device, sends, onSend }: { device: DeviceRow } & Pick<ClassDevices, 'sends'> & { onSend: ClassDevices['send'] }) {
+  const kind = KINDS[device.kind] ?? OTHER;
+  const channels = device.channels ?? [];
+  // Sensors and buttons have no power: no switch, and no state the service could give.
+  const switchable = (device.capabilities ?? []).includes('power');
+  const many = switchable && channels.length >= 2;
+  const only = channels.length === 1 ? channels[0].element : null;
+  const onlySend = sends[sendKey(device.id, only)];
+  const press = (element: number | null) => (on: boolean) => void onSend(device.id, element, on);
+  return (
+    <article className={`te-card te-dev${many ? ' te-dev-multi' : ''}`} aria-label={device.name}>
+      <div className="te-dev-head">
+        <IconBox icon={kind.icon} tone={kind.tone} />
+        <span className="te-dev-name">
+          <b title={device.name}>{device.name}</b>
+          {switchable && !many && <Status power={device.power} send={onlySend} onRetry={press(only)} />}
+        </span>
+        {switchable && !many && (
+          <PowerSwitch label={device.name} power={device.power} send={onlySend} onPress={press(only)} />
+        )}
+      </div>
+      {many && (
+        <ul className="te-dev-channels">
+          {channels.map((channel) => {
+            const send = sends[sendKey(device.id, channel.element)];
+            const label = channel.label || String(channel.element);
+            return (
+              <li key={channel.element}>
+                <span className="te-dev-name">
+                  <span>{label}</span>
+                  <Status power={channel.power} send={send} onRetry={press(channel.element)} />
+                </span>
+                <PowerSwitch
+                  label={`${device.name} · ${label}`}
+                  power={channel.power}
+                  send={send}
+                  onPress={press(channel.element)}
+                />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <footer className="te-dev-foot">
+        <span>{roomOf(device) ?? t('devices.room.none')}</span>
+        <span>{t(kind.name)}</span>
+      </footer>
+    </article>
+  );
+}
+
+/** `''` is all, `-` the ungrouped, `r:<name>` one group. */
+function DeviceGrid({ rows, devices }: { rows: DeviceRow[]; devices: ClassDevices }) {
+  const [chosen, setChosen] = useState('');
+  const rooms = roomsOf(rows);
+  const options = [
+    { value: '', label: t('devices.filter.all') },
+    ...rooms.map((room) => ({ value: `r:${room}`, label: room })),
+    { value: '-', label: t('devices.room.none') },
+  ];
+  // A group that has gone falls back to all.
+  const filter = options.some((o) => o.value === chosen) ? chosen : '';
+  const visible = rows.filter((d) => !filter || (filter === '-' ? roomOf(d) === null : `r:${roomOf(d)}` === filter));
+  return (
+    <>
+      <ChipGroup label={t('devices.overview.groups')} options={options} value={filter} onChange={setChosen} />
+      {visible.length === 0 && <p className="te-devices-nomatch">{t('devices.filter.none')}</p>}
+      {GROUPS.map(({ title, has }) => {
+        const group = visible.filter((d) => has(d.kind));
+        if (group.length === 0) return null;
+        return (
+          <section key={title} className="te-devices-group" aria-label={t(title)}>
+            <header>
+              <h2>{t(title)}</h2>
+              <span>{t(group.length === 1 ? 'devices.countOne' : 'devices.count', { n: group.length })}</span>
+            </header>
+            <div className="te-devices-grid">
+              {group.map((device) => (
+                <DeviceCard key={device.id} device={device} sends={devices.sends} onSend={devices.send} />
+              ))}
+            </div>
+          </section>
+        );
+      })}
+    </>
+  );
 }
 
 /**
@@ -134,119 +268,50 @@ function PasswordBox({
   );
 }
 
-/** The Devices screen: the read-only list of the devices, by room. Nothing here switches one. */
-export function DevicesScreen({ onBack }: { onBack: () => void }) {
+/** The Devices screen: the class devices by kind, each switched from its card. */
+export function DevicesScreen({ devices, onBack }: { devices: ClassDevices; onBack: () => void }) {
   useLang();
-  const [state, setState] = useState<DevicesState | null>(null);
-  const [rows, setRows] = useState<Rows>({ kind: 'loading' });
-  // Grows with every "Làm mới" / "Thử lại": the state and the list are read again.
-  const [round, setRound] = useState(0);
   useEscape(onBack);
-  useEffect(() => {
-    let alive = true;
-    let stop: (() => void) | undefined;
-    onDevicesChanged((next) => alive && setState(next))
-      .then((unlisten) => (alive ? (stop = unlisten) : unlisten()))
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-      stop?.();
-    };
-  }, []);
-  useEffect(() => {
-    let alive = true;
-    identity
-      .devicesState()
-      .then((current) => alive && current && setState(current))
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [round]);
-
+  const { state, listing } = devices;
   // While the shell signs the service in there is nothing to ask and nothing to list yet. A box
   // the person already sent stays: it is the one that says how that attempt went.
   const [sent, setSent] = useState(false);
   const signingIn = state?.signingIn === true;
-  const ready = state?.state === 'ready' && state.signedIn && !signingIn;
   const needsPassword = state?.state === 'ready' && !state.signedIn && (!signingIn || sent);
-  const down = state !== null && state.state !== 'ready' && state.state !== 'starting';
-  useEffect(() => {
-    if (!ready) return;
-    let alive = true;
-    setRows({ kind: 'loading' });
-    identity
-      .devicesList()
-      .then((list) => alive && setRows({ kind: 'rows', rows: list.devices }))
-      .catch((code) =>
-        alive &&
-        // An account without a location (home) has nothing to list: the empty state, not an error.
-        setRows(String(code) === 'no_location' ? { kind: 'rows', rows: [] } : { kind: 'error', code: String(code) }),
-      );
-    return () => {
-      alive = false;
-    };
-  }, [ready, state?.thingeduState, round]);
-
-  const failed = down || (ready && rows.kind === 'error');
-  const listed = ready && rows.kind === 'rows' ? rows.rows : null;
-  const again = () => {
-    setRows({ kind: 'loading' });
-    setRound((n) => n + 1);
-  };
 
   let body;
   if (needsPassword) {
-    body = <ScreenBody>{null}</ScreenBody>;
-  } else if (failed) {
+    body = null;
+  } else if (listing.kind === 'error') {
     body = (
-      <EmptyState icon="alert" error title={t('devices.error.title')} actionLabel={t('devices.retry')} onAction={again} />
+      <div className="te-empty te-empty-warn">
+        <span className="te-empty-icon">
+          <span aria-hidden="true">
+            <IconBox icon="hub" tone="orange" />
+          </span>
+        </span>
+        <h2 role="alert">{t('devices.error.title')}</h2>
+        <Button onPress={devices.refresh}>{t('devices.retry')}</Button>
+      </div>
     );
-  } else if (!listed) {
+  } else if (listing.kind === 'loading') {
     body = (
-      <ScreenBody busy>
-        {signingIn && (
-          <p className="te-note te-linking" role="status">
-            {t('devices.status.linking')}
-          </p>
-        )}
-        <Columns>
-          <SkeletonList widths={[62, 38, 44, 55]} />
-          <SkeletonList widths={[46, 58, 40]} />
-        </Columns>
-      </ScreenBody>
+      <p className="te-devices-wait" role="status">
+        {t(signingIn ? 'devices.status.linking' : 'devices.loading')}
+      </p>
     );
-  } else if (listed.length === 0) {
+  } else if (listing.rows.length === 0) {
     body = <EmptyState icon="devices" title={t('devices.empty.title')} hint={t('devices.empty.hint')} />;
   } else {
-    body = (
-      <ScreenBody>
-        <Columns>
-          {byRoom(listed).map(({ room, devices }) => (
-            <section key={room ?? ''} aria-label={room ?? t('devices.room.none')}>
-              <SectionHeader>{room ?? t('devices.room.none')}</SectionHeader>
-              <ListCard>
-                {devices.map((device) => (
-                  <Row
-                    key={device.id}
-                    icon={ICONS[device.kind] ?? 'hub'}
-                    title={device.name}
-                    subtitle={power(device)}
-                  />
-                ))}
-              </ListCard>
-            </section>
-          ))}
-        </Columns>
-      </ScreenBody>
-    );
+    body = <DeviceGrid rows={listing.rows} devices={devices} />;
   }
 
   return (
-    <>
-      <NavBar backLabel={t('common.back')} onBack={onBack} title={t('devices.title')}>
-        {listed && listed.length > 0 && <IconButton label={t('devices.refresh')} icon="refresh" onPress={again} />}
-      </NavBar>
+    <div className="te-content te-devices" aria-busy={(listing.kind === 'loading' && !needsPassword) || undefined}>
+      <div>
+        <h1>{t('band.title')}</h1>
+        <p className="te-devices-sub">{t('devices.sub')}</p>
+      </div>
       {body}
       {needsPassword && (
         <PasswordBox
@@ -256,6 +321,30 @@ export function DevicesScreen({ onBack }: { onBack: () => void }) {
           retryAfter={state?.retryAfterSec}
         />
       )}
-    </>
+    </div>
+  );
+}
+
+/** The sidebar's "Trong lớp": counted from the list on screen, so nothing is made up. */
+export function ClassOverview({ rows }: { rows: DeviceRow[] }) {
+  useLang();
+  const cells: [Tone, number, Key][] = [
+    ['blue', rows.length, 'devices.title'],
+    ['purple', roomsOf(rows).length, 'devices.overview.groups'],
+    ['teal', rows.filter((d) => d.power === 'on').length, 'devices.overview.on'],
+    ['orange', rows.filter((d) => d.power === 'off').length, 'devices.overview.off'],
+  ];
+  return (
+    <section className="te-overview" aria-label={t('devices.overview.title')}>
+      <h2>{t('devices.overview.title')}</h2>
+      <dl>
+        {cells.map(([tone, n, name]) => (
+          <div key={name} className={`te-metric te-metric-${tone}`}>
+            <dt>{t(name)}</dt>
+            <dd>{n}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 }
