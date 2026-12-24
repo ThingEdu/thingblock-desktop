@@ -36,6 +36,7 @@
     "allow-identity-logout",
     "allow-identity-open-web",
     "allow-identity-resend-code",
+    "allow-identity-restore-skip",
     "allow-identity-reset",
     "allow-identity-state",
     "allow-identity-verify-email",

@@ -59,6 +59,7 @@ fn timing() -> Timing {
         tick: Duration::from_secs(1),
         unit: Duration::from_millis(10),
         waiter_max: Duration::from_secs(2),
+        store_wait: Duration::from_millis(300),
     }
 }
 
@@ -2387,4 +2388,65 @@ async fn a_student_has_no_email_even_after_the_session_ran_out() {
     assert_eq!(f.identity.state().await.email, None);
     f.identity.expire().await;
     assert_eq!(f.identity.state().await.email, None);
+}
+
+/// An update of an ad-hoc signed app makes macOS ask for the Keychain password; until it is
+/// answered the kept session cannot be read. The person can go on without it.
+#[tokio::test]
+async fn a_keychain_that_does_not_answer_can_be_left_for_a_new_sign_in() {
+    let f = fixture().await;
+    remembered_on_disk(&f).await;
+    let restarted = new_identity(&f.server, &f.store, &f.events, &f.dir);
+    f.store.hold(true);
+    let restoring = {
+        let identity = restarted.clone();
+        tokio::spawn(async move { identity.restore_and_announce().await })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(restarted.state().await.restoring);
+    restarted.give_up_restore().await;
+    let state = restarted.state().await;
+    assert_eq!((state.state, state.restoring), (Phase::Guest, false));
+    // A new sign-in does not wait for the same box either; it is then not kept.
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/adult/login",
+        ok(tokens("adult", 600_000, "REFRESH-NEW")),
+    )
+    .await;
+    let started = std::time::Instant::now();
+    restarted.login("co.lan@example.com", "pw").await.unwrap();
+    assert!(started.elapsed() < Duration::from_secs(3));
+    let state = restarted.state().await;
+    assert_eq!((state.state, state.remembered), (Phase::SignedIn, false));
+    // The answer that comes later does not put the old session over the new one.
+    f.store.hold(false);
+    restoring.await.unwrap();
+    let state = restarted.state().await;
+    assert_eq!((state.state, state.remembered), (Phase::SignedIn, false));
+}
+
+#[tokio::test]
+async fn a_keychain_answered_after_the_wait_was_left_still_restores() {
+    let f = fixture().await;
+    remembered_on_disk(&f).await;
+    let restarted = new_identity(&f.server, &f.store, &f.events, &f.dir);
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/refresh",
+        ok(tokens("adult", 600_000, "REFRESH-2")),
+    )
+    .await;
+    f.store.hold(true);
+    let restoring = {
+        let identity = restarted.clone();
+        tokio::spawn(async move { identity.restore_and_announce().await })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    restarted.give_up_restore().await;
+    f.store.hold(false);
+    restoring.await.unwrap();
+    assert_eq!(restarted.state().await.state, Phase::SignedIn);
 }

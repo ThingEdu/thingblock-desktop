@@ -42,6 +42,7 @@ const COMMANDS: &[&str] = &[
     "identity_logout",
     "identity_open_web",
     "identity_resend_code",
+    "identity_restore_skip",
     "identity_reset",
     "identity_state",
     "identity_verify_email",

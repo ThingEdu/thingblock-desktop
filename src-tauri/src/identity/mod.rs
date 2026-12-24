@@ -92,6 +92,8 @@ pub struct Timing {
     pub unit: Duration,
     /// How long a caller that needs an access token waits for a refresh that is running.
     pub waiter_max: Duration,
+    /// How long a sign-in waits for the secret store to keep the session.
+    pub store_wait: Duration,
 }
 
 impl Default for Timing {
@@ -103,6 +105,7 @@ impl Default for Timing {
             tick: Duration::from_secs(15),
             unit: Duration::from_secs(1),
             waiter_max: Duration::from_secs(18),
+            store_wait: Duration::from_secs(15),
         }
     }
 }
@@ -338,6 +341,8 @@ pub fn normalize_code(raw: &str) -> Option<String> {
 
 struct Shared {
     restored: AtomicBool,
+    /// The person did not wait for the kept session (see `give_up_restore`).
+    given_up: AtomicBool,
     /// One `establish` at a time, so the "is there a session" check and the write are one step.
     establish_gate: Mutex<()>,
     /// Set once the secret store has refused: it is not asked again during this run.
@@ -379,6 +384,7 @@ impl Identity {
         Self {
             shared: Arc::new(Shared {
                 restored: AtomicBool::new(false),
+                given_up: AtomicBool::new(false),
                 establish_gate: Mutex::new(()),
                 store_refused: AtomicBool::new(false),
                 api,
@@ -397,7 +403,7 @@ impl Identity {
 
     pub async fn state(&self) -> PublicState {
         let mut state = self.shared.session.lock().await.public();
-        state.restoring = !self.is_restored();
+        state.restoring = self.is_restoring();
         state
     }
 
@@ -406,7 +412,7 @@ impl Identity {
     pub async fn who(&self) -> (u64, PublicState) {
         let session = self.shared.session.lock().await;
         let mut state = session.public();
-        state.restoring = !self.is_restored();
+        state.restoring = self.is_restoring();
         (session.generation, state)
     }
 
@@ -447,7 +453,7 @@ impl Identity {
 
     fn emit(&self, state: &PublicState) {
         let mut state = state.clone();
-        state.restoring = !self.is_restored();
+        state.restoring = self.is_restoring();
         self.shared.events.changed(&state);
     }
 
@@ -645,13 +651,19 @@ impl Identity {
                 .map(|e| e.trim().to_string()),
         };
         // A new sign-in replaces whoever was kept on this computer.
-        self.forget_stored().await;
         let stored = StoredSession {
             refresh: tokens.refresh_token.expose().to_string(),
             window_sec: tokens.refresh_retry_window_sec,
             first_send_ms: None,
         };
-        let remembered = self.persist(&profile, &stored).await;
+        // A secret store that does not answer must not hold the sign-in: the session is then
+        // for this run only.
+        let remembered = tokio::time::timeout(self.shared.timing.store_wait, async {
+            self.forget_stored().await;
+            self.persist(&profile, &stored).await
+        })
+        .await
+        .unwrap_or(false);
         let state = {
             let mut session = self.shared.session.lock().await;
             *session = Session {
@@ -745,9 +757,13 @@ impl Identity {
         };
         let store = self.shared.store.clone();
         let account = profile.sub.clone();
+        let epoch = self.shared.epoch.load(Ordering::SeqCst);
         let asked = std::time::Instant::now();
         let loaded = blocking(move || store.load(&account)).await;
         timed("restore: keychain", asked, "done");
+        if self.overtaken(epoch).await {
+            return;
+        }
         let raw = match loaded {
             Ok(Some(raw)) => zeroize::Zeroizing::new(raw),
             Ok(None) => {
@@ -1048,6 +1064,30 @@ impl Identity {
         session.profile.as_ref().and_then(|p| p.email.clone())
     }
 
+    /// Is the screen still to wait for the kept session?
+    fn is_restoring(&self) -> bool {
+        !self.is_restored() && !self.shared.given_up.load(Ordering::SeqCst)
+    }
+
+    /// "Đăng nhập lại" while the secret store does not answer (on macOS a Keychain password box
+    /// after an update of an ad-hoc signed app): the sign-in is offered at once. Nothing is
+    /// removed: an answer that comes before anyone signed in still restores the session, one that
+    /// comes after is dropped.
+    pub async fn give_up_restore(&self) {
+        if self.is_restored() || self.shared.given_up.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let state = self.state().await;
+        self.emit(&state);
+    }
+
+    /// Someone signed in (or out) while the kept session was still being read.
+    async fn overtaken(&self, epoch: u64) -> bool {
+        self.shared.given_up.load(Ordering::SeqCst)
+            && (self.shared.epoch.load(Ordering::SeqCst) != epoch
+                || self.shared.session.lock().await.refresh.is_some())
+    }
+
     /// Whether start-up has finished looking for a kept session.
     pub fn is_restored(&self) -> bool {
         self.shared.restored.load(Ordering::SeqCst)
@@ -1102,7 +1142,9 @@ impl Identity {
 
     /// Restore, then keep the session fresh for as long as the app runs.
     pub async fn run(self) {
-        self.restore_and_announce().await;
+        // Beside the loop: a sign-in made while the secret store is silent is refreshed too.
+        let restoring = self.clone();
+        tokio::spawn(async move { restoring.restore_and_announce().await });
         loop {
             tokio::time::sleep(self.shared.timing.tick).await;
             self.tick().await;

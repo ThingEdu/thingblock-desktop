@@ -85,6 +85,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
             identity::commands::identity_reset,
             identity::commands::identity_complete_password_change,
             identity::commands::identity_logout,
+            identity::commands::identity_restore_skip,
             identity::commands::identity_cancel,
             identity::commands::identity_open_web,
             notebook::notebook_open,

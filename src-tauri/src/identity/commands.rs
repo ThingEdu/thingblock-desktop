@@ -265,6 +265,13 @@ pub async fn identity_logout(
     Ok(())
 }
 
+/// The Keychain has not answered: offer the sign-in now.
+#[tauri::command]
+pub async fn identity_restore_skip(state: State<'_, IdentityState>) -> Result<(), ()> {
+    state.identity.give_up_restore().await;
+    Ok(())
+}
+
 #[tauri::command]
 pub fn identity_cancel(state: State<'_, IdentityState>) {
     state.identity.cancel();
