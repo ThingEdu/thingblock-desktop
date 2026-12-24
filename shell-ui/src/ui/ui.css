@@ -2399,3 +2399,9 @@ button.te-setting {
   color: var(--te-muted);
   font-size: var(--te-fs-caption);
 }
+
+.te-projects-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
