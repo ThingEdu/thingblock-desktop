@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { setLang, t, useLang } from '../i18n';
 import { Avatar, ChipGroup, Dialog, Icon, IconBox, ScreenBody, SettingCard, useEscape } from '../ui';
 import { LANGUAGES } from '../languages';
+import { stopRobots } from '../remote/session';
 import { identity, type IdentityState } from './identity';
 
 export function displayName(state: IdentityState): string {
@@ -37,6 +38,7 @@ export function AccountScreen({ state, onBack, onSignedOut }: Props) {
   // keeps the person signed in.
   const signOut = async () => {
     try {
+      await stopRobots();
       // Always asked: the shell answers at once when there is no programming window.
       if (!(await identity.closeEditorForSignOut())) return;
       await identity.logout();

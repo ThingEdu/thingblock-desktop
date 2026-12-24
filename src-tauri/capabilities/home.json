@@ -26,6 +26,7 @@
     "allow-identity-verify-email",
     "allow-notebook-open",
     "allow-open-editor",
+    "allow-remote-stopped",
     "allow-shell-capabilities"
   ]
 }

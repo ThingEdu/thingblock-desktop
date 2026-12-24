@@ -18,6 +18,7 @@ mod navigation;
 mod notebook;
 mod pair;
 mod project_file;
+mod remote_stop;
 #[cfg(target_os = "macos")]
 mod terminate_guard;
 mod windows;
@@ -70,6 +71,7 @@ pub fn run() {
         .manage(LinkSidecarState::default())
         .manage(project_file::ProjectFileState::default())
         .manage(windows::CloseGuardState::default())
+        .manage(remote_stop::RemoteStopState::default())
         .invoke_handler(tauri::generate_handler![
             project_file::pick_save_path,
             project_file::pick_open_path,
@@ -98,7 +100,8 @@ pub fn run() {
             device_service::commands::devices_state,
             device_service::commands::devices_list,
             device_service::commands::devices_control,
-            device_service::commands::devices_sign_in
+            device_service::commands::devices_sign_in,
+            remote_stop::remote_stopped
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {
@@ -124,6 +127,8 @@ pub fn run() {
             windows::install_menu(app.handle())?;
             #[cfg(target_os = "macos")]
             terminate_guard::install(app.handle());
+            #[cfg(target_os = "macos")]
+            remote_stop::watch_menus(app.handle());
             identity::commands::install(app.handle(), &app.path().app_data_dir()?);
             device_service::commands::install(
                 app.handle(),
@@ -159,6 +164,10 @@ pub fn run() {
                     api.prevent_close();
                     request_quit(app);
                 }
+                // macOS only: on Windows the home window reports this when the focus merely
+                // moves into its own web view. The page's `blur` covers Windows.
+                #[cfg(target_os = "macos")]
+                (windows::HOME, WindowEvent::Focused(false)) => remote_stop::tell(app),
                 _ => {}
             }
         })
@@ -200,10 +209,19 @@ pub(crate) fn request_quit(app: &tauri::AppHandle) {
     });
 }
 
-/// The steps shared by every way of quitting: let the editor ask about unsaved work, then stop
+/// The steps shared by every way of quitting: stop a robot that Thing Remote drives, let the editor ask about unsaved work, then stop
 /// the sidecar. `false` means the user chose to stay (or a quit is already under way); the app
 /// then keeps running and nothing has been stopped.
 pub(crate) async fn quit_sequence(app: &tauri::AppHandle) -> bool {
+    // First of all: the question below can stay on screen for minutes, and a robot keeps
+    // driving on its last command.
+    if !app
+        .state::<LinkSidecarState>()
+        .closing
+        .load(Ordering::SeqCst)
+    {
+        remote_stop::stop_and_wait(app).await;
+    }
     let state = app.state::<LinkSidecarState>();
     state.quitting.store(true, Ordering::SeqCst);
     if !windows::close_editor_with_guard(app).await {

@@ -150,6 +150,16 @@ released independently; this shell pins to built artifacts.
   the link's own `/resources` route, which works there because the dev origin
   (`http://localhost:8601`) is itself loopback.
 
+## Thing Remote (`shell-ui/src/remote/`)
+
+The home window talks to the link's `/ws/ble` itself (`ws://127.0.0.1:3030/ws/ble`, the one socket
+its CSP allows). A robot keeps its last motor command and its firmware does not stop on
+disconnect, so **every new way of taking the controls away must call `stopRobots()` / `halt()`
+first**, and have a test in `RemoteScreen.test.tsx`. The shell asks for a stop with
+`shell://remote-stop` (`src-tauri/src/remote_stop.rs`): before a quit (it waits for
+`remote_stopped`), on focus loss and on menu tracking (macOS). A frozen or crashed page cannot stop
+anything. Tests use `src/test/fakeLink.ts`; they never touch Bluetooth.
+
 ## Device service (ThingEdges, child process)
 
 `src-tauri/src/device_service/`: the shell starts the ThingEdges service with `--control stdio`, reads

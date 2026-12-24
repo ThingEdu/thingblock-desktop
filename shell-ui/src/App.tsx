@@ -10,7 +10,9 @@ import { HomeScreen } from './HomeScreen';
 import { onLanguageChosen, openEditor, setHomeLanguage } from './host';
 import { setLang, t, useLang } from './i18n';
 import { PRODUCTS, type ProductId } from './products';
-import { RemoteScreen } from './remote';
+import { RemoteScreen } from './remote/RemoteScreen';
+import { stopRobots } from './remote/session';
+import { useRemoteStop } from './remote/useRemoteStop';
 import { visibleTiles, type Capabilities } from './tiles';
 import { useClassDevices } from './useClassDevices';
 import {
@@ -85,6 +87,7 @@ export function App() {
     };
   }, []);
 
+  useRemoteStop();
   const identityState = useIdentity();
   const editorOpen = useEditorOpen();
   const caps = useCapabilities();
@@ -126,6 +129,9 @@ export function App() {
   }, [state]);
 
   const openThingBlock = async () => {
+    // Stop first; leaving the Remote also frees the robot for the programming window.
+    await stopRobots();
+    setScreen((now) => (now === 'remote' ? 'home' : now));
     try {
       await openEditor();
     } catch {
@@ -136,6 +142,7 @@ export function App() {
   const runNotebook = async () => {
     if (openingNotebook.current) return;
     openingNotebook.current = true;
+    void stopRobots();
     try {
       const notice = notebookNotice(await identity.openNotebook());
       if (notice) showToast(notice);
@@ -178,7 +185,7 @@ export function App() {
   if (shown === 'devices') {
     body = <DevicesScreen devices={devices} onBack={home} />;
   } else if (shown === 'remote') {
-    body = <RemoteScreen onBack={home} />;
+    body = <RemoteScreen onBack={home} onOpenEditor={openThingBlock} editorOpen={editorOpen} />;
   } else if (shown === 'account') {
     body = <AccountScreen state={identityState} onBack={home} onSignedOut={home} />;
   } else {
