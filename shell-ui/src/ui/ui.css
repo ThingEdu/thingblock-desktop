@@ -29,7 +29,7 @@
   background: var(--te-canvas);
 }
 
-:where(.te-btn, .te-link, .te-icon-btn, .te-reveal, .te-row, .te-switch, .te-chip, .te-select, .te-pop, .te-dialog-actions, .te-navitem, .te-account-card, .te-product, .te-band, .te-setting, .te-recent-chip, .te-project-open) {
+:where(.te-btn, .te-link, .te-icon-btn, .te-reveal, .te-row, .te-switch, .te-chip, .te-select, .te-pop, .te-dialog-actions, .te-navitem, .te-account-card, .te-product, .te-band, .te-setting, .te-recent-chip, .te-project-open, .te-place) {
   font: inherit;
   color: inherit;
   background: none;
@@ -1535,48 +1535,48 @@ button.te-setting {
 
 /* ---- class devices ---- */
 
-.te-location {
+.te-devices-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 9px 12px;
-  border: 0;
-  border-radius: 12px;
+  gap: 14px;
+}
+
+.te-place {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 320px;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: var(--te-r-pill);
   background: var(--te-soft-blue);
   color: var(--te-ink);
-  font: inherit;
-  font-weight: 500;
-  text-align: left;
+  font-size: var(--te-fs-body-small);
 }
 
-.te-location-menu .te-menu {
-  display: block;
+.te-place b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.te-location-menu .te-pop {
-  left: 0;
-  right: 0;
-  min-width: 0;
-}
-
-.te-location:not(:disabled) {
-  cursor: pointer;
-}
-
-.te-location span {
-  flex: 1;
-}
-
-.te-location svg {
+.te-place svg {
   flex: none;
   color: var(--te-brand);
 }
 
-.te-location span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.te-place span {
+  margin-left: 4px;
+  color: var(--te-brand);
+  font-weight: 600;
+}
+
+.te-pop .te-pop-heading {
+  display: block;
+  padding: 6px 16px;
+  color: var(--te-muted);
+  font-size: var(--te-fs-caption);
 }
 
 .te-overview {
@@ -1802,7 +1802,8 @@ button.te-setting {
 
 .te-dev-foot span:first-child {
   overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .te-empty-warn .te-empty-icon {
@@ -1826,7 +1827,7 @@ button.te-setting {
   opacity: 0.65;
 }
 
-.te-root .te-location:disabled {
+.te-root .te-place:disabled {
   cursor: default;
   opacity: 1;
 }

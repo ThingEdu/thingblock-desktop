@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 
 import { identity, type DeviceRow, type LocationRow, type Power } from './account/identity';
 import { t, useLang, type Key } from './i18n';
@@ -45,21 +45,36 @@ export const notOpen = (rows: DeviceRow[], places: Places) => rows.length === 0 
 /** Is there another location to go to? A service that cannot list them offers none. */
 export const canChoose = ({ location, locations }: Places) => locations.length > (location ? 1 : 0);
 
-/** Every location with how much is in it, the one on screen marked. */
-function LocationMenu({
-  places,
-  onChoose,
-  ...trigger
-}: {
-  places: Places;
-  onChoose: (to: LocationRow) => void;
-  trigger: ReactNode;
-  label?: string;
-  className?: string;
-}) {
+/**
+ * Beside the screen's title, the one place for the location: the one being looked at and, when
+ * there are others, every one of them with how much is in it.
+ */
+function LocationPicker({ places, onChoose }: { places: Places; onChoose: (to: LocationRow) => void }) {
+  const { location } = places;
+  const choosable = canChoose(places);
+  if (!location && !choosable) return null;
+  const label = location ? `${t('devices.location')}: ${location}` : t('devices.location.choose');
+  const inner = (
+    <>
+      <Icon name="home" size={16} />
+      <b title={location ?? undefined}>{location ?? t('devices.location.choose')}</b>
+      {choosable && location && <span>{t('devices.location.change')}</span>}
+      {choosable && <Icon name="down" size={16} />}
+    </>
+  );
+  if (!choosable) {
+    return (
+      <button type="button" className="te-place" aria-label={label} disabled>
+        {inner}
+      </button>
+    );
+  }
   return (
     <Menu
-      {...trigger}
+      className="te-place"
+      trigger={inner}
+      label={label}
+      heading={t('devices.location.choose')}
       align="start"
       disabled={places.switching}
       value={places.locationId ?? ''}
@@ -76,31 +91,6 @@ function LocationMenu({
         if (to) onChoose(to);
       }}
     />
-  );
-}
-
-/** The sidebar's line: the location being looked at, and the way to another one. */
-export function LocationRow({ places, onChoose }: { places: Places; onChoose: (to: LocationRow) => void }) {
-  useLang();
-  const { location } = places;
-  const choosable = canChoose(places);
-  if (!location && !choosable) return null;
-  const label = location ? `${t('devices.location')}: ${location}` : t('devices.location.choose');
-  const inner = (
-    <>
-      <Icon name="hub" size={18} />
-      <span title={location ?? undefined}>{location ?? t('devices.location.choose')}</span>
-      {choosable && <Icon name="more" size={18} />}
-    </>
-  );
-  return choosable ? (
-    <div className="te-location-menu">
-      <LocationMenu places={places} onChoose={onChoose} label={label} className="te-location" trigger={inner} />
-    </div>
-  ) : (
-    <button type="button" className="te-location" aria-label={label} disabled>
-      {inner}
-    </button>
   );
 }
 
@@ -122,16 +112,8 @@ function NoDevices({
           <Icon name="hub" size={30} />
         </span>
         <h2>{t('devices.location.notOpen')}</h2>
-        {canChoose(places) ? (
-          <LocationMenu
-            places={places}
-            onChoose={onChoose}
-            className="te-btn te-btn-primary"
-            trigger={t('devices.location.choose')}
-          />
-        ) : (
-          <Button onPress={onRetry}>{t('devices.retry')}</Button>
-        )}
+        {/* With locations to choose from, the button beside the title is the way on. */}
+        {!canChoose(places) && <Button onPress={onRetry}>{t('devices.retry')}</Button>}
       </div>
     );
   }
@@ -304,7 +286,9 @@ function DeviceGrid({
   const visible = rows.filter((d) => !filter || (filter === '-' ? roomOf(d) === null : `r:${roomOf(d)}` === filter));
   return (
     <>
-      <ChipGroup label={t('devices.overview.groups')} options={options} value={filter} onChange={setChosen} />
+      {rooms.length > 0 && (
+        <ChipGroup label={t('devices.overview.groups')} options={options} value={filter} onChange={setChosen} />
+      )}
       {visible.length === 0 && <p className="te-devices-nomatch">{t('devices.filter.none')}</p>}
       {GROUPS.map(({ title, has }) => {
         const group = visible.filter((d) => has(d.kind));
@@ -474,12 +458,9 @@ export function DevicesScreen({
 
   return (
     <div className="te-content te-devices" aria-busy={(listing.kind === 'loading' && !needsPassword) || undefined}>
-      <div>
+      <div className="te-devices-head">
         <h1>{t('band.title')}</h1>
-        <p className="te-devices-sub">
-          {devices.places.location && `${devices.places.location} · `}
-          {t('devices.sub')}
-        </p>
+        <LocationPicker places={devices.places} onChoose={onChoose} />
       </div>
       {body}
       {needsPassword && (

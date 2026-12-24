@@ -53,7 +53,6 @@ describe('class devices in the frame', () => {
   it('AC4: title, chips from the groups, kinds with their counts, a footer per card', async () => {
     await listed([sensor, lamp, plug, gang]);
     expect(await screen.findByRole('heading', { level: 1, name: 'Thiết bị thông minh' })).toBeInTheDocument();
-    expect(screen.getByText('Đèn, công tắc, cảm biến dùng trong bài học')).toBeInTheDocument();
     expect(inMain().getAllByRole('radio').map((c) => c.textContent)).toEqual(['Tất cả', 'Lab', 'Góc robot', 'Chưa xếp nhóm']);
     await screen.findByRole('article', { name: 'Đèn bàn' });
     expect(inMain().getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Công tắc / Ổ cắm', 'Đèn', 'Thiết bị khác']);
@@ -149,12 +148,13 @@ describe('class devices in the frame', () => {
   it('AC6: nothing is made up: no "offline", no hub card, no location without a name', async () => {
     await listed([{ ...lamp, room: null }]);
     await screen.findByRole('article', { name: 'Đèn bàn' });
-    expect(inMain().getAllByRole('radio').map((c) => c.textContent)).toEqual(['Tất cả', 'Chưa xếp nhóm']);
+    // No group at all: there is nothing to filter by.
+    expect(inMain().queryAllByRole('radio')).toHaveLength(0);
     for (const gone of ['Ngoại tuyến', 'Đã kết nối', 'Bộ điều khiển trung tâm']) expect(screen.queryByText(gone)).toBeNull();
     expect(screen.queryByRole('button', { name: /^Địa điểm/ })).toBeNull();
   });
 
-  it('AC7: the location by name, not pressable, and the counts only on this screen', async () => {
+  it('AC7: the location by name, not pressable with an older service, and the counts only on this screen', async () => {
     await listed(() => ({ devices: [lamp, plug, gang, sensor], location: 'Phòng STEM' }));
     const place = await screen.findByRole('button', { name: 'Địa điểm: Phòng STEM' });
     expect(place).toBeDisabled();
@@ -167,7 +167,7 @@ describe('class devices in the frame', () => {
     ]);
     await userEvent.click(screen.getByRole('button', { name: 'Trang chủ' }));
     expect(screen.queryByRole('region', { name: 'Thiết bị thông minh' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Địa điểm: Phòng STEM' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Địa điểm/ })).toBeNull();
   });
 
   it('reads again every 5 seconds while the screen is open, and not after leaving it', async () => {
@@ -350,7 +350,8 @@ describe('class devices in the frame', () => {
     expect(await screen.findByText('Chưa có thiết bị')).toBeInTheDocument();
     expect(screen.getByText('Thêm bằng app ThingEdu trên điện thoại.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Làm mới' })).toBeNull();
-    expect(inMain().queryAllByRole('button')).toHaveLength(0);
+    // The only button is the location beside the title.
+    expect(inMain().getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Địa điểm: Phòng STEM']);
   });
 
   it('a list that cannot be read is one line and "Thử lại"', async () => {

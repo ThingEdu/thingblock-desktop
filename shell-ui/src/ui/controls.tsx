@@ -106,7 +106,10 @@ export function Menu<T extends string>({
   label,
   className,
   disabled,
+  heading,
 }: {
+  /** A quiet line over the entries. */
+  heading?: string;
   /** With it, `trigger` is the whole content of the button: no arrow is added. */
   className?: string;
   disabled?: boolean;
@@ -178,6 +181,11 @@ export function Menu<T extends string>({
         <>
           <div className="te-menu-outside" data-testid="te-menu-outside" onClick={close} />
           <div ref={list} className={`te-pop te-pop-${align}`} role="menu">
+            {heading && (
+              <span className="te-pop-heading" role="presentation">
+                {heading}
+              </span>
+            )}
             {options.map((o) => (
               <button
                 key={o.value}

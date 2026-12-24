@@ -57,16 +57,19 @@ const show = async (start: string | null, list?: () => unknown) => {
   await openDevices();
   return service;
 };
-/** The sidebar's button that names the location being looked at. */
-const place = (name: string) => within(sidebar()).findByRole('button', { name: `Địa điểm: ${name}` });
+/** The button beside the screen's title that names the location being looked at. */
+const place = (name: string) => within(screen.getByRole('main')).findByRole('button', { name: `Địa điểm: ${name}` });
 const choose = async (option: RegExp) => userEvent.click(screen.getByRole('menuitemradio', { name: option }));
 
 describe('an account with two locations', () => {
-  it('names the location in the sidebar and on the screen, and shows all three devices', async () => {
+  it('names the location beside the title, in that one place only, and shows all three devices', async () => {
     await show('h-test');
-    expect(await place('Test')).toBeEnabled();
+    const button = await place('Test');
+    expect(button).toBeEnabled();
+    expect(button).toHaveTextContent('TestĐổi');
+    expect(main().getByRole('heading', { level: 1 }).parentElement).toContainElement(button);
+    expect(screen.getAllByRole('button', { name: /Địa điểm/ })).toHaveLength(1);
     expect(await screen.findByRole('article', { name: 'Neo One-2' })).toBeInTheDocument();
-    expect(main().getByText(/^Test ·/)).toBeInTheDocument();
     expect(main().getAllByRole('article')).toHaveLength(3);
   });
 
@@ -98,18 +101,19 @@ describe('an account with two locations', () => {
     expect(within(card).queryByRole('switch')).toBeNull();
   });
 
-  it('the sidebar group has the location and the devices entry, and no heading that repeats it', async () => {
+  it('the sidebar group has the devices entry only: no location, no heading that repeats it', async () => {
     await show('h-test');
     await place('Test');
     const group = within(sidebar()).getByRole('navigation', { name: 'Thiết bị thông minh' });
     expect(within(group).queryByRole('heading', { hidden: true })).toBeNull();
-    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['Test', 'Thiết bị thông minh']);
+    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['Thiết bị thông minh']);
     expect(screen.queryByText('Lớp học')).toBeNull();
   });
 
   it('lists every location with its number of devices and marks the one on screen', async () => {
     await show('h-test');
     await userEvent.click(await place('Test'));
+    expect(screen.getByRole('menu')).toHaveTextContent(/^Chọn địa điểm/);
     const items = screen.getAllByRole('menuitemradio');
     expect(items.map((i) => [i.textContent, i.getAttribute('aria-checked')])).toEqual([
       ['Test3 thiết bị', 'true'],
@@ -199,12 +203,12 @@ describe('a location that is not open', () => {
     expect(await screen.findByRole('article', { name: 'Neo One-2' })).toBeInTheDocument();
   });
 
-  it('offers the same in the sidebar, and the home strip says it without a number', async () => {
+  it('the home strip says it without a number; the sidebar offers no location', async () => {
     shell(null);
     render(<App />);
     expect(await screen.findByText('Chưa mở được địa điểm')).toBeInTheDocument();
     expect(screen.queryByText(/0 thiết bị/)).toBeNull();
-    expect(within(sidebar()).getByRole('button', { name: 'Chọn địa điểm' })).toBeEnabled();
+    expect(within(sidebar()).queryByRole('button', { name: /địa điểm/i })).toBeNull();
   });
 
   it('with an older service (no new fields): the same line, "Thử lại", and no way to switch', async () => {

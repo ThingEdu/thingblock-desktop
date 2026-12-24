@@ -4,7 +4,7 @@ import { AccountScreen, displayName } from './account/AccountScreen';
 import { identity, onDevicesChanged, type LocationRow as Location, type NotebookResult } from './account/identity';
 import type { CardView } from './account/SignInPanel';
 import { useEditorOpen, useIdentity } from './account/useIdentity';
-import { ClassOverview, DevicesScreen, LocationRow, notOpen } from './devices';
+import { ClassOverview, DevicesScreen, notOpen } from './devices';
 import { GuestScreen } from './GuestScreen';
 import { HomeScreen } from './HomeScreen';
 import { onHomeVisible, onLanguageChosen, openEditor, setHomeLanguage } from './host';
@@ -346,7 +346,6 @@ export function App() {
       </NavGroup>
       {tiles.includes('devices') && (
         <NavGroup label={t('home.tile.devices')}>
-          {!offline && <LocationRow places={devices.places} onChoose={chooseLocation} />}
           <NavItem icon="devices" current={shown === 'devices'} disabled={offline} onPress={() => setScreen('devices')}>
             {t('band.title')}
           </NavItem>
