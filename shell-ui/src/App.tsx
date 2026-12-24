@@ -4,7 +4,7 @@ import { AccountScreen, displayName } from './account/AccountScreen';
 import { identity, onDevicesChanged, type LocationRow as Location, type NotebookResult } from './account/identity';
 import type { CardView } from './account/SignInPanel';
 import { useEditorOpen, useIdentity } from './account/useIdentity';
-import { AddButton, ClassOverview, DevicesScreen, notOpen } from './devices';
+import { AddButton, ClassOverview, DevicesScreen, notOpen, powerOf } from './devices';
 import { GuestScreen } from './GuestScreen';
 import { HomeScreen } from './HomeScreen';
 import { onHomeVisible, onLanguageChosen, openEditor, setHomeLanguage } from './host';
@@ -303,7 +303,7 @@ export function App() {
     const known = listed && !offline ? listed.rows : null;
     const closed = known !== null && notOpen(known, devices.places);
     const count =
-      known && !closed ? { n: known.length, on: known.filter((d) => d.power === 'on').length } : null;
+      known && !closed ? { n: known.length, on: known.filter((d) => powerOf(d) === 'on').length } : null;
     body = (
       <HomeScreen
         tiles={tiles}

@@ -50,3 +50,18 @@ it('a brightness that is not confirmed goes back to the value of the list', asyn
   await userEvent.click(within(shown).getByRole('button', { name: 'Thử lại' }));
   expect(screen.getByRole('dialog')).toHaveTextContent('Thiết bị không phản hồi');
 });
+
+it('a value remembered for an offline device is neither shown on its switch nor counted', async () => {
+  await openDevices([{ ...lamp, online: false }, gang]);
+  const toggle = screen.getByRole('switch', { name: 'Đèn AT20' });
+  expect(toggle).not.toBeChecked();
+  const counts = screen.getByRole('region', { name: 'Thiết bị thông minh' });
+  expect(Array.from(counts.querySelectorAll('.te-metric')).map((m) => m.textContent)).toEqual([
+    'Thiết bị2',
+    'Nhóm1',
+    'Đang bật1',
+    'Đang tắt0',
+  ]);
+  await userEvent.click(screen.getByRole('button', { name: 'Trang chủ' }));
+  expect(screen.getByRole('button', { name: /2 thiết bị · 1 đang bật/ })).toBeInTheDocument();
+});

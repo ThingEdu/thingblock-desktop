@@ -168,6 +168,9 @@ function NoDevices({
   );
 }
 
+/** What is counted: an offline device is neither on nor off. */
+export const powerOf = (device: DeviceRow): Power => (device.online === false ? 'unknown' : device.power);
+
 export const roomOf = (device: DeviceRow) => device.room?.trim() || null;
 
 /** The groups of the devices, in the order they first appear. */
@@ -238,7 +241,8 @@ export function PowerSwitch({
   const sending = send?.status === 'sending';
   // Not confirmed: back to where it was, whatever the list says.
   const shown = send?.status === 'failed' ? (send.before ?? power) : power;
-  const checked = sending ? send.on : shown === 'on';
+  // Offline: whatever was last heard of it is not shown as its state.
+  const checked = !offline && (sending ? send.on : shown === 'on');
   return (
     <Switch label={label} checked={checked} disabled={sending || offline} onToggle={() => onPress(!checked)} />
   );
@@ -672,8 +676,8 @@ export function ClassOverview({ rows }: { rows: DeviceRow[] }) {
   const cells: [Tone, number, Key][] = [
     ['blue', rows.length, 'devices.title'],
     ['purple', roomsOf(rows).length, 'devices.overview.groups'],
-    ['teal', rows.filter((d) => d.power === 'on').length, 'devices.overview.on'],
-    ['orange', rows.filter((d) => d.power === 'off').length, 'devices.overview.off'],
+    ['teal', rows.filter((d) => powerOf(d) === 'on').length, 'devices.overview.on'],
+    ['orange', rows.filter((d) => powerOf(d) === 'off').length, 'devices.overview.off'],
   ];
   return (
     <section className="te-overview" aria-label={t('band.title')}>
