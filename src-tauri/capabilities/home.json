@@ -10,6 +10,7 @@
     "allow-close-editor-for-sign-out",
     "allow-devices-control",
     "allow-devices-list",
+    "allow-devices-program",
     "allow-devices-sign-in",
     "allow-devices-state",
     "allow-editor-is-open",
@@ -26,6 +27,11 @@
     "allow-identity-verify-email",
     "allow-notebook-open",
     "allow-open-editor",
+    "allow-projects-delete",
+    "allow-projects-download",
+    "allow-projects-list",
+    "allow-projects-open",
+    "allow-projects-rename",
     "allow-remote-stopped",
     "allow-shell-capabilities"
   ]

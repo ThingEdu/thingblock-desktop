@@ -37,6 +37,13 @@ pub struct Device {
     pub channels: Vec<Channel>,
     /// The service's words (`power`, `sensor`, ...): only `power` gets a switch.
     pub capabilities: Vec<String>,
+    /// Power per channel as the service reports it, keyed by element number. For the
+    /// programming window only: its devices may report a state without listing channels.
+    #[serde(skip)]
+    pub on: std::collections::BTreeMap<String, bool>,
+    /// 0 to 100, when the service reports one. For the programming window only.
+    #[serde(skip)]
+    pub brightness: Option<f64>,
 }
 
 /// What the Devices screen lists.
@@ -113,6 +120,18 @@ pub fn join(devices: &Value, states: &Value) -> Vec<Device> {
                 room: d.get("room").and_then(Value::as_str).map(str::to_string),
                 power,
                 channels: channels(d, states.pointer(&format!("/states/{id}/on"))),
+                on: states
+                    .pointer(&format!("/states/{id}/on"))
+                    .and_then(Value::as_object)
+                    .map(|on| {
+                        on.iter()
+                            .filter_map(|(k, v)| Some((k.clone(), v.as_bool()?)))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                brightness: states
+                    .pointer(&format!("/states/{id}/brightness"))
+                    .and_then(Value::as_f64),
                 capabilities: d
                     .get("capabilities")
                     .and_then(Value::as_array)

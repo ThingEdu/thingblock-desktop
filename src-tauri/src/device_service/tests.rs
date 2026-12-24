@@ -100,8 +100,8 @@ class H(http.server.BaseHTTPRequestHandler):
         device = self.path.split("/")[3]
         on = STATES["states"].get(device, {}).get("on", {})
         for key in list(on):
-            if body.get("element") is None or str(body["element"]) == key:
-                on[key] = body["on"]
+            if body.get("action") in ("power", "toggle") and (body.get("element") is None or str(body["element"]) == key):
+                on[key] = body.get("on", not on[key])
         self.reply(200, {"ok": True, "message": "sent"})
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -209,6 +209,9 @@ fn fast() -> Timing {
         retry_wait: Duration::from_millis(300),
         read_wait: Duration::from_secs(15),
         control_wait: Duration::from_secs(30),
+        // Every read asks the service: most tests change the fake between two reads.
+        read_share: Duration::ZERO,
+        location_wait: Duration::from_secs(2),
     }
 }
 
@@ -2178,4 +2181,466 @@ fn a_keyed_build_is_checked_and_its_dmg_says_keyed() {
     assert!(!dmg.join("ThingEdu_1_aarch64.dmg").exists());
     let (ok, _, _, _dir) = run_build(true, true);
     assert!(!ok, "a second file with the key set fails the build");
+}
+
+// ---- the programming window (ADR-12) -----------------------------------------------------
+
+mod editor_window {
+    use std::collections::VecDeque;
+
+    use serde_json::{json, Value};
+
+    use super::*;
+    use crate::device_service::editor::{Caller, EditorDevices, Status};
+    use crate::identity::client::Kind;
+    use crate::identity::{Phase, PublicState};
+
+    /// The shell's session as the commands find it; `then` is what it becomes after that many
+    /// more looks (an account that changes while a command is on its way).
+    #[derive(Clone)]
+    struct Session(Arc<Mutex<Looked>>);
+
+    struct Looked {
+        generation: u64,
+        shell: PublicState,
+        foreign: bool,
+        /// (looks still to come, the generation and session it then becomes)
+        then: VecDeque<(usize, u64, PublicState)>,
+    }
+
+    impl Session {
+        fn new(shell: PublicState) -> Self {
+            Self(Arc::new(Mutex::new(Looked {
+                generation: 1,
+                shell,
+                foreign: false,
+                then: VecDeque::new(),
+            })))
+        }
+        fn become_(&self, shell: PublicState) {
+            let mut s = self.0.lock().unwrap();
+            s.generation += 1;
+            s.shell = shell;
+        }
+        fn foreign(&self, foreign: bool) {
+            self.0.lock().unwrap().foreign = foreign;
+        }
+        fn after(&self, looks: usize, shell: PublicState) {
+            let mut s = self.0.lock().unwrap();
+            let generation = s.generation + 1;
+            s.then.push_back((looks, generation, shell));
+        }
+        fn caller(&self) -> Caller {
+            let mut s = self.0.lock().unwrap();
+            if let Some((left, _, _)) = s.then.front_mut() {
+                if *left == 0 {
+                    let (_, generation, shell) = s.then.pop_front().unwrap();
+                    s.generation = generation;
+                    s.shell = shell;
+                } else {
+                    *left -= 1;
+                }
+            }
+            Caller {
+                generation: s.generation,
+                shell: s.shell.clone(),
+                foreign: s.foreign,
+            }
+        }
+        fn read(&self) -> impl Fn() -> std::future::Ready<Caller> + Clone + Send + Sync + 'static {
+            let this = self.clone();
+            move || std::future::ready(this.caller())
+        }
+    }
+
+    fn signed_out() -> PublicState {
+        PublicState {
+            state: Phase::Guest,
+            sub: None,
+            kind: None,
+            ..adult("tu_a")
+        }
+    }
+
+    fn student(sub: &str) -> PublicState {
+        PublicState {
+            kind: Some(Kind::Student),
+            ..adult(sub)
+        }
+    }
+
+    struct Window {
+        f: Fixture,
+        editor: EditorDevices,
+        session: Session,
+    }
+
+    async fn window(mode: &str) -> Window {
+        Window {
+            f: signed_in_fixture(mode, fast()).await,
+            editor: EditorDevices::default(),
+            session: Session::new(adult("tu_a")),
+        }
+    }
+
+    impl Window {
+        async fn snapshot(&self) -> crate::device_service::editor::Snapshot {
+            self.editor
+                .snapshot(&self.f.service, self.session.read())
+                .await
+        }
+        async fn control(
+            &self,
+            epoch: u64,
+            id: &str,
+            command: Value,
+            retry: bool,
+        ) -> Result<&'static str, &'static str> {
+            let stops = self.editor.pacer.stops();
+            self.editor
+                .control(
+                    &self.f.service,
+                    self.session.read(),
+                    stops,
+                    epoch,
+                    id,
+                    &command,
+                    retry,
+                )
+                .await
+        }
+        async fn toggle(&self, epoch: u64) -> Result<&'static str, &'static str> {
+            self.control(epoch, "l1", json!({"action": "toggle"}), false)
+                .await
+        }
+    }
+
+    /// For the editor's own contract test (`SHELL_CONTRACT_DIR`, see its `shell-devices`).
+    fn contract_file(name: &str, value: &impl serde::Serialize) {
+        if let Some(dir) = std::env::var_os("SHELL_CONTRACT_DIR") {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                Path::new(&dir).join(name),
+                serde_json::to_vec_pretty(value).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn the_adult_gets_the_list_and_commands_it() {
+        let w = window("ok").await;
+        let snapshot = w.snapshot().await;
+        assert_eq!(snapshot.status, Status::Ok);
+        assert_eq!(snapshot.epoch, 1);
+        let value = serde_json::to_value(&snapshot).unwrap();
+        assert_eq!(
+            value["features"],
+            json!({"saturation": false, "colorTemp": false, "online": false, "contexts": false})
+        );
+        assert_eq!(
+            value["devices"][1]["channels"],
+            json!([{"element": 1, "label": ""}, {"element": 2, "label": ""}])
+        );
+        assert_eq!(value["states"]["l1"], json!({"on": {"1": true}}));
+        let text = value.to_string();
+        assert!(
+            !text.contains("TKN-") && !text.contains("127.0.0.1"),
+            "no token, no address"
+        );
+        contract_file("snapshot-ok.json", &snapshot);
+
+        assert_eq!(w.toggle(1).await, Ok("sent"));
+        assert_eq!(
+            w.control(
+                1,
+                "s2",
+                json!({"action": "power", "element": 2, "on": true}),
+                false
+            )
+            .await,
+            Ok("sent")
+        );
+        let posted = posts(&w.f.config);
+        assert_eq!(posted.len(), 2);
+        assert_eq!(posted[0][0], "/v1/devices/l1/control");
+        assert_eq!(
+            posted[1][1],
+            json!({"action": "power", "element": 2, "on": true})
+        );
+        w.f.service.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_student_a_guest_and_another_adult_command_nothing() {
+        let w = window("ok").await;
+        for (shell, status) in [
+            (student("tu_a"), Status::Student),
+            (signed_out(), Status::SignedOut),
+            (adult("tu_b"), Status::NeedOpen),
+        ] {
+            w.session.become_(shell);
+            let snapshot = w.snapshot().await;
+            assert_eq!(snapshot.status, status);
+            assert!(snapshot.devices.is_empty() && snapshot.states.is_empty());
+            contract_file(
+                &format!(
+                    "snapshot-{}.json",
+                    serde_json::to_value(status).unwrap().as_str().unwrap()
+                ),
+                &snapshot,
+            );
+            assert_eq!(w.toggle(snapshot.epoch).await, Err("not_allowed"));
+        }
+        assert!(posts(&w.f.config).is_empty());
+        w.f.service.stop().await;
+    }
+
+    /// F49: the session of A ran out, B signed in, the window still holds A's work.
+    #[tokio::test]
+    async fn a_window_of_the_previous_person_has_no_devices() {
+        let w = window("ok").await;
+        w.session.foreign(true);
+        let snapshot = w.snapshot().await;
+        assert_eq!(snapshot.status, Status::SignedOut);
+        assert!(snapshot.devices.is_empty());
+        assert_eq!(w.toggle(snapshot.epoch).await, Err("not_allowed"));
+        assert!(posts(&w.f.config).is_empty());
+        w.f.service.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_command_of_an_earlier_account_is_stale_before_anything_else() {
+        let w = window("ok").await;
+        assert_eq!(w.snapshot().await.epoch, 1);
+        w.session.become_(signed_out());
+        // Even a command that is wrong in every other way says `stale` first.
+        assert_eq!(
+            w.control(1, "nothing", json!({"action": "explode"}), false)
+                .await,
+            Err("stale")
+        );
+        w.session.become_(adult("tu_a"));
+        assert_eq!(
+            w.toggle(1).await,
+            Err("stale"),
+            "signed in again: a new epoch"
+        );
+        let now = w.snapshot().await.epoch;
+        assert!(now > 1);
+        assert_eq!(w.toggle(now).await, Ok("sent"));
+        assert_eq!(posts(&w.f.config).len(), 1);
+        w.f.service.stop().await;
+    }
+
+    #[tokio::test]
+    async fn an_account_that_changes_while_the_command_is_on_its_way_stops_it() {
+        let w = window("ok").await;
+        let epoch = w.snapshot().await.epoch;
+        // The first look (the command's arrival) still sees A, the one right before the send not.
+        w.session.after(1, adult("tu_b"));
+        assert_eq!(w.toggle(epoch).await, Err("stale"));
+        assert!(posts(&w.f.config).is_empty(), "nothing left the app");
+        w.f.service.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_refused_token_is_not_used_again_for_somebody_else() {
+        // The fake drops the token at the first command and names tu_b in the marker.
+        let w = window("control_401_switch").await;
+        let epoch = w.snapshot().await.epoch;
+        assert_eq!(w.toggle(epoch).await, Err("stale"));
+        assert_eq!(posts(&w.f.config).len(), 1, "never sent twice");
+        w.f.service.stop().await;
+    }
+
+    #[tokio::test]
+    async fn every_answer_of_the_service_has_its_code() {
+        for (mode, expected) in [
+            ("control_422", Err("refused")),
+            ("control_504", Err("no_answer")),
+            ("control_404", Err("not_found")),
+            ("control_502", Err("unavailable")),
+            ("control_429", Ok("dropped")),
+        ] {
+            let w = window(mode).await;
+            let epoch = w.snapshot().await.epoch;
+            assert_eq!(w.toggle(epoch).await, expected, "{mode}");
+            assert_eq!(posts(&w.f.config).len(), 1, "{mode}: never sent again");
+            w.f.service.stop().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn after_no_answer_nothing_is_sent_until_the_person_retries() {
+        let w = window("control_504").await;
+        let epoch = w.snapshot().await.epoch;
+        assert_eq!(w.toggle(epoch).await, Err("no_answer"));
+        assert_eq!(w.toggle(epoch).await, Err("no_answer"));
+        assert_eq!(posts(&w.f.config).len(), 1);
+        assert_eq!(
+            w.control(epoch, "l1", json!({"action": "toggle"}), true)
+                .await,
+            Err("no_answer")
+        );
+        assert_eq!(posts(&w.f.config).len(), 2);
+        w.f.service.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_device_that_is_not_listed_and_a_command_that_is_not_known_are_never_sent() {
+        let w = window("ok").await;
+        let epoch = w.snapshot().await.epoch;
+        for (id, command, code) in [
+            ("nothing", json!({"action": "toggle"}), "not_found"),
+            ("..", json!({"action": "toggle"}), "not_found"),
+            (
+                "l1",
+                json!({"action": "color_temp", "kelvin": 4000}),
+                "refused",
+            ),
+            (
+                "l1",
+                json!({"action": "brightness", "value": 200}),
+                "refused",
+            ),
+        ] {
+            assert_eq!(w.control(epoch, id, command, false).await, Err(code));
+        }
+        assert!(posts(&w.f.config).is_empty());
+        w.f.service.stop().await;
+    }
+
+    /// AC11: a loop without a wait block.
+    #[tokio::test]
+    async fn a_tight_loop_sends_few_commands() {
+        let w = window("ok").await;
+        let epoch = w.snapshot().await.epoch;
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_secs(3) {
+            w.toggle(epoch).await.unwrap();
+        }
+        let sent = posts(&w.f.config).len();
+        assert!((8..=13).contains(&sent), "{sent} commands in 3 s");
+        w.f.service.stop().await;
+    }
+
+    #[tokio::test]
+    async fn stop_drops_what_waits() {
+        let w = window("control_slow").await;
+        let epoch = w.snapshot().await.epoch;
+        let (first, second, ()) = tokio::join!(w.toggle(epoch), w.toggle(epoch), async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            w.editor.pacer.stop();
+        });
+        assert_eq!((first, second), (Ok("sent"), Ok("dropped")));
+        assert_eq!(posts(&w.f.config).len(), 1);
+        w.f.service.stop().await;
+    }
+
+    #[tokio::test]
+    async fn the_screens_and_the_window_share_one_read_a_second() {
+        let mut timing = fast();
+        timing.read_share = Duration::from_secs(1);
+        let w = Window {
+            f: signed_in_fixture("ok", timing).await,
+            editor: EditorDevices::default(),
+            session: Session::new(adult("tu_a")),
+        };
+        let reads = || {
+            std::fs::read_to_string(w.f.config.data_dir.join("http.log"))
+                .unwrap_or_default()
+                .lines()
+                .filter(|l| l.starts_with("/v1/devices "))
+                .count()
+        };
+        assert_eq!(w.snapshot().await.status, Status::Ok);
+        assert_eq!(w.snapshot().await.status, Status::Ok);
+        commands::list_for_shell(&w.f.service, &adult("tu_a"))
+            .await
+            .unwrap();
+        assert_eq!(reads(), 1);
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        w.snapshot().await;
+        assert_eq!(reads(), 2);
+        // What was read for one account is never handed to the next.
+        w.f.service.sign_out("test").await.unwrap();
+        assert_eq!(w.snapshot().await.status, Status::NeedOpen);
+        w.f.service.stop().await;
+    }
+
+    #[tokio::test]
+    async fn without_a_device_service_the_window_says_why() {
+        let f = fixture("ok", "test", "test");
+        let editor = EditorDevices::default();
+        let session = Session::new(adult("tu_a"));
+        for (reason, status) in [
+            ("not_started", Status::Loading),
+            ("unsupported", Status::Unsupported),
+            ("no_keys", Status::Unsupported),
+            ("manifest_mismatch", Status::Unavailable),
+        ] {
+            f.service.mark_absent(reason);
+            let snapshot = editor.snapshot(&f.service, session.read()).await;
+            assert_eq!(snapshot.status, status, "{reason}");
+            contract_file(
+                &format!(
+                    "snapshot-{}.json",
+                    serde_json::to_value(status).unwrap().as_str().unwrap()
+                ),
+                &snapshot,
+            );
+        }
+        for status in [Status::NoLocation, Status::NeedOpen] {
+            contract_file(
+                &format!(
+                    "snapshot-{}.json",
+                    serde_json::to_value(status).unwrap().as_str().unwrap()
+                ),
+                &crate::device_service::editor::Snapshot::empty(status, 1),
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_programming_window_may_use_the_editor_commands() {
+        let editor = include_str!("../../capabilities/editor.json");
+        let home = include_str!("../../capabilities/home.json");
+        let build = include_str!("../../build.rs");
+        for command in [
+            "editor_devices_snapshot",
+            "editor_devices_control",
+            "editor_devices_stop",
+            "editor_devices_take_intent",
+            "cloud_state",
+            "cloud_save",
+            "cloud_take_open",
+        ] {
+            let allow = format!("\"allow-{}\"", command.replace('_', "-"));
+            assert!(editor.contains(&allow), "{command}");
+            assert!(!home.contains(&allow), "{command}");
+            assert!(build.contains(&format!("\"{command}\"")), "{command}");
+        }
+        for command in [
+            "devices_program",
+            "projects_list",
+            "projects_open",
+            "projects_rename",
+            "projects_delete",
+            "projects_download",
+        ] {
+            let allow = format!("\"allow-{}\"", command.replace('_', "-"));
+            assert!(home.contains(&allow), "{command}");
+            assert!(!editor.contains(&allow), "{command}");
+        }
+        // Nothing of the home screen's devices or account is granted to the editor.
+        for command in [
+            "devices-control",
+            "devices-list",
+            "devices-sign-in",
+            "identity",
+        ] {
+            assert!(!editor.contains(&format!("allow-{command}")), "{command}");
+        }
+    }
 }

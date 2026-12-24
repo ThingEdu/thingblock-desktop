@@ -11,6 +11,7 @@ use tauri_plugin_shell::ShellExt;
 
 mod confirm_dialog;
 mod device_service;
+mod editor_intent;
 mod identity;
 mod language_menu;
 mod link_launcher;
@@ -18,6 +19,7 @@ mod navigation;
 mod notebook;
 mod pair;
 mod project_file;
+mod projects;
 mod remote_stop;
 #[cfg(target_os = "macos")]
 mod terminate_guard;
@@ -57,22 +59,11 @@ struct LinkLaunch {
 
 const LINK_STOPPED_MESSAGE: &str = "Bộ nạp robot của ThingBlock đã dừng và không khởi động lại được. Bạn vẫn dùng được trình kéo thả, nhưng chưa nạp được cho robot. Hãy đóng ThingEdu rồi mở lại.";
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    tauri::Builder::default()
-        // Must be first: a second copy of the app has to reach this callback before anything
-        // else starts (the sidecar owns port 3030, so two copies would fight for it).
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            windows::bring_forward(app);
-        }))
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_shell::init())
-        .plugin(tauri_plugin_dialog::init())
-        .manage(LinkSidecarState::default())
-        .manage(project_file::ProjectFileState::default())
-        .manage(windows::CloseGuardState::default())
-        .manage(remote_stop::RemoteStopState::default())
-        .invoke_handler(tauri::generate_handler![
+/// Every command of the webviews; which window may call which is in `capabilities/`. The device
+/// command of the programming window is answered here, as it arrives (see `control_from_editor`).
+fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+    let commands: Box<dyn Fn(tauri::ipc::Invoke) -> bool + Send + Sync> =
+        Box::new(tauri::generate_handler![
             project_file::pick_save_path,
             project_file::pick_open_path,
             project_file::write_project_file,
@@ -101,8 +92,48 @@ pub fn run() {
             device_service::commands::devices_list,
             device_service::commands::devices_control,
             device_service::commands::devices_sign_in,
-            remote_stop::remote_stopped
-        ])
+            remote_stop::remote_stopped,
+            device_service::commands::devices_program,
+            device_service::commands::editor_devices_snapshot,
+            device_service::commands::editor_devices_stop,
+            device_service::commands::editor_devices_take_intent,
+            projects::commands::cloud_state,
+            projects::commands::cloud_save,
+            projects::commands::cloud_take_open,
+            projects::commands::projects_list,
+            projects::commands::projects_rename,
+            projects::commands::projects_delete,
+            projects::commands::projects_download,
+            projects::commands::projects_open
+        ]);
+    move |invoke| {
+        if invoke.message.command() == device_service::commands::EDITOR_CONTROL {
+            device_service::commands::control_from_editor(invoke)
+        } else {
+            commands(invoke)
+        }
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        // Must be first: a second copy of the app has to reach this callback before anything
+        // else starts (the sidecar owns port 3030, so two copies would fight for it).
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            windows::bring_forward(app);
+        }))
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(LinkSidecarState::default())
+        .manage(project_file::ProjectFileState::default())
+        .manage(windows::CloseGuardState::default())
+        .manage(remote_stop::RemoteStopState::default())
+        .manage(editor_intent::IntentSlot::default())
+        .manage(windows::EditorOwner::default())
+        .manage(device_service::editor::EditorDevices::default())
+        .invoke_handler(invoke_handler())
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -130,6 +161,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             remote_stop::watch_menus(app.handle());
             identity::commands::install(app.handle(), &app.path().app_data_dir()?);
+            projects::commands::install(app.handle());
             device_service::commands::install(
                 app.handle(),
                 &app.path().app_data_dir()?,

@@ -401,6 +401,29 @@ impl Identity {
         state
     }
 
+    /// The session as it is now, with its number: every sign-in, sign-out and ended session
+    /// gets a new one, so "the same person again" can be told from "never left".
+    pub async fn who(&self) -> (u64, PublicState) {
+        let session = self.shared.session.lock().await;
+        let mut state = session.public();
+        state.restoring = !self.is_restored();
+        (session.generation, state)
+    }
+
+    /// An access token together with whose it is, so that one person's work is never sent with
+    /// another's token. `None` when there is no usable session.
+    pub async fn token_for(&self, min_left: Duration) -> Option<(Secret, String, u64)> {
+        let token = self.access_token(min_left).await?;
+        let session = self.shared.session.lock().await;
+        // The session may have been replaced between the two looks.
+        let current = session.access.as_ref()?;
+        if current.expose() != token.expose() {
+            return None;
+        }
+        let sub = session.profile.as_ref()?.sub.clone();
+        Some((token, sub, session.generation))
+    }
+
     pub fn client(&self) -> Option<&ApiClient> {
         self.shared.api.as_ref()
     }

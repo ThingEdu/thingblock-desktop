@@ -95,7 +95,7 @@ fn last_dir(app: &AppHandle) -> Option<PathBuf> {
     }
 }
 
-fn remember_dir(app: &AppHandle, path: &Path) {
+pub(crate) fn remember_dir(app: &AppHandle, path: &Path) {
     let (Some(file), Some(dir)) = (last_dir_file(app), path.parent()) else {
         return;
     };
@@ -105,7 +105,7 @@ fn remember_dir(app: &AppHandle, path: &Path) {
     let _ = std::fs::write(file, dir.to_string_lossy().as_bytes());
 }
 
-fn default_dir(app: &AppHandle) -> Option<PathBuf> {
+pub(crate) fn default_dir(app: &AppHandle) -> Option<PathBuf> {
     last_dir(app).or_else(|| app.path().document_dir().ok())
 }
 

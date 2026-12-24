@@ -14,7 +14,9 @@
 
 pub mod bridge;
 pub mod commands;
+pub mod editor;
 pub mod manifest;
+pub mod pacer;
 pub mod protocol;
 pub mod trace;
 
@@ -57,6 +59,11 @@ pub struct Timing {
     pub read_wait: Duration,
     /// How long a switch command may take: the service waits up to about 25 s for the device.
     pub control_wait: Duration,
+    /// How long one read of the devices serves whoever asks (the Devices screen, the
+    /// programming window): the service is read at most once in this time.
+    pub read_share: Duration,
+    /// How long the list waits for the location's name.
+    pub location_wait: Duration,
 }
 
 impl Default for Timing {
@@ -69,6 +76,8 @@ impl Default for Timing {
             retry_wait: Duration::from_secs(10),
             read_wait: Duration::from_secs(15),
             control_wait: Duration::from_secs(30),
+            read_share: Duration::from_secs(1),
+            location_wait: Duration::from_secs(2),
         }
     }
 }
@@ -320,7 +329,7 @@ struct Bridge {
     paired_id: Option<String>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BridgeError {
     NotReady,
     /// Signed in, but the account has no location (home) open: nothing to list.
@@ -377,7 +386,24 @@ impl BridgeError {
     }
 }
 
+/// One read of the service, as both windows get it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reading {
+    pub devices: Vec<Device>,
+    pub location: Option<String>,
+}
+
+struct Shared {
+    at: tokio::time::Instant,
+    changes: u64,
+    result: Result<Reading, BridgeError>,
+}
+
 struct Inner {
+    /// The last read, shared (see `read`).
+    shared_read: AsyncMutex<Option<Shared>>,
+    /// Bumped by everything that makes a read somebody else's: a sign-in, a sign-out, a restart.
+    changes: AtomicU64,
     bridge: Mutex<Bridge>,
     http: reqwest::Client,
     state: Mutex<PublicState>,
@@ -420,6 +446,8 @@ impl DeviceService {
         let (exited, _) = watch::channel(true);
         Self {
             inner: Arc::new(Inner {
+                shared_read: AsyncMutex::new(None),
+                changes: AtomicU64::new(0),
                 bridge: Mutex::new(Bridge::default()),
                 http: reqwest::Client::builder()
                     .no_proxy()
@@ -804,6 +832,13 @@ impl DeviceService {
     /// The name of the open location (`GET /v1/info`, with the shell's token), or `None` when the
     /// service does not say one. The list does not depend on it.
     pub async fn location_name(&self) -> Option<String> {
+        tokio::time::timeout(self.inner.timing.location_wait, self.read_location())
+            .await
+            .ok()
+            .flatten()
+    }
+
+    async fn read_location(&self) -> Option<String> {
         let token = self.inner.bridge.lock().unwrap().token.clone()?;
         let port = self.port()?;
         let info: Value = self
@@ -838,15 +873,33 @@ impl DeviceService {
             .await
     }
 
-    /// Switch a device on or off: every channel, or only `element`. A refused token is replaced
-    /// once and the command sent again (a 401 means it was not carried out). `may_send` is asked
-    /// right before EVERY send, with the token already in hand: getting one takes time, and the
-    /// account may have changed meanwhile.
+    /// Switch a device on or off: every channel, or only `element`.
     pub async fn control_power_if<F, Fut>(
         &self,
         id: &str,
         element: Option<i64>,
         on: bool,
+        may_send: F,
+    ) -> Result<(), ControlError>
+    where
+        F: Fn() -> Fut,
+        Fut: std::future::Future<Output = Result<(), &'static str>>,
+    {
+        let mut command = json!({"action": "power", "on": on});
+        if let Some(element) = element {
+            command["element"] = element.into();
+        }
+        self.control_if(id, &command, may_send).await
+    }
+
+    /// Send one command of the service's `control` route. A refused token is replaced once and
+    /// the command sent again (a 401 means it was not carried out). `may_send` is asked right
+    /// before EVERY send, with the token already in hand: getting one takes time, and the
+    /// account may have changed meanwhile.
+    pub async fn control_if<F, Fut>(
+        &self,
+        id: &str,
+        command: &Value,
         may_send: F,
     ) -> Result<(), ControlError>
     where
@@ -860,10 +913,6 @@ impl DeviceService {
         // device.
         if id.is_empty() || id == "." || id == ".." {
             return Err(ControlError::NotFound);
-        }
-        let mut command = json!({"action": "power", "on": on});
-        if let Some(element) = element {
-            command["element"] = element.into();
         }
         for attempt in 0..2 {
             let token = self.ensure_token().await.map_err(ControlError::Bridge)?;
@@ -882,7 +931,7 @@ impl DeviceService {
                 .http
                 .post(url)
                 .bearer_auth(token.as_str())
-                .json(&command)
+                .json(command)
                 .timeout(self.inner.timing.control_wait)
                 .send()
                 .await
@@ -901,6 +950,44 @@ impl DeviceService {
             };
         }
         Err(ControlError::Unavailable)
+    }
+
+    /// The next `read` asks the service again.
+    pub fn outdate_reads(&self) {
+        self.inner.changes.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// The devices and the location, read at most once per `read_share` whoever asks. Who may
+    /// see them is the caller's question, asked before and after.
+    pub async fn read(&self) -> Result<Reading, BridgeError> {
+        let mut shared = self.inner.shared_read.lock().await;
+        let changes = self.inner.changes.load(Ordering::SeqCst);
+        if let Some(last) = shared.as_ref() {
+            if last.changes == changes && last.at.elapsed() < self.inner.timing.read_share {
+                return last.result.clone();
+            }
+        }
+        // The location is read beside the list, with its own short limit (F64).
+        let result = match self.ensure_token_if_ready().await {
+            Ok(()) => {
+                let (devices, location) = tokio::join!(self.list_devices(), self.location_name());
+                devices.map(|devices| Reading { devices, location })
+            }
+            Err(e) => Err(e),
+        };
+        *shared = Some(Shared {
+            at: tokio::time::Instant::now(),
+            changes,
+            result: result.clone(),
+        });
+        result
+    }
+
+    async fn ensure_token_if_ready(&self) -> Result<(), BridgeError> {
+        if self.state().state != "ready" {
+            return Err(BridgeError::NotReady);
+        }
+        self.ensure_token().await.map(|_| ())
     }
 
     /// The device list: `GET /v1/devices` and `GET /v1/states` with the shell's own
@@ -994,6 +1081,7 @@ impl DeviceService {
     /// The process is gone or its stdout ended: whatever was waiting is released.
     fn ended(&self) {
         self.inner.pending.lock().unwrap().clear();
+        self.outdate_reads();
         *self.inner.port.lock().unwrap() = None;
         *self.inner.bridge.lock().unwrap() = Bridge::default();
         self.set(|s| {
@@ -1077,6 +1165,7 @@ impl DeviceService {
     pub async fn sign_out(&self, reason: &'static str) -> Result<Value, CallError> {
         // Every sign-out the shell sends is traced with its reason (fixed words, no account data).
         trace::note("sending sign_out", &[("reason", reason)]);
+        self.outdate_reads();
         let reply = self
             .request(
                 |req| Zeroizing::new(protocol::command_line("sign_out", req, json!({}))),
@@ -1177,12 +1266,14 @@ impl DeviceService {
         // the shell's reconcile must wait (it would sign the new session out again). When the
         // guard goes, the state change runs the reconcile once more, on the settled marker.
         let _in_flight = self.begin_sign_in();
+        self.outdate_reads();
         // The marker is written BEFORE the password is sent and put back if the sign-in fails, so
         // there is no moment in which the service holds the account without the marker naming it.
         let before = self.account_marker();
         self.write_marker(sub);
         trace::note("sign_in_as: marker written, sending sign_in", &[]);
         let result = self.sign_in_as_inner(email, password, sub).await;
+        self.outdate_reads();
         let accepted = matches!(&result, Ok(reply) if sign_in_accepted(reply));
         trace::note(
             "sign_in_as: finished",

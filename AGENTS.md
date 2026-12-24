@@ -295,6 +295,24 @@ text at 200%): it must not cover a control.
   `cargo test live_ -- --ignored` (see the test's doc comment). `cargo test real_keychain -- --ignored`
   touches the real macOS login Keychain.
 
+## Devices and saved projects in the programming window (ADR-11, ADR-12)
+
+- The editor window has no token and no server address. It calls `editor_devices_*` and `cloud_*`
+  (`capabilities/editor.json` only); the home window calls `devices_program` and `projects_*`.
+- The command names and shapes are the editor's contract (`apps/thingblock/src/lib/devices/shell-bridge.ts`
+  and `lib/project/cloud-bridge.ts`). Check what the shell returns against the editor's own tests:
+  `SHELL_CONTRACT_DIR=<dir> SHELL_CLOUD_CONTRACT_DIR=<dir2> cargo test` writes the JSON files, then run
+  `vitest run test/contract/shell-devices` and `test/contract/shell-cloud` in the editor with the same
+  variables.
+- Every limit on device commands is in Rust (`device_service/editor.rs`, `pacer.rs`), because the page
+  loads code from board packs. `editor_devices_control` is answered in the invoke handler itself, so
+  that a stop sent after it can never be overtaken.
+- One "open this next" intent (`editor_intent.rs`), taken once, by its own kind, by its own account.
+- A programming window belongs to the account it was opened for (`windows::EditorOwner`). Another
+  account never uses it: it is closed after its unsaved-work question, and until then its cloud and
+  device commands are refused.
+- A busy save (`503` with `Retry-After`) is sent exactly once more. Nothing else is sent again.
+
 ## Build, run, lint
 
 Standard Rust toolchain (edition 2024) for the shell; npm for the Tauri CLI and frontend glue.

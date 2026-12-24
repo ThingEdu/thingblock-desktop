@@ -9,13 +9,15 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use tauri::menu::{Menu, MenuItem, Submenu};
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::device_service::editor::{Caller, EditorDevices};
+use crate::editor_intent::{Intent, IntentSlot, NOTIFY_SCRIPT};
 use crate::identity::commands::IdentityState;
-use crate::identity::Phase;
+use crate::identity::{Phase, PublicState};
 use crate::language_menu;
 use crate::navigation::{self, Decision};
 
@@ -72,14 +74,35 @@ pub fn home_language(app: AppHandle, lang: String) -> Result<(), String> {
 /// The shell's own "back to the home screen" button for the editor window.
 const EDITOR_BACK_SCRIPT: &str = include_str!("editor_back.js");
 
-/// Show the home window. Only the editor window may ask (`capabilities/editor.json`); the check
-/// here keeps it so even if the permission were granted elsewhere.
+/// Event the home window listens to: the screen the programming window asked for.
+pub const HOME_TARGET_EVENT: &str = "shell://home-target";
+
+/// The places of the home screen the programming window may ask for.
+fn home_target(target: Option<&str>) -> Option<&'static str> {
+    match target? {
+        "devices" => Some("devices"),
+        "projects" => Some("projects"),
+        "sign_in" => Some("sign_in"),
+        _ => None,
+    }
+}
+
+/// Show the home window, on one of its screens when asked. Only the editor window may ask
+/// (`capabilities/editor.json`); the check here keeps it so even if the permission were granted
+/// elsewhere.
 #[tauri::command]
-pub fn show_home_window(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+pub fn show_home_window(
+    app: AppHandle,
+    window: WebviewWindow,
+    target: Option<String>,
+) -> Result<(), String> {
     if window.label() != EDITOR {
         return Err("not the editor window".into());
     }
     show_home(&app);
+    if let Some(target) = home_target(target.as_deref()) {
+        let _ = app.emit_to(HOME, HOME_TARGET_EVENT, target);
+    }
     Ok(())
 }
 
@@ -200,27 +223,154 @@ fn may_open_editor(phase: Phase, window_exists: bool) -> bool {
     window_exists || matches!(phase, Phase::SignedIn | Phase::Offline)
 }
 
-/// Open the editor window, or bring the existing one forward, and hide home. A new window is
-/// refused without a session: this is the only place one is created.
+/// Whose work the programming window holds (F49). A session that ran out leaves the window open;
+/// if somebody else then signs in, that window is not theirs.
+#[derive(Default)]
+pub struct EditorOwner {
+    sub: Mutex<Option<String>>,
+    /// The person already asked about the other's window, so they are asked once.
+    asked: Mutex<Option<String>>,
+}
+
+impl EditorOwner {
+    pub fn set(&self, sub: Option<&str>) {
+        *self.sub.lock().unwrap() = sub.map(str::to_string);
+        *self.asked.lock().unwrap() = None;
+    }
+
+    /// Is the window somebody else's, seen by the person signed in now? With nobody signed in it
+    /// is nobody else's: it stays reachable, so the work in it can be saved.
+    pub fn is_foreign(&self, signed_in: Option<&str>) -> bool {
+        matches!((self.sub.lock().unwrap().as_deref(), signed_in), (Some(o), Some(s)) if o != s)
+    }
+
+    /// `true` the first time for this person.
+    fn first_ask(&self, sub: &str) -> bool {
+        let mut asked = self.asked.lock().unwrap();
+        let first = asked.as_deref() != Some(sub);
+        *asked = Some(sub.to_string());
+        first
+    }
+}
+
+/// The account signed in, with or without a network.
+pub fn signed_in_sub(state: &PublicState) -> Option<&str> {
+    matches!(state.state, Phase::SignedIn | Phase::Offline)
+        .then_some(state.sub.as_deref())
+        .flatten()
+}
+
+/// The session as a command of the programming window finds it.
+pub async fn caller(app: &AppHandle) -> Caller {
+    let (generation, shell) = app.state::<IdentityState>().identity.who().await;
+    let foreign = app.state::<EditorOwner>().is_foreign(signed_in_sub(&shell));
+    Caller {
+        generation,
+        shell,
+        foreign,
+    }
+}
+
+const OTHER_ACCOUNT_QUESTION: &str =
+    "Bài đang mở là của tài khoản đăng nhập trước. Chọn \"Ở lại\" để lưu vào máy bằng menu Tệp, hoặc đóng và bỏ các thay đổi.";
+
+/// Called on every change of the session: what belonged to the account before must not be
+/// carried into the next one.
+pub fn session_changed(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let (Some(identity), Some(owner)) = (
+            app.try_state::<IdentityState>(),
+            app.try_state::<EditorOwner>(),
+        ) else {
+            return;
+        };
+        let state = identity.identity.state().await;
+        let sub = signed_in_sub(&state);
+        if let Some(intents) = app.try_state::<IntentSlot>() {
+            intents.keep_only(sub);
+        }
+        if let Some(devices) = app.try_state::<EditorDevices>() {
+            if sub.is_none() || owner.is_foreign(sub) {
+                devices.pacer.stop();
+            }
+        }
+        let Some(sub) = sub else { return };
+        if editor_window(&app).is_some() && owner.is_foreign(Some(sub)) && owner.first_ask(sub) {
+            close_editor_asking(&app, OTHER_ACCOUNT_QUESTION).await;
+        }
+    });
+}
+
+/// Open the editor window, or bring the existing one forward, and hide home.
 #[tauri::command]
 pub async fn open_editor(app: AppHandle) -> Result<(), String> {
-    let phase = app.state::<IdentityState>().identity.state().await.state;
-    let existing = editor_window(&app);
-    if !may_open_editor(phase, existing.is_some()) {
+    open_editor_for(&app, None).await
+}
+
+/// [`open_editor`] with what the window should do next. A new window is refused without a
+/// session: this is the only place one is created. A window holding another person's work is
+/// closed first, after its unsaved-work question; if they stay, `intent` is not kept.
+pub async fn open_editor_for(app: &AppHandle, intent: Option<Intent>) -> Result<(), String> {
+    let state = app.state::<IdentityState>().identity.state().await;
+    let sub = signed_in_sub(&state).map(str::to_string);
+    let mut existing = editor_window(app);
+    if !may_open_editor(state.state, existing.is_some()) {
         return Err("sign_in_required".into());
     }
-    if let Some(editor) = existing {
-        editor.show().map_err(|e| e.to_string())?;
-        editor.set_focus().map_err(|e| e.to_string())?;
-    } else {
-        create_editor(&app).map_err(|e| e.to_string())?;
+    let mut kept_the_others = false;
+    if existing.is_some() && app.state::<EditorOwner>().is_foreign(sub.as_deref()) {
+        if close_editor_asking(app, OTHER_ACCOUNT_QUESTION).await {
+            wait_until_gone(app).await;
+            existing = None;
+        } else {
+            kept_the_others = true;
+        }
+    }
+    // Set BEFORE the window comes up, so the page finds it however early it looks.
+    let announce = match (intent, sub.as_deref()) {
+        (Some(intent), Some(sub)) if !kept_the_others => {
+            app.state::<IntentSlot>().set(sub, intent);
+            true
+        }
+        _ => false,
+    };
+    let editor = match existing {
+        Some(editor) => {
+            let _ = editor.unminimize();
+            editor.show().map_err(|e| e.to_string())?;
+            editor.set_focus().map_err(|e| e.to_string())?;
+            editor
+        }
+        None => {
+            app.state::<EditorOwner>().set(sub.as_deref());
+            create_editor(app).map_err(|e| e.to_string())?
+        }
+    };
+    if announce {
+        let _ = editor.eval(NOTIFY_SCRIPT);
     }
     if let Some(home) = app.get_webview_window(HOME) {
         let _ = home.hide();
     }
     let _ = app.emit_to(HOME, HOME_VISIBLE_EVENT, false);
-    announce_editor_open(&app, true);
+    announce_editor_open(app, true);
+    if kept_the_others {
+        return Err("other_account".into());
+    }
     Ok(())
+}
+
+/// `destroy` is carried out by the window loop: a new window of the same name must wait for it,
+/// and for the handlers of the old one's end.
+async fn wait_until_gone(app: &AppHandle) {
+    for _ in 0..100 {
+        if editor_window(app).is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
 }
 
 fn create_editor(app: &AppHandle) -> tauri::Result<WebviewWindow> {
@@ -231,8 +381,17 @@ fn create_editor(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     };
     let nav_app = app.clone();
     let new_window_app = app.clone();
+    let load_app = app.clone();
     let builder = WebviewWindowBuilder::new(app, EDITOR, url)
         .initialization_script(EDITOR_BACK_SCRIPT)
+        // A page loaded again is a new program: what the old one queued is not sent.
+        .on_page_load(move |_window, payload| {
+            if payload.event() == PageLoadEvent::Started {
+                if let Some(devices) = load_app.try_state::<EditorDevices>() {
+                    devices.pacer.stop();
+                }
+            }
+        })
         .title(editor_title())
         .inner_size(1280.0, 800.0)
         .min_inner_size(EDITOR_MIN_WIDTH, EDITOR_MIN_HEIGHT)
@@ -298,6 +457,11 @@ pub async fn editor_close_answer(
 /// work, ask first. Returns true when the window is gone (or never existed), false when the user
 /// chose to stay.
 pub async fn close_editor_with_guard(app: &AppHandle) -> bool {
+    close_editor_asking(app, UNSAVED_QUESTION).await
+}
+
+/// [`close_editor_with_guard`] with the words of the question.
+async fn close_editor_asking(app: &AppHandle, question: &'static str) -> bool {
     let Some(editor) = editor_window(app) else {
         return true;
     };
@@ -332,7 +496,7 @@ pub async fn close_editor_with_guard(app: &AppHandle) -> bool {
         // deliberate click on the second one. A dialog that could not be shown counts as "Ở lại".
         let stay_pressed = tauri::async_runtime::spawn_blocking(move || {
             app.dialog()
-                .message(UNSAVED_QUESTION)
+                .message(question)
                 .title("ThingEdu")
                 .parent(&parent)
                 .kind(MessageDialogKind::Warning)
@@ -347,6 +511,13 @@ pub async fn close_editor_with_guard(app: &AppHandle) -> bool {
         if !leaves_after_question(stay_pressed) {
             return false;
         }
+    }
+    // Nothing of this window stays behind for the next one.
+    if let Some(intents) = app.try_state::<IntentSlot>() {
+        intents.clear();
+    }
+    if let Some(devices) = app.try_state::<EditorDevices>() {
+        devices.pacer.stop();
     }
     // `destroy` skips the close request, so this does not come back through the guard.
     let _ = editor.destroy();
@@ -513,6 +684,33 @@ mod tests {
     }
 
     #[test]
+    fn a_window_of_the_previous_person_is_not_the_next_ones() {
+        let owner = EditorOwner::default();
+        assert!(!owner.is_foreign(Some("tu_a")), "no window yet");
+        owner.set(Some("tu_a"));
+        assert!(!owner.is_foreign(Some("tu_a")), "the same person again");
+        assert!(
+            !owner.is_foreign(None),
+            "a session that ran out can still save"
+        );
+        assert!(owner.is_foreign(Some("tu_b")));
+        assert!(owner.first_ask("tu_b"));
+        assert!(!owner.first_ask("tu_b"), "asked once");
+        assert!(owner.first_ask("tu_c"));
+        owner.set(Some("tu_b"));
+        assert!(!owner.is_foreign(Some("tu_b")));
+    }
+
+    #[test]
+    fn only_the_known_screens_can_be_asked_for() {
+        assert_eq!(home_target(Some("devices")), Some("devices"));
+        assert_eq!(home_target(Some("projects")), Some("projects"));
+        assert_eq!(home_target(Some("sign_in")), Some("sign_in"));
+        assert_eq!(home_target(Some("account")), None);
+        assert_eq!(home_target(None), None);
+    }
+
+    #[test]
     fn a_new_programming_window_needs_a_signed_in_or_offline_session() {
         assert!(may_open_editor(Phase::SignedIn, false));
         assert!(may_open_editor(Phase::Offline, false));
@@ -530,7 +728,7 @@ mod tests {
     #[test]
     fn open_editor_asks_the_session_before_it_creates_a_window() {
         let source = include_str!("windows.rs");
-        let body = source.split("pub async fn open_editor").nth(1).unwrap();
+        let body = source.split("pub async fn open_editor_for").nth(1).unwrap();
         let ask = body.find("may_open_editor(").expect("asks the session");
         let create = body.find("create_editor(").unwrap();
         assert!(ask < create);
@@ -545,7 +743,7 @@ mod tests {
             body[..body.find(end).unwrap()].to_string()
         };
         assert!(after("pub fn show_home(app", "\n}\n").contains("HOME_VISIBLE_EVENT, true"));
-        let open = after("pub async fn open_editor", "\n}\n");
+        let open = after("pub async fn open_editor_for", "\n}\n");
         assert!(
             open.find("home.hide()").unwrap() < open.find("HOME_VISIBLE_EVENT, false").unwrap()
         );

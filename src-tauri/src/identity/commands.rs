@@ -121,6 +121,8 @@ impl Events for TauriEvents {
         }
         // The device service must follow: no session, no service account.
         crate::device_service::commands::reconcile(&self.app);
+        // And the programming window: nothing of the account before goes to the next one.
+        crate::windows::session_changed(&self.app);
     }
 
     fn restored(&self) {

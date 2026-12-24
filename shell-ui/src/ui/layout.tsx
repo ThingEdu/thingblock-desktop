@@ -92,9 +92,12 @@ export function NavItem({
   current,
   external,
   disabled,
+  sub,
   onPress,
   children,
 }: {
+  /** Belongs to the entry above it. */
+  sub?: boolean;
   icon: IconName;
   current?: boolean;
   /** Opens in the browser. */
@@ -107,7 +110,7 @@ export function NavItem({
   return (
     <button
       type="button"
-      className="te-navitem"
+      className={sub ? 'te-navitem te-navitem-sub' : 'te-navitem'}
       aria-current={current ? 'page' : undefined}
       disabled={disabled || pending}
       onClick={press}

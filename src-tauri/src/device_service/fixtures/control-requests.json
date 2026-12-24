@@ -1,0 +1,66 @@
+[
+  {
+    "epoch": 1,
+    "id": "at20",
+    "command": {
+      "action": "power",
+      "element": 0,
+      "on": true
+    },
+    "retry": false
+  },
+  {
+    "epoch": 1,
+    "id": "at20",
+    "command": {
+      "action": "power",
+      "on": false
+    },
+    "retry": false
+  },
+  {
+    "epoch": 1,
+    "id": "sw3",
+    "command": {
+      "action": "toggle",
+      "element": 2
+    },
+    "retry": false
+  },
+  {
+    "epoch": 1,
+    "id": "at20",
+    "command": {
+      "action": "toggle"
+    },
+    "retry": false
+  },
+  {
+    "epoch": 1,
+    "id": "at20",
+    "command": {
+      "action": "brightness",
+      "value": 50
+    },
+    "retry": false
+  },
+  {
+    "epoch": 1,
+    "id": "at20",
+    "command": {
+      "action": "color",
+      "hue": 120,
+      "saturation": 100
+    },
+    "retry": false
+  },
+  {
+    "epoch": 1,
+    "id": "at20",
+    "command": {
+      "action": "power",
+      "on": true
+    },
+    "retry": true
+  }
+]

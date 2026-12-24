@@ -9,6 +9,15 @@ preview installer can contain work that no `main`/`master` has yet.
 
 ## Unreleased
 
+Second trial features (T-444, draft PR, not merged, no bundle built yet). macOS arm64.
+
+- ThingBlock can read and command the adult's smart devices through the app (blocks from
+  thingblock-editor#73, #77, #78), and "Lập trình" on a device card opens it with that device.
+- Projects can be saved to the account (thingblock-editor#79), with "Bài của tôi" and "Bài gần đây"
+  on the home screen: open, rename, save to the computer, delete. The server side is not deployed
+  yet: until it is, saving stays on the computer.
+- A programming window left by an ended session is closed before another account uses the app.
+
 ## 0.9.0-preview-20261224
 
 Desktop only, macOS arm64 trial build for the team, not published and not yet checked by QA. Editor

@@ -29,7 +29,7 @@
   background: var(--te-canvas);
 }
 
-:where(.te-btn, .te-link, .te-icon-btn, .te-reveal, .te-row, .te-switch, .te-chip, .te-select, .te-pop, .te-dialog-actions, .te-navitem, .te-account-card, .te-product, .te-band, .te-setting) {
+:where(.te-btn, .te-link, .te-icon-btn, .te-reveal, .te-row, .te-switch, .te-chip, .te-select, .te-pop, .te-dialog-actions, .te-navitem, .te-account-card, .te-product, .te-band, .te-setting, .te-recent-chip, .te-project-open) {
   font: inherit;
   color: inherit;
   background: none;
@@ -1853,4 +1853,125 @@ button.te-setting {
 
 .te-metric-orange dd::before {
   background: var(--te-amber);
+}
+
+/* ---- saved projects and the way from a device to its blocks ---- */
+
+.te-navitem-sub {
+  padding-left: 32px;
+}
+
+.te-recent {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 18px;
+}
+
+.te-recent h2 {
+  flex: none;
+  font-size: var(--te-fs-body);
+  font-weight: 700;
+}
+
+.te-recent p {
+  color: var(--te-muted);
+}
+
+.te-recent-list {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+}
+
+.te-recent-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--te-surface-variant);
+  font-size: var(--te-fs-body-small);
+  font-weight: 600;
+}
+
+.te-recent-chip svg {
+  flex: none;
+  color: var(--te-brand);
+}
+
+.te-recent-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.te-recent-all {
+  flex: none;
+  margin-left: auto;
+}
+
+/* No clipping: the menu of the last row hangs below the card. */
+.te-projects {
+  flex: none;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.te-project {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px 0 0;
+}
+
+.te-project + .te-project {
+  border-top: 1px solid var(--te-outline-variant);
+}
+
+.te-project-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+  min-height: 62px;
+  padding: 9px 14px;
+  text-align: left;
+}
+
+.te-project-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.te-project-text b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.te-project-text small {
+  color: var(--te-muted);
+  font-size: var(--te-fs-caption);
+}
+
+/* In the top bar it is only as wide as its words. */
+.te-topbar .te-new-project {
+  width: auto;
+}
+
+.te-dev-program {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--te-fs-caption);
+  font-weight: 700;
 }

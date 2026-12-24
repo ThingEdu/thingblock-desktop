@@ -1,9 +1,9 @@
 {
   "comment": "Pinned components that are not built from this repo. Scripts refuse anything that does not match; never 'latest'.",
   "editor": {
-    "source": "https://github.com/ThingEdu/thingblock-editor, branch feat/t-427-compact-top-bar, PR 74 not merged yet (ThingBlock 0.9.0-preview-20261120 plus the shorter top bar)",
+    "source": "https://github.com/ThingEdu/thingblock-editor, LOCAL merge of PR 78 (feat/t-443-shell-bridge df0edcbc2, with PR 73, 74, 77) and PR 79 (feat/t-443-cloud-save fc9367a6b); not pushed, none merged yet",
     "sibling": "thingblock-editor",
-    "commit": "1df7bec0f63d47e55273bbdb2c5ebb6404a38dba"
+    "commit": "6fa3b2796ef64355852ad256f1e6aec4d05af094"
   },
   "link": {
     "source": "https://github.com/ThingEdu/thingblock-link, branch feat/t-325c-quit-clean (Bluetooth/macOS fixes not yet on develop)",
