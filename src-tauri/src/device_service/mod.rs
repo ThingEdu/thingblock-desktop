@@ -36,7 +36,7 @@ use zeroize::Zeroizing;
 
 use protocol::{Event, Ready};
 
-use bridge::Device;
+use bridge::{Device, Location, Place};
 
 /// Where the service's executable sits inside its package.
 pub const EXECUTABLE: &str = "bin/thingedges-device-service";
@@ -62,8 +62,10 @@ pub struct Timing {
     /// How long one read of the devices serves whoever asks (the Devices screen, the
     /// programming window): the service is read at most once in this time.
     pub read_share: Duration,
-    /// How long the list waits for the location's name.
+    /// How long the list waits for the locations.
     pub location_wait: Duration,
+    /// How long opening another location may take.
+    pub switch_wait: Duration,
 }
 
 impl Default for Timing {
@@ -78,6 +80,7 @@ impl Default for Timing {
             control_wait: Duration::from_secs(30),
             read_share: Duration::from_secs(1),
             location_wait: Duration::from_secs(2),
+            switch_wait: Duration::from_secs(30),
         }
     }
 }
@@ -217,6 +220,23 @@ pub struct Resolved {
     pub source: KeySource,
     /// A user file was there and was not usable (not private, not a plain file, no keys).
     pub user_file_refused: bool,
+}
+
+/// A file in the app data dir that switches the service to `delivered_if_online` (a command the box
+/// took for an online device counts, marked as not confirmed). Read at each start of the service, so a
+/// tester changes it with a restart of the app and no new build.
+pub const CONFIRM_FLAG: &str = "device-service-delivered-if-online.flag";
+
+/// The policy for the service's environment; `readback` unless the flag file is there.
+fn confirm_policy(data_dir: &Path) -> &'static str {
+    let flagged = data_dir
+        .parent()
+        .is_some_and(|app_data| app_data.join(CONFIRM_FLAG).is_file());
+    if flagged {
+        "delivered_if_online"
+    } else {
+        "readback"
+    }
 }
 
 /// The defaults file written into the package at build time.
@@ -391,6 +411,8 @@ impl BridgeError {
 pub struct Reading {
     pub devices: Vec<Device>,
     pub location: Option<String>,
+    pub location_id: Option<String>,
+    pub locations: Vec<Location>,
 }
 
 struct Shared {
@@ -529,6 +551,11 @@ impl DeviceService {
         for (name, value) in config.env() {
             command.env(name, value.as_str());
         }
+        // Always set, so nothing in the shell's own environment chooses it. As a variable: an
+        // older service exits on an argument it does not know.
+        let policy = confirm_policy(&config.data_dir);
+        trace::note("confirm policy", &[("policy", policy)]);
+        command.env("THINGEDGES_CONFIRM_POLICY", policy);
         ensure_private_dir(&config.data_dir)?;
         let mut child: Child = command.spawn()?;
         *self.inner.pid.lock().unwrap() = child.id();
@@ -588,6 +615,7 @@ impl DeviceService {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 log::debug!("device service: {line}");
+                trace::stderr_line(&line);
             }
         });
 
@@ -829,16 +857,22 @@ impl DeviceService {
         }
     }
 
-    /// The name of the open location (`GET /v1/info`, with the shell's token), or `None` when the
-    /// service does not say one. The list does not depend on it.
-    pub async fn location_name(&self) -> Option<String> {
-        tokio::time::timeout(self.inner.timing.location_wait, self.read_location())
+    /// The open location and the others (`GET /v1/info`, with the shell's token), empty when the
+    /// service does not say. The list does not depend on it.
+    #[cfg(test)]
+    pub async fn place(&self) -> Place {
+        self.try_place().await.unwrap_or_default()
+    }
+
+    /// `None` when the service could not be asked in time, which is not "no location is open".
+    async fn try_place(&self) -> Option<Place> {
+        tokio::time::timeout(self.inner.timing.location_wait, self.read_place())
             .await
             .ok()
             .flatten()
     }
 
-    async fn read_location(&self) -> Option<String> {
+    async fn read_place(&self) -> Option<Place> {
         let token = self.inner.bridge.lock().unwrap().token.clone()?;
         let port = self.port()?;
         let info: Value = self
@@ -854,11 +888,82 @@ impl DeviceService {
             .json()
             .await
             .ok()?;
-        info.get("location")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .map(str::to_string)
+        Some(bridge::place_of(&info))
+    }
+
+    /// The locations over stdio: the way to them while none is open and there is no token.
+    pub async fn locations(&self) -> Place {
+        let reply = self
+            .request(
+                |req| Zeroizing::new(protocol::command_line("locations", req, json!({}))),
+                Duration::from_secs(5),
+            )
+            .await;
+        reply.map(|r| bridge::place_of(&r)).unwrap_or_default()
+    }
+
+    /// Open another location (stdio only; the service remembers it). `may_send` is asked right
+    /// before the command leaves.
+    pub async fn set_location<F, Fut>(&self, id: &str, may_send: F) -> Result<(), &'static str>
+    where
+        F: Fn() -> Fut,
+        Fut: std::future::Future<Output = Result<(), &'static str>>,
+    {
+        if self.state().state != "ready" {
+            return Err("not_ready");
+        }
+        may_send().await?;
+        self.outdate_reads();
+        let reply = self
+            .request(
+                |req| {
+                    Zeroizing::new(protocol::command_line(
+                        "set_location",
+                        req,
+                        json!({"id": id}),
+                    ))
+                },
+                self.inner.timing.switch_wait,
+            )
+            .await;
+        // Whatever the answer, what was read before it is not to be handed out again.
+        self.outdate_reads();
+        let reply = reply.map_err(|_| "unavailable")?;
+        if reply.get("ok").and_then(Value::as_bool) == Some(true) {
+            return Ok(());
+        }
+        Err(match protocol::error_of(&reply) {
+            Some("no such location" | "needs id") => "not_found",
+            Some("not_signed_in") => "not_signed_in",
+            Some("unknown cmd" | "unknown command") => "unsupported",
+            _ => "unavailable",
+        })
+    }
+
+    /// Have every device asked for its state again (stdio `refresh_states`). `may_send` is asked
+    /// right before the command leaves. A service without the command has nothing to ask.
+    pub async fn refresh_states<F, Fut>(&self, may_send: F) -> Result<(), &'static str>
+    where
+        F: Fn() -> Fut,
+        Fut: std::future::Future<Output = Result<(), &'static str>>,
+    {
+        if self.state().state != "ready" {
+            return Err("not_ready");
+        }
+        may_send().await?;
+        let reply = self
+            .request(
+                |req| Zeroizing::new(protocol::command_line("refresh_states", req, json!({}))),
+                Duration::from_secs(5),
+            )
+            .await
+            .map_err(|_| "unavailable")?;
+        self.outdate_reads();
+        match protocol::error_of(&reply) {
+            None | Some("unknown cmd" | "unknown command") => Ok(()),
+            Some("not_signed_in") => Err("not_signed_in"),
+            Some(_) => Err("unavailable"),
+        }
     }
 
     /// [`Self::control_power_if`] with nobody to ask (tests).
@@ -970,8 +1075,20 @@ impl DeviceService {
         // The location is read beside the list, with its own short limit (F64).
         let result = match self.ensure_token_if_ready().await {
             Ok(()) => {
-                let (devices, location) = tokio::join!(self.list_devices(), self.location_name());
-                devices.map(|devices| Reading { devices, location })
+                let (devices, place) = tokio::join!(self.list_devices(), self.try_place());
+                devices.and_then(|devices| {
+                    // Nothing listed and nothing known about the location: ask again later.
+                    if devices.is_empty() && place.is_none() {
+                        return Err(BridgeError::NotReady);
+                    }
+                    let place = place.unwrap_or_default();
+                    Ok(Reading {
+                        devices,
+                        location: place.name,
+                        location_id: place.id,
+                        locations: place.locations,
+                    })
+                })
             }
             Err(e) => Err(e),
         };

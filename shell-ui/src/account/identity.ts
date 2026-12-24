@@ -45,6 +45,8 @@ export interface DeviceChannel {
   element: number;
   label: string;
   power: Power;
+  /** `false`: taken as done without the device saying so. */
+  confirmed?: boolean | null;
 }
 
 /** One device of the list. No token ever. */
@@ -58,12 +60,27 @@ export interface DeviceRow {
   channels?: DeviceChannel[];
   /** Only a device with `power` can be switched. */
   capabilities?: string[];
+  /** `false` only when the service says so; `null` when it does not know. */
+  online?: boolean | null;
+  /** `false`: the device has not said its state since the location was opened. */
+  reported?: boolean | null;
+  /** The service is asking it. */
+  pending?: boolean | null;
 }
 
 export interface DevicesList {
   devices: DeviceRow[];
-  /** The name of the open location, when the service says one. */
+  /** The name of the open location; `null` when none could be opened or the service does not say. */
   location?: string | null;
+  locationId?: string | null;
+  /** Every location of the account; absent or empty from a service that cannot say. */
+  locations?: LocationRow[];
+}
+
+export interface LocationRow {
+  id: string;
+  name: string;
+  deviceCount?: number | null;
 }
 
 /** The device service, as the home screen may know it. */
@@ -115,8 +132,11 @@ export const identity = {
   devicesSignIn: (password: string, email?: string) =>
     invoke<void>('devices_sign_in', { password, email: email ?? null }),
   devicesList: () => invoke<DevicesList>('devices_list'),
+  devicesSetLocation: (id: string) => invoke<void>('devices_set_location', { id }),
   devicesControl: (id: string, element: number | null, on: boolean) =>
     invoke<void>('devices_control', { id, element, on }),
+  /** Have every device asked for its state again. */
+  devicesRefresh: () => invoke<void>('devices_refresh'),
   devicesState: () => invoke<DevicesState>('devices_state'),
   capabilities: () => invoke<Capabilities>('shell_capabilities'),
   serverReachable: () => invoke<boolean>('identity_server_reachable'),

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { identity, type DeviceRow, type Power } from './account/identity';
+import { identity, type DeviceRow, type LocationRow, type Power } from './account/identity';
 import { t, useLang, type Key } from './i18n';
 import {
   Button,
@@ -9,6 +9,7 @@ import {
   EmptyState,
   Icon,
   IconBox,
+  Menu,
   PasswordField,
   Switch,
   TextField,
@@ -17,7 +18,7 @@ import {
   type IconName,
   type Tone,
 } from './ui';
-import { sendKey, type ClassDevices, type Send } from './useClassDevices';
+import { sendKey, shownPower, type ClassDevices, type Places, type Send } from './useClassDevices';
 
 /** Icon, tint and name of a kind; a kind this build does not know is "other". */
 const KINDS: Record<string, { icon: IconName; tone: Tone; name: Key }> = {
@@ -27,16 +28,132 @@ const KINDS: Record<string, { icon: IconName; tone: Tone; name: Key }> = {
   fan: { icon: 'hub', tone: 'blue', name: 'devices.kind.fan' },
   button: { icon: 'hub', tone: 'blue', name: 'devices.kind.button' },
   sensor: { icon: 'hub', tone: 'blue', name: 'devices.kind.sensor' },
+  gateway: { icon: 'hub', tone: 'purple', name: 'devices.kind.gateway' },
 };
 const OTHER = { icon: 'hub' as IconName, tone: 'blue' as Tone, name: 'devices.kind.other' as Key };
 
 const GROUPS: { title: Key; has: (kind: string) => boolean }[] = [
   { title: 'devices.group.switches', has: (kind) => kind === 'switch' || kind === 'plug' },
   { title: 'devices.group.lights', has: (kind) => kind === 'light' },
-  { title: 'devices.group.other', has: (kind) => !['switch', 'plug', 'light'].includes(kind) },
+  { title: 'devices.group.other', has: (kind) => !['switch', 'plug', 'light', 'gateway'].includes(kind) },
+  { title: 'devices.group.gateway', has: (kind) => kind === 'gateway' },
 ];
 
+/** A list with nothing in it and no open location: the location could not be opened. */
+export const notOpen = (rows: DeviceRow[], places: Places) => rows.length === 0 && !places.location;
+
+/** Is there another location to go to? A service that cannot list them offers none. */
+export const canChoose = ({ location, locations }: Places) => locations.length > (location ? 1 : 0);
+
+/**
+ * Beside the screen's title, the one place for the location: the one being looked at and, when
+ * there are others, every one of them with how much is in it.
+ */
+function LocationPicker({ places, onChoose }: { places: Places; onChoose: (to: LocationRow) => void }) {
+  const { location } = places;
+  const choosable = canChoose(places);
+  if (!location && !choosable) return null;
+  const label = location ? `${t('devices.location')}: ${location}` : t('devices.location.choose');
+  const inner = (
+    <>
+      <Icon name="home" size={16} />
+      <b title={location ?? undefined}>{location ?? t('devices.location.choose')}</b>
+      {choosable && location && <span>{t('devices.location.change')}</span>}
+      {choosable && <Icon name="down" size={16} />}
+    </>
+  );
+  if (!choosable) {
+    return (
+      <button type="button" className="te-place" aria-label={label} disabled>
+        {inner}
+      </button>
+    );
+  }
+  return (
+    <Menu
+      className="te-place"
+      trigger={inner}
+      label={label}
+      heading={t('devices.location.choose')}
+      align="start"
+      disabled={places.switching}
+      value={places.locationId ?? ''}
+      options={places.locations.map(({ id, name, deviceCount }) => ({
+        value: id,
+        label: name,
+        detail:
+          typeof deviceCount === 'number'
+            ? t(deviceCount === 1 ? 'devices.countOne' : 'devices.count', { n: deviceCount })
+            : undefined,
+      }))}
+      onSelect={(id) => {
+        const to = places.locations.find((l) => l.id === id);
+        if (to) onChoose(to);
+      }}
+    />
+  );
+}
+
+/**
+ * Nothing to show in this list: not opened, empty here with devices (or an unknown number of them)
+ * elsewhere, or really empty.
+ */
+function NoDevices({
+  places,
+  onRetry,
+  onChoose,
+}: {
+  places: Places;
+  onRetry: () => void;
+  onChoose: (to: LocationRow) => void;
+}) {
+  if (!places.location) {
+    return (
+      <div className="te-empty te-empty-warn">
+        <span className="te-empty-icon">
+          <Icon name="hub" size={30} />
+        </span>
+        <h2>{t('devices.location.notOpen')}</h2>
+        {/* With locations to choose from, the button beside the title is the way on. */}
+        {!canChoose(places) && <Button onPress={onRetry}>{t('devices.retry')}</Button>}
+      </div>
+    );
+  }
+  // The one with the most devices; failing that, one whose number the service does not know.
+  const count = (l: LocationRow) => l.deviceCount ?? 0;
+  const other = places.locations
+    .filter((l) => l.id !== places.locationId && l.deviceCount !== 0)
+    .sort((a, b) => count(b) - count(a))[0];
+  if (!other) return <EmptyState icon="devices" title={t('devices.empty.title')} hint={t('devices.empty.hint')} />;
+  const known = count(other) > 0;
+  const heading = known
+    ? t(count(other) === 1 ? 'devices.location.elsewhereOne' : 'devices.location.elsewhere', {
+        name: other.name,
+        n: count(other),
+      })
+    : t('devices.empty.title');
+  return (
+    <div className="te-empty">
+      <span className="te-empty-icon">
+        <Icon name="devices" size={30} />
+      </span>
+      <h2>{heading}</h2>
+      <Button onPress={() => onChoose(other)}>
+        {t(known ? 'devices.location.go' : 'devices.location.look', { name: other.name })}
+      </Button>
+    </div>
+  );
+}
+
 const roomOf = (device: DeviceRow) => device.room?.trim() || null;
+
+/** What is counted: only what is confirmed. An offline device is neither on nor off. */
+export function powerOf(device: DeviceRow): Power {
+  if (device.online === false) return 'unknown';
+  const channels = device.channels ?? [];
+  if (!channels.some((c) => c.confirmed === false)) return device.power;
+  return channels.some((c) => c.power === 'on' && c.confirmed !== false) ? 'on' : 'unknown';
+}
 
 /** The groups of the devices, in the order they first appear. */
 export function roomsOf(rows: DeviceRow[]): string[] {
@@ -44,12 +161,44 @@ export function roomsOf(rows: DeviceRow[]): string[] {
 }
 
 /** A status line under a name: how the last press went, else what the service says. */
-function Status({ power, send, onRetry }: { power: Power; send?: Send; onRetry: (on: boolean) => void }) {
+function Status({
+  power,
+  send,
+  offline,
+  asking,
+  unconfirmed,
+  onRetry,
+}: {
+  /** Taken as done without the device saying so. */
+  unconfirmed?: boolean;
+  power: Power;
+  send?: Send;
+  offline?: boolean;
+  /** The service is still asking the device. */
+  asking?: boolean;
+  onRetry: (on: boolean) => void;
+}) {
+  if (offline) {
+    return (
+      <span className="te-dev-status te-dev-status-bad">
+        <i className="te-dot te-dot-bad" aria-hidden="true" />
+        {t('devices.state.offline')}
+      </span>
+    );
+  }
   if (send?.status === 'sending') {
     return (
       <span className="te-dev-status" role="status">
         <span className="te-spin" aria-hidden="true" />
         {t('devices.state.sending')}
+      </span>
+    );
+  }
+  if (send?.status === 'unconfirmed') {
+    return (
+      <span className="te-dev-status" role="status">
+        <i className="te-dot te-dot-off" aria-hidden="true" />
+        {t('devices.state.notConfirmed')}
       </span>
     );
   }
@@ -63,29 +212,51 @@ function Status({ power, send, onRetry }: { power: Power; send?: Send; onRetry: 
       </span>
     );
   }
+  if (asking && power === 'unknown') {
+    return (
+      <span className="te-dev-status" role="status">
+        <span className="te-spin" aria-hidden="true" />
+        {t('devices.state.asking')}
+      </span>
+    );
+  }
   return (
     <span className="te-dev-status">
       <i className={`te-dot te-dot-${power === 'on' ? 'ok' : 'off'}`} aria-hidden="true" />
       {t(power === 'on' ? 'devices.state.on' : power === 'off' ? 'devices.state.off' : 'devices.state.unknown')}
+      {unconfirmed && power !== 'unknown' && <em className="te-dev-unconfirmed">{t('devices.state.unconfirmed')}</em>}
     </span>
   );
 }
 
-/** While it is being sent the switch already shows what was asked, locked; an unknown state is off. */
-function PowerSwitch({
+/** Never locked by a press: it moves at once, and the next press replaces the one before. */
+export function PowerSwitch({
   label,
   power,
+  confirmed,
   send,
+  offline,
   onPress,
 }: {
   label: string;
   power: Power;
+  confirmed?: boolean | null;
   send?: Send;
+  offline: boolean;
   onPress: (on: boolean) => void;
 }) {
-  const sending = send?.status === 'sending';
-  const checked = sending ? send.on : power === 'on';
-  return <Switch label={label} checked={checked} disabled={sending} onToggle={() => onPress(!checked)} />;
+  const shown = shownPower(power, confirmed, send);
+  // Offline: whatever was last heard of it is not shown as its state.
+  const checked = !offline && shown === 'on';
+  return (
+    <Switch
+      label={label}
+      checked={checked}
+      unknown={!offline && shown === 'unknown'}
+      disabled={offline}
+      onToggle={() => onPress(!checked)}
+    />
+  );
 }
 
 /** Open ThingBlock with this device already chosen in its blocks. */
@@ -115,9 +286,13 @@ function DeviceCard({
   }) {
   const kind = KINDS[device.kind] ?? OTHER;
   const channels = device.channels ?? [];
-  // Sensors and buttons have no power: no switch, and no state the service could give.
-  const switchable = (device.capabilities ?? []).includes('power');
+  // Sensors and buttons have no power: no switch, and no state the service could give. The
+  // central controller is never switched from here.
+  const switchable = device.kind !== 'gateway' && (device.capabilities ?? []).includes('power');
   const many = switchable && channels.length >= 2;
+  // Only what the service says: unknown is not offline.
+  const offline = device.online === false;
+  const asking = device.pending === true && device.reported === false;
   const only = channels.length === 1 ? channels[0].element : null;
   const onlySend = sends[sendKey(device.id, only)];
   const press = (element: number | null) => (on: boolean) => void onSend(device.id, element, on);
@@ -127,10 +302,26 @@ function DeviceCard({
         <IconBox icon={kind.icon} tone={kind.tone} />
         <span className="te-dev-name">
           <b title={device.name}>{device.name}</b>
-          {switchable && !many && <Status power={device.power} send={onlySend} onRetry={press(only)} />}
+          {(offline || (switchable && !many)) && (
+            <Status
+              power={device.power}
+              send={onlySend}
+              offline={offline}
+              asking={asking}
+              unconfirmed={channels[0]?.confirmed === false}
+              onRetry={press(only)}
+            />
+          )}
         </span>
         {switchable && !many && (
-          <PowerSwitch label={device.name} power={device.power} send={onlySend} onPress={press(only)} />
+          <PowerSwitch
+            label={device.name}
+            power={device.power}
+            confirmed={channels[0]?.confirmed}
+            send={onlySend}
+            offline={offline}
+            onPress={press(only)}
+          />
         )}
       </div>
       {many && (
@@ -142,12 +333,22 @@ function DeviceCard({
               <li key={channel.element}>
                 <span className="te-dev-name">
                   <span>{label}</span>
-                  <Status power={channel.power} send={send} onRetry={press(channel.element)} />
+                  {!offline && (
+                    <Status
+                      power={channel.power}
+                      send={send}
+                      asking={asking}
+                      unconfirmed={channel.confirmed === false}
+                      onRetry={press(channel.element)}
+                    />
+                  )}
                 </span>
                 <PowerSwitch
                   label={`${device.name} · ${label}`}
                   power={channel.power}
+                  confirmed={channel.confirmed}
                   send={send}
+                  offline={offline}
                   onPress={press(channel.element)}
                 />
               </li>
@@ -155,6 +356,7 @@ function DeviceCard({
           })}
         </ul>
       )}
+      {offline && switchable && <p className="te-dev-why">{t('devices.offline.hint')}</p>}
       <footer className="te-dev-foot">
         <span>
           {roomOf(device) ?? t('devices.room.none')}
@@ -189,7 +391,9 @@ function DeviceGrid({
   const visible = rows.filter((d) => !filter || (filter === '-' ? roomOf(d) === null : `r:${roomOf(d)}` === filter));
   return (
     <>
-      <ChipGroup label={t('devices.overview.groups')} options={options} value={filter} onChange={setChosen} />
+      {rooms.length > 0 && (
+        <ChipGroup label={t('devices.overview.groups')} options={options} value={filter} onChange={setChosen} />
+      )}
       {visible.length === 0 && <p className="te-devices-nomatch">{t('devices.filter.none')}</p>}
       {GROUPS.map(({ title, has }) => {
         const group = visible.filter((d) => has(d.kind));
@@ -314,10 +518,12 @@ export function DevicesScreen({
   devices,
   onBack,
   onProgram,
+  onChoose,
 }: {
   devices: ClassDevices;
   onBack: () => void;
   onProgram?: (id: string) => Promise<void>;
+  onChoose: (to: LocationRow) => void;
 }) {
   useLang();
   useEscape(onBack);
@@ -350,16 +556,16 @@ export function DevicesScreen({
       </p>
     );
   } else if (listing.rows.length === 0) {
-    body = <EmptyState icon="devices" title={t('devices.empty.title')} hint={t('devices.empty.hint')} />;
+    body = <NoDevices places={devices.places} onRetry={devices.refresh} onChoose={onChoose} />;
   } else {
     body = <DeviceGrid rows={listing.rows} devices={devices} onProgram={onProgram} />;
   }
 
   return (
     <div className="te-content te-devices" aria-busy={(listing.kind === 'loading' && !needsPassword) || undefined}>
-      <div>
+      <div className="te-devices-head">
         <h1>{t('band.title')}</h1>
-        <p className="te-devices-sub">{t('devices.sub')}</p>
+        <LocationPicker places={devices.places} onChoose={onChoose} />
       </div>
       {body}
       {needsPassword && (
@@ -380,8 +586,8 @@ export function ClassOverview({ rows }: { rows: DeviceRow[] }) {
   const cells: [Tone, number, Key][] = [
     ['blue', rows.length, 'devices.title'],
     ['purple', roomsOf(rows).length, 'devices.overview.groups'],
-    ['teal', rows.filter((d) => d.power === 'on').length, 'devices.overview.on'],
-    ['orange', rows.filter((d) => d.power === 'off').length, 'devices.overview.off'],
+    ['teal', rows.filter((d) => powerOf(d) === 'on').length, 'devices.overview.on'],
+    ['orange', rows.filter((d) => powerOf(d) === 'off').length, 'devices.overview.off'],
   ];
   return (
     <section className="te-overview" aria-label={t('band.title')}>

@@ -11,6 +11,8 @@ export function HomeScreen({
   tiles,
   offline,
   count,
+  location,
+  notOpen,
   onProduct,
   onDevices,
   onBackToEditor,
@@ -20,6 +22,10 @@ export function HomeScreen({
   offline: boolean;
   /** `null` until the list has really been read: a number that is not known is not shown. */
   count: { n: number; on: number } | null;
+  /** The location the numbers are of. */
+  location?: string | null;
+  /** No location could be opened: there are no numbers to give. */
+  notOpen?: boolean;
   onProduct: (id: ProductId) => void | Promise<unknown>;
   onDevices: () => void;
   /** Given while a programming window from before the session ran out is still open. */
@@ -29,6 +35,8 @@ export function HomeScreen({
 }) {
   useLang();
   const devices = tiles.includes('devices');
+  const counted = count && t(count.n === 1 ? 'band.countOne' : 'band.count', { n: count.n, on: count.on });
+  const line = notOpen ? t('devices.location.notOpen') : counted && (location ? `${location} · ${counted}` : counted);
   return (
     <div className="te-content">
       {onBackToEditor && (
@@ -55,7 +63,7 @@ export function HomeScreen({
       {devices && (
         <DeviceBand
           title={t('band.title')}
-          line={count ? t(count.n === 1 ? 'band.countOne' : 'band.count', { n: count.n, on: count.on }) : undefined}
+          line={line ?? undefined}
           disabled={offline}
           onPress={onDevices}
         />

@@ -11,6 +11,8 @@
     "allow-devices-control",
     "allow-devices-list",
     "allow-devices-program",
+    "allow-devices-refresh",
+    "allow-devices-set-location",
     "allow-devices-sign-in",
     "allow-devices-state",
     "allow-editor-is-open",

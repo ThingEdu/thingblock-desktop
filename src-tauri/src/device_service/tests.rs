@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::*;
+use crate::device_service::editor::EditorDevices;
 
 /// The fake. Behaviour comes from `<data-dir>/mode` (written by the test, so tests do not share
 /// process-wide environment): `ok`, `noready`, `ignore_eof`, `slow_in`.
@@ -45,9 +46,28 @@ DEVICES = {"devices": [
     {"id": "t3", "name": "Cam bien", "kind": "sensor", "room": "Lab", "channels": [], "capabilities": ["sensor"]}]}
 STATES = {"states": {"l1": {"on": {"1": True}}, "s2": {"on": {"1": False, "2": False}}, "t3": {"temperature": 27.5}}}
 POSTS = {"n": 0}
-if mode in ("qa_account", "restored"):
+if mode in ("qa_account", "restored", "slow_info"):
     DEVICES = {"devices": []}
     STATES = {"states": {}}
+# Two locations: "Test" (a controller, a light, a four-button switch) and "Tt1" (nothing).
+PLACES = [{"id": "h-test", "name": "Test", "deviceCount": 3}, {"id": "h-tt1", "name": "Tt1", "deviceCount": 0}]
+# `places`: the service opened one. `places_closed`: it opened none. `no_location`: it gives no token
+# either. `old_closed`: the pinned service, which opens nothing and cannot say what there is.
+NEW = mode in ("places", "places_closed", "no_location")
+CHANNELS = [{"element": e, "label": "Nut %d" % e} for e in (1, 2, 3, 4)]
+HOME = {"h-test": [
+    {"id": "gw", "name": "Neo One-2", "kind": "gateway", "room": None, "channels": [], "capabilities": []},
+    {"id": "at20", "name": "Den am tran AT20", "kind": "light", "room": None, "channels": [{"element": 1}], "capabilities": ["power"]},
+    {"id": "athena", "name": "Cong tac Athena", "kind": "switch", "room": None, "channels": CHANNELS, "capabilities": ["power"]}],
+    "h-tt1": []}
+def place():
+    return rd("place", "h-test" if mode == "places" else "") or None
+def named(i):
+    return next(({"id": p["id"], "name": p["name"]} for p in PLACES if p["id"] == i), None)
+def devices_now():
+    if NEW:
+        return {"devices": HOME.get(place(), [])}
+    return {"devices": []} if mode == "old_closed" else DEVICES
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -65,12 +85,19 @@ class H(http.server.BaseHTTPRequestHandler):
         if token not in state["tokens"]:
             return self.reply(401, {"error": "invalid token"})
         if self.path == "/v1/devices":
-            return self.reply(200, DEVICES)
+            return self.reply(200, devices_now())
         if self.path == "/v1/states":
             return self.reply(200, STATES)
         if self.path == "/v1/info":
+            if mode == "slow_info":
+                time.sleep(1)
             info = {"name": "ThingEdges Desktop", "api": 1, "signed_in": True}
-            if mode != "no_place_name":
+            if NEW:
+                if place():
+                    info["location"] = named(place())["name"]
+                info["current_location"] = named(place())
+                info["locations"] = PLACES
+            elif mode not in ("no_place_name", "old_closed"):
                 info["location"] = "Phong STEM"
             return self.reply(200, info)
         self.reply(404, {"error": "not found"})
@@ -161,6 +188,17 @@ for line in sys.stdin:
             state["tokens"].add(token)
             out({"event": "reply", "cmd": cmd, "req": req, "ok": True, "token": token,
                  "paired_id": "abcdef%06d" % state["n"], "app": "ThingEdu Desktop", "revoked": revoked})
+    elif cmd == "locations" and NEW:
+        out({"event": "reply", "cmd": cmd, "req": req, "ok": True, "locations": PLACES, "current": place()})
+    elif cmd == "set_location" and NEW:
+        with open(os.path.join(data_dir, "place.log"), "a") as f:
+            f.write(str(c.get("id")) + "\n")
+        if named(c.get("id")) is None:
+            out({"event": "reply", "cmd": cmd, "req": req, "ok": False, "error": "no such location"})
+        else:
+            with open(os.path.join(data_dir, "place"), "w") as f:
+                f.write(c.get("id"))
+            out({"event": "reply", "cmd": cmd, "req": req, "ok": True, "current": named(c.get("id"))})
     elif cmd == "list_paired":
         out({"event": "reply", "cmd": cmd, "req": req, "ok": True,
              "paired": [{"app": "ThingEdu Desktop", "id": "abcdef%06d" % state["n"], "created": 1}] if state["tokens"] else []})
@@ -212,6 +250,7 @@ fn fast() -> Timing {
         // Every read asks the service: most tests change the fake between two reads.
         read_share: Duration::ZERO,
         location_wait: Duration::from_secs(2),
+        switch_wait: Duration::from_secs(10),
     }
 }
 
@@ -1548,8 +1587,67 @@ async fn a_sign_in_that_starts_while_a_command_runs_hides_its_result() {
     f.service.stop().await;
 }
 
+/// The service takes up to 8 s for a command (ack, then reading the device back), plus its own
+/// SDK calls: the shell waits well past that.
+#[test]
+fn a_command_is_waited_for_longer_than_the_service_takes() {
+    assert!(Timing::default().control_wait >= Duration::from_secs(20));
+}
+
+/// "Làm mới": the devices are asked again, only for the adult the service is signed in as.
+#[tokio::test]
+async fn refreshing_asks_the_service_and_only_for_the_right_person() {
+    let f = signed_in_fixture("ok", fast()).await;
+    let asked = |config: &Config| {
+        sent_commands(config)
+            .iter()
+            .filter(|c| *c == "refresh_states")
+            .count()
+    };
+    for shell in [adult("tu_b")] {
+        let result = commands::refresh_for(&f.service, || std::future::ready(shell.clone())).await;
+        assert_eq!(result, Err("not_signed_in"));
+    }
+    assert_eq!(asked(&f.config), 0);
+    let shell = adult("tu_a");
+    commands::refresh_for(&f.service, || std::future::ready(shell.clone()))
+        .await
+        .unwrap();
+    until("the command", || asked(&f.config) == 1).await;
+    let allow = "\"allow-devices-refresh\"";
+    assert!(include_str!("../../capabilities/home.json").contains(allow));
+    assert!(!include_str!("../../capabilities/editor.json").contains(allow));
+    f.service.stop().await;
+}
+
+/// The policy is the service's environment, chosen by a flag file in the app data dir so that a
+/// tester can change it without a new build.
+#[tokio::test]
+async fn the_confirmation_policy_is_read_back_unless_the_flag_file_is_there() {
+    for (flag, expected) in [(false, "readback"), (true, "delivered_if_online")] {
+        let f = fixture("ok", "test", "test");
+        if flag {
+            let app_data = f.config.data_dir.parent().unwrap();
+            std::fs::write(app_data.join(CONFIRM_FLAG), "").unwrap();
+        }
+        f.service.start(f.config.clone()).await.unwrap();
+        until("ready", || f.service.state().state == "ready").await;
+        assert_eq!(
+            seen(&f.config)["env"]["THINGEDGES_CONFIRM_POLICY"],
+            expected
+        );
+        // Never as an argument: an older service exits on one it does not know.
+        assert!(!seen(&f.config)["argv"].to_string().contains("confirm"));
+        f.service.stop().await;
+    }
+}
+
 #[test]
 fn only_the_home_window_may_switch_devices() {
+    let allow = "\"allow-devices-set-location\"";
+    assert!(include_str!("../../capabilities/home.json").contains(allow));
+    assert!(!include_str!("../../capabilities/editor.json").contains(allow));
+    assert!(include_str!("../../build.rs").contains("\"devices_set_location\""));
     let granted = |file: &str| file.contains("\"allow-devices-control\"");
     assert!(granted(include_str!("../../capabilities/home.json")));
     assert!(!granted(include_str!("../../capabilities/editor.json")));
@@ -1580,7 +1678,7 @@ async fn real_package_demo_switches_its_fake_devices() {
         "before: {:#?}",
         show(&service.list_devices().await.unwrap())
     );
-    println!("location: {:?}", service.location_name().await);
+    println!("location: {:?}", service.place().await);
     service
         .control_power("demo-light", None, true)
         .await
@@ -1613,8 +1711,203 @@ async fn real_package_demo_switches_its_fake_devices() {
     }
     println!("burst: {burst:?}");
     assert!(burst.contains(&Err(ControlError::Busy)));
+
+    // Locations (T-446): the demo account has two, "demo-home" open and "demo-empty".
+    let home = service.place().await;
+    println!("place: {home:#?}");
+    assert_eq!(home.id.as_deref(), Some("demo-home"));
+    assert!(home.name.is_some());
+    let ids: Vec<_> = home.locations.iter().map(|l| l.id.as_str()).collect();
+    assert!(
+        ids.contains(&"demo-home") && ids.contains(&"demo-empty"),
+        "{ids:?}"
+    );
+    assert_eq!(service.locations().await, home, "stdio says what HTTP says");
+    let kinds: Vec<_> = after
+        .iter()
+        .map(|d| (d.id.as_str(), d.kind.as_str()))
+        .collect();
+    println!("kinds: {kinds:?}");
+    assert!(kinds.contains(&("demo-gateway", "gateway")));
+    assert!(kinds.contains(&("demo-other", "other")));
+    let ok = || std::future::ready(Ok(()));
+    service.set_location("demo-empty", ok).await.unwrap();
+    assert!(service.list_devices().await.unwrap().is_empty());
+    assert_eq!(service.place().await.id.as_deref(), Some("demo-empty"));
+    assert_eq!(service.set_location("nowhere", ok).await, Err("not_found"));
+    service.set_location("demo-home", ok).await.unwrap();
+    assert_eq!(service.list_devices().await.unwrap().len(), after.len());
     service.stop().await;
     assert!(leftover_java(&dir).is_empty(), "{:?}", leftover_java(&dir));
+}
+
+// ---- an account with several locations (T-447) ------------------------------------------------
+
+/// The `set_location` commands that reached the service.
+fn places_asked(config: &Config) -> Vec<String> {
+    std::fs::read_to_string(config.data_dir.join("place.log"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+fn names(list: &bridge::DeviceList) -> Vec<&str> {
+    list.devices.iter().map(|d| d.name.as_str()).collect()
+}
+
+async fn switch_to(
+    f: &Fixture,
+    editor: &EditorDevices,
+    sub: &str,
+    id: &str,
+) -> Result<(), &'static str> {
+    let shell = adult(sub);
+    commands::set_location_for(&f.service, editor, || std::future::ready(shell.clone()), id).await
+}
+
+#[tokio::test]
+async fn an_account_with_two_locations_lists_both_and_the_devices_of_the_open_one() {
+    let f = signed_in_fixture("places", fast()).await;
+    let list = commands::list_for_shell(&f.service, &adult("tu_a"))
+        .await
+        .unwrap();
+    assert_eq!(
+        names(&list),
+        ["Neo One-2", "Den am tran AT20", "Cong tac Athena"]
+    );
+    assert_eq!(list.devices[0].kind, "gateway");
+    assert_eq!(list.devices[2].channels.len(), 4);
+    assert_eq!(
+        serde_json::to_value(&list).unwrap()["locations"],
+        json!([
+            {"id": "h-test", "name": "Test", "deviceCount": 3},
+            {"id": "h-tt1", "name": "Tt1", "deviceCount": 0}
+        ])
+    );
+    assert_eq!(
+        (list.location.as_deref(), list.location_id.as_deref()),
+        (Some("Test"), Some("h-test"))
+    );
+    f.service.stop().await;
+}
+
+#[tokio::test]
+async fn the_chosen_location_is_opened_read_again_and_still_open_after_a_restart() {
+    let mut timing = fast();
+    timing.read_share = Duration::from_secs(60);
+    let f = signed_in_fixture("places", timing).await;
+    let shell = adult("tu_a");
+    let editor = EditorDevices::default();
+    commands::list_for_shell(&f.service, &shell).await.unwrap();
+    switch_to(&f, &editor, "tu_a", "h-tt1").await.unwrap();
+    // Not the list read a moment ago.
+    let list = commands::list_for_shell(&f.service, &shell).await.unwrap();
+    assert_eq!(list.location.as_deref(), Some("Tt1"));
+    assert!(list.devices.is_empty());
+    assert_eq!(places_asked(&f.config), ["h-tt1"]);
+    // The service keeps the choice; the shell asks nothing again.
+    f.service.stop().await;
+    f.service.start(f.config.clone()).await.unwrap();
+    until("ready", || f.service.state().state == "ready").await;
+    f.service
+        .sign_in_as("co.lan@example.com", "pw", "tu_a")
+        .await
+        .unwrap();
+    let list = commands::list_for_shell(&f.service, &shell).await.unwrap();
+    assert_eq!(list.location.as_deref(), Some("Tt1"));
+    assert_eq!(places_asked(&f.config), ["h-tt1"]);
+    f.service.stop().await;
+}
+
+#[tokio::test]
+async fn only_the_adult_whose_account_the_service_holds_can_change_the_location() {
+    let f = signed_in_fixture("places", fast()).await;
+    let editor = EditorDevices::default();
+    let student = crate::identity::PublicState {
+        kind: Some(crate::identity::client::Kind::Student),
+        ..adult("tu_a")
+    };
+    for shell in [student, adult("tu_b")] {
+        let result = commands::set_location_for(
+            &f.service,
+            &editor,
+            || std::future::ready(shell.clone()),
+            "h-tt1",
+        )
+        .await;
+        assert_eq!(result, Err("not_signed_in"));
+    }
+    // Another person signs in between the press and the send.
+    let looks = std::sync::atomic::AtomicUsize::new(0);
+    let result = commands::set_location_for(
+        &f.service,
+        &editor,
+        || {
+            let first = looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+            std::future::ready(adult(if first { "tu_a" } else { "tu_b" }))
+        },
+        "h-tt1",
+    )
+    .await;
+    assert_eq!(result, Err("not_signed_in"));
+    assert!(places_asked(&f.config).is_empty(), "nothing left the app");
+    f.service.stop().await;
+}
+
+#[tokio::test]
+async fn a_location_the_account_does_not_have_and_a_service_that_cannot_switch() {
+    let f = signed_in_fixture("places", fast()).await;
+    let editor = EditorDevices::default();
+    assert_eq!(
+        switch_to(&f, &editor, "tu_a", "h-other").await,
+        Err("not_found")
+    );
+    assert_eq!(switch_to(&f, &editor, "tu_a", "").await, Err("not_found"));
+    f.service.stop().await;
+    let old = signed_in_fixture("ok", fast()).await;
+    assert_eq!(
+        switch_to(&old, &editor, "tu_a", "h-tt1").await,
+        Err("unsupported")
+    );
+    old.service.stop().await;
+}
+
+#[tokio::test]
+async fn a_location_that_is_not_open_is_listed_as_none_with_the_others_to_choose() {
+    for mode in ["places_closed", "no_location"] {
+        let f = signed_in_fixture(mode, fast()).await;
+        let list = commands::list_for_shell(&f.service, &adult("tu_a"))
+            .await
+            .unwrap();
+        assert!(list.devices.is_empty(), "{mode}");
+        assert_eq!(list.location, None, "{mode}");
+        assert_eq!(list.locations.len(), 2, "{mode}");
+        f.service.stop().await;
+    }
+    let old = signed_in_fixture("old_closed", fast()).await;
+    let list = commands::list_for_shell(&old.service, &adult("tu_a"))
+        .await
+        .unwrap();
+    assert!(list.devices.is_empty() && list.locations.is_empty());
+    assert_eq!(list.location, None);
+    old.service.stop().await;
+}
+
+#[tokio::test]
+async fn an_empty_list_whose_location_could_not_be_read_is_still_loading() {
+    let timing = Timing {
+        location_wait: Duration::from_millis(200),
+        ..fast()
+    };
+    let f = signed_in_fixture("slow_info", timing).await;
+    assert_eq!(
+        commands::list_for_shell(&f.service, &adult("tu_a"))
+            .await
+            .err(),
+        Some("not_ready")
+    );
+    f.service.stop().await;
 }
 
 // ---- the key set shipped inside the app (build-time defaults) -----------------------------------
@@ -2191,7 +2484,7 @@ mod editor_window {
     use serde_json::{json, Value};
 
     use super::*;
-    use crate::device_service::editor::{Caller, EditorDevices, Status};
+    use crate::device_service::editor::{Caller, Status};
     use crate::identity::client::Kind;
     use crate::identity::{Phase, PublicState};
 
@@ -2340,7 +2633,7 @@ mod editor_window {
         );
         assert_eq!(
             value["devices"][1]["channels"],
-            json!([{"element": 1, "label": ""}, {"element": 2, "label": ""}])
+            json!([{"element": 1, "label": "Nút 1"}, {"element": 2, "label": "Nút 2"}])
         );
         assert_eq!(value["states"]["l1"], json!({"on": {"1": true}}));
         let text = value.to_string();
@@ -2474,8 +2767,11 @@ mod editor_window {
     #[tokio::test]
     async fn after_no_answer_nothing_is_sent_until_the_person_retries() {
         let w = window("control_504").await;
-        let epoch = w.snapshot().await.epoch;
+        let before = w.snapshot().await;
+        let epoch = before.epoch;
         assert_eq!(w.toggle(epoch).await, Err("no_answer"));
+        // The blocks are not told the device is what they asked for.
+        assert_eq!(w.snapshot().await.states, before.states);
         assert_eq!(w.toggle(epoch).await, Err("no_answer"));
         assert_eq!(posts(&w.f.config).len(), 1);
         assert_eq!(
@@ -2569,6 +2865,55 @@ mod editor_window {
         w.f.service.stop().await;
     }
 
+    /// ADR-12 D2: another location is another epoch, and nothing of the old one is sent.
+    #[tokio::test]
+    async fn another_location_gives_the_open_window_its_devices_and_a_new_epoch() {
+        let w = window("places").await;
+        let before = w.snapshot().await;
+        assert_eq!(before.status, Status::Ok);
+        let ids: Vec<_> = before.devices.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["at20", "athena"],
+            "the controller is not for the blocks"
+        );
+        assert_eq!(
+            w.control(before.epoch, "gw", json!({"action": "toggle"}), false)
+                .await,
+            Err("not_found")
+        );
+        let shell = adult("tu_a");
+        commands::set_location_for(
+            &w.f.service,
+            &w.editor,
+            || std::future::ready(shell.clone()),
+            "h-tt1",
+        )
+        .await
+        .unwrap();
+        // A command made before the switch, sent before the window has read again.
+        assert_eq!(
+            w.control(before.epoch, "at20", json!({"action": "toggle"}), false)
+                .await,
+            Err("stale")
+        );
+        assert!(posts(&w.f.config).is_empty());
+        let after = w.snapshot().await;
+        assert_eq!(after.status, Status::Ok);
+        assert!(after.devices.is_empty());
+        assert!(after.epoch > before.epoch);
+        w.f.service.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_window_is_told_that_no_location_is_open() {
+        for mode in ["places_closed", "old_closed"] {
+            let w = window(mode).await;
+            assert_eq!(w.snapshot().await.status, Status::NoLocation, "{mode}");
+            w.f.service.stop().await;
+        }
+    }
+
     #[tokio::test]
     async fn without_a_device_service_the_window_says_why() {
         let f = fixture("ok", "test", "test");
@@ -2643,4 +2988,42 @@ mod editor_window {
             assert!(!editor.contains(&format!("allow-{command}")), "{command}");
         }
     }
+}
+
+/// The pinned package in demo mode: its 4-button switch answers a state request after 3 s.
+#[tokio::test]
+#[ignore = "needs a ThingEdges package (THINGEDU_DEVICE_SERVICE_DIR)"]
+async fn real_package_demo_says_what_it_is_still_asking_and_asks_again() {
+    let dir = real_dir().expect("THINGEDU_DEVICE_SERVICE_DIR");
+    let data = tempfile::tempdir().unwrap();
+    let service = DeviceService::new(Arc::new(Recorder::default()), Timing::default());
+    service
+        .start(real_config(&dir, &data.path().join("ds"), true, None))
+        .await
+        .unwrap();
+    until("real ready", || service.state().state == "ready").await;
+    let four = || async {
+        let list = service.list_devices().await.unwrap();
+        list.into_iter().find(|d| d.id == "demo-sw4").unwrap()
+    };
+    let ok = || std::future::ready(Ok(()));
+    service.refresh_states(ok).await.unwrap();
+    let asking = four().await;
+    println!("asking: {asking:?}");
+    assert_eq!((asking.reported, asking.pending), (Some(false), Some(true)));
+    assert!(asking.channels.iter().all(|c| c.power == "unknown"));
+    let labels: Vec<_> = asking.channels.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels, ["Nút 1", "Nút 2", "Nút 3", "Nút 4"]);
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    let told = four().await;
+    println!("told: {told:?}");
+    assert_eq!(told.pending, Some(false));
+    let confirmed: Vec<_> = told.channels.iter().map(|c| c.confirmed).collect();
+    assert_eq!(
+        confirmed.last(),
+        Some(&Some(false)),
+        "element 27: {confirmed:?}"
+    );
+    service.stop().await;
+    assert!(leftover_java(&dir).is_empty(), "{:?}", leftover_java(&dir));
 }

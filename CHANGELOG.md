@@ -9,6 +9,36 @@ preview installer can contain work that no `main`/`master` has yet.
 
 ## Unreleased
 
+Smart devices for an account with several locations (T-447, draft PR, not merged, no bundle built
+yet). macOS arm64.
+
+- The location being looked at is named on the Devices screen and on the home strip, and can be
+  changed; the programming window follows.
+- The home strip reads the devices again every 5 seconds, so it does not keep the empty count of the
+  first seconds after a sign-in.
+- A location whose number of devices the service does not know is listed without one, and offered
+  as "Xem <name>".
+- A switch with several channels is a wider card with its channels two by two.
+- "No location could be opened" is no longer shown as "no devices", and an empty location points at
+  one that has some.
+- The central controller and devices of unknown kinds are listed, without a switch.
+- A switch command counts only when the device confirms it: without that the card says "Không
+  phản hồi" and the switch goes back, also when the list already shows what was asked. A device the
+  service reports offline says "Ngoại tuyến" and cannot be switched.
+- A switch's unnamed channels read "Nút 1" to "Nút 4", not their internal numbers.
+- A device that has not said its state since the location was opened reads "Đang lấy trạng thái…",
+  then "Chưa rõ trạng thái": its switch is in the middle and it is counted neither as on nor off.
+  "Làm mới" has the devices asked again.
+- "Bài của tôi" says when there is no cloud saving instead of loading for ever; "Tìm hiểu thêm" in
+  the block editor opens the browser.
+- Pressing a switch never locks anything: it moves at once, the next press replaces the one before,
+  and each channel waits on its own. After 3 s without an answer it says "Chưa xác nhận"; the next
+  real read puts it where the device is.
+- A press on the switch itself shows on the computer: the Devices screen reads every 1.5 s and has
+  the devices asked again each time it is entered. A value the device has not confirmed is marked
+  "chưa xác nhận".
+- Needs the device service of `components.lock.json` (ThingEdges, commit `7750b52`).
+
 Second trial features (T-444, draft PR, not merged, no bundle built yet). macOS arm64.
 
 - ThingBlock can read and command the adult's smart devices through the app (blocks from

@@ -29,7 +29,7 @@
   background: var(--te-canvas);
 }
 
-:where(.te-btn, .te-link, .te-icon-btn, .te-reveal, .te-row, .te-switch, .te-chip, .te-select, .te-pop, .te-dialog-actions, .te-navitem, .te-account-card, .te-product, .te-band, .te-setting, .te-recent-chip, .te-project-open) {
+:where(.te-btn, .te-link, .te-icon-btn, .te-reveal, .te-row, .te-switch, .te-chip, .te-select, .te-pop, .te-dialog-actions, .te-navitem, .te-account-card, .te-product, .te-band, .te-setting, .te-recent-chip, .te-project-open, .te-place) {
   font: inherit;
   color: inherit;
   background: none;
@@ -602,6 +602,21 @@ button.te-row:hover:not(:disabled) {
   text-align: left;
 }
 
+.te-pop button > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.te-pop-detail {
+  flex: none;
+  color: var(--te-muted);
+  font-size: var(--te-fs-caption);
+  font-weight: 400;
+}
+
 .te-pop button:hover {
   background: var(--te-surface-variant);
 }
@@ -1010,6 +1025,10 @@ button.te-row:hover:not(:disabled) {
   font-size: var(--te-fs-micro);
   font-weight: 600;
   text-transform: uppercase;
+}
+
+.te-nav-group-apart {
+  margin-top: 14px;
 }
 
 .te-navitem {
@@ -1516,30 +1535,48 @@ button.te-setting {
 
 /* ---- class devices ---- */
 
-.te-location {
+.te-devices-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 9px 12px;
-  border: 0;
-  border-radius: 12px;
-  background: var(--te-soft-blue);
-  color: var(--te-ink);
-  font: inherit;
-  font-weight: 500;
-  text-align: left;
+  gap: 14px;
 }
 
-.te-location svg {
+.te-place {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 320px;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: var(--te-r-pill);
+  background: var(--te-soft-blue);
+  color: var(--te-ink);
+  font-size: var(--te-fs-body-small);
+}
+
+.te-place b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.te-place svg {
   flex: none;
   color: var(--te-brand);
 }
 
-.te-location span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.te-place span {
+  margin-left: 4px;
+  color: var(--te-brand);
+  font-weight: 600;
+}
+
+.te-pop .te-pop-heading {
+  display: block;
+  padding: 6px 16px;
+  color: var(--te-muted);
+  font-size: var(--te-fs-caption);
 }
 
 .te-overview {
@@ -1658,8 +1695,9 @@ button.te-setting {
   padding: 15px;
 }
 
+/* Several channels: two columns of the grid (there are always two), the channels two by two. */
 .te-dev-multi {
-  grid-row: span 2;
+  grid-column: span 2;
 }
 
 .te-dev-head {
@@ -1729,9 +1767,10 @@ button.te-setting {
 }
 
 .te-dev-channels {
-  display: flex;
+  display: grid;
   flex: 1;
-  flex-direction: column;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 18px;
   margin: 10px 0 0;
   padding: 0;
   list-style: none;
@@ -1739,7 +1778,7 @@ button.te-setting {
 
 .te-dev-channels li {
   display: flex;
-  flex: 1;
+  min-width: 0;
   align-items: center;
   gap: 8px;
   min-height: 44px;
@@ -1765,7 +1804,8 @@ button.te-setting {
 
 .te-dev-foot span:first-child {
   overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .te-empty-warn .te-empty-icon {
@@ -1789,7 +1829,7 @@ button.te-setting {
   opacity: 0.65;
 }
 
-.te-root .te-location:disabled {
+.te-root .te-place:disabled {
   cursor: default;
   opacity: 1;
 }
@@ -1974,4 +2014,32 @@ button.te-setting {
   gap: 4px;
   font-size: var(--te-fs-caption);
   font-weight: 700;
+}
+
+.te-dev-why {
+  margin: 8px 0 0;
+  color: var(--te-muted);
+  font-size: var(--te-fs-caption);
+}
+
+.te-projects-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+/* Not known to be on or off: in the middle, still pressable. */
+.te-switch[data-unknown] .te-switch-track {
+  border-style: dashed;
+}
+
+.te-switch[data-unknown] .te-switch-track::after {
+  left: 13px;
+}
+
+.te-dev-unconfirmed {
+  padding: 0 5px;
+  border: 1px dashed var(--te-outline);
+  border-radius: 6px;
+  font-style: normal;
 }

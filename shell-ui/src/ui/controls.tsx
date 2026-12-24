@@ -8,7 +8,10 @@ export function Switch({
   label,
   onToggle,
   disabled,
+  unknown,
 }: {
+  /** Neither way is known: drawn in the middle, pressable. */
+  unknown?: boolean;
   checked: boolean;
   label: string;
   onToggle: Press;
@@ -21,6 +24,7 @@ export function Switch({
       role="switch"
       className="te-switch"
       aria-checked={checked}
+      data-unknown={unknown ? '' : undefined}
       aria-label={label}
       disabled={disabled || pending}
       onClick={press}
@@ -33,6 +37,8 @@ export function Switch({
 export interface Option<T extends string> {
   value: T;
   label: string;
+  /** A second, quieter part of a menu entry, e.g. how many things are behind it. */
+  detail?: string;
 }
 
 /** Chips of which one is chosen (Tiếng Việt / English). Arrow keys move the choice. */
@@ -102,7 +108,15 @@ export function Menu<T extends string>({
   align = 'end',
   icon,
   label,
+  className,
+  disabled,
+  heading,
 }: {
+  /** A quiet line over the entries. */
+  heading?: string;
+  /** With it, `trigger` is the whole content of the button: no arrow is added. */
+  className?: string;
+  disabled?: boolean;
   trigger?: ReactNode;
   /** Instead of `trigger`: one icon with no arrow, named `label` for screen readers. */
   icon?: IconName;
@@ -149,7 +163,8 @@ export function Menu<T extends string>({
       <button
         ref={button}
         type="button"
-        className={icon ? 'te-icon-btn' : 'te-select'}
+        className={className ?? (icon ? 'te-icon-btn' : 'te-select')}
+        disabled={disabled}
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -157,6 +172,8 @@ export function Menu<T extends string>({
       >
         {icon ? (
           <Icon name={icon} size={20} />
+        ) : className ? (
+          trigger
         ) : (
           <>
             {trigger}
@@ -168,6 +185,11 @@ export function Menu<T extends string>({
         <>
           <div className="te-menu-outside" data-testid="te-menu-outside" onClick={close} />
           <div ref={list} className={`te-pop te-pop-${align}`} role="menu">
+            {heading && (
+              <span className="te-pop-heading" role="presentation">
+                {heading}
+              </span>
+            )}
             {options.map((o) => (
               <button
                 key={o.value}
@@ -181,7 +203,8 @@ export function Menu<T extends string>({
                   onSelect(o.value);
                 }}
               >
-                {o.label}
+                <span>{o.label}</span>
+                {o.detail && <small className="te-pop-detail">{o.detail}</small>}
                 {o.value === value && <Icon name="check" size={18} />}
               </button>
             ))}

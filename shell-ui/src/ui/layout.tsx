@@ -78,9 +78,18 @@ export function AccountCard({
   );
 }
 
-export function NavGroup({ title, children }: { title?: string; children: ReactNode }) {
+export function NavGroup({
+  title,
+  label,
+  children,
+}: {
+  title?: string;
+  /** Names a group that shows no heading, for screen readers. */
+  label?: string;
+  children: ReactNode;
+}) {
   return (
-    <nav className="te-nav-group" aria-label={title}>
+    <nav className={label ? 'te-nav-group te-nav-group-apart' : 'te-nav-group'} aria-label={title ?? label}>
       {title && <h2 aria-hidden="true">{title}</h2>}
       {children}
     </nav>
@@ -122,16 +131,6 @@ export function NavItem({
           <Icon name="ext" size={14} />
         </span>
       )}
-    </button>
-  );
-}
-
-/** The open location, above the devices entry. It only names it: there is nothing to choose yet. */
-export function LocationButton({ label, name }: { label: string; name: string }) {
-  return (
-    <button type="button" className="te-location" aria-label={`${label}: ${name}`} title={name} disabled>
-      <Icon name="hub" size={18} />
-      <span>{name}</span>
     </button>
   );
 }

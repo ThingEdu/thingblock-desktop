@@ -79,6 +79,12 @@ describe('design tokens', () => {
     for (const name of used) expect(tokens, name).toContain(`${name}:`);
   });
 
+  it('a card with several channels is two columns wide, its channels two by two', () => {
+    const rule = (selector: string) => read('ui.css').split(`\n${selector} {`)[1].split('}')[0];
+    expect(rule('.te-dev-multi')).toContain('grid-column: span 2;');
+    expect(rule('.te-dev-channels')).toContain('grid-template-columns: repeat(2, minmax(0, 1fr));');
+  });
+
   it('loads nothing from the network', () => {
     expect(tokens + read('ui.css')).not.toMatch(/url\(|@import|https?:/);
   });

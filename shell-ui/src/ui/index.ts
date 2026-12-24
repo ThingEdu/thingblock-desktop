@@ -13,7 +13,6 @@ export {
   Columns,
   DeviceBand,
   Frame,
-  LocationButton,
   NavBar,
   NavGroup,
   NavItem,

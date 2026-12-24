@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 use super::bridge::DeviceList;
 use super::editor::{EditorDevices, Snapshot};
-use super::{Config, DeviceService, Keys, Notify, PublicState, Timing};
+use super::{BridgeError, Config, DeviceService, Keys, Notify, PublicState, Reading, Timing};
 use crate::editor_intent::{DeviceIntent, Intent, IntentSlot};
 use crate::identity::commands::IdentityState;
 use crate::identity::Phase;
@@ -176,7 +176,6 @@ fn package_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
 
 /// Build the module, manage it, and start the service when this build can use one.
 pub fn install(app: &AppHandle, data_dir: &Path, api_base: Option<&str>) {
-    super::trace::init(data_dir);
     let service = DeviceService::new(Arc::new(TauriNotify(app.clone())), Timing::default());
     app.manage(DeviceState {
         service: service.clone(),
@@ -322,12 +321,106 @@ pub async fn list_for_shell(
     shell: &crate::identity::PublicState,
 ) -> Result<DeviceList, &'static str> {
     allowed(service, shell)?;
-    let reading = service.read().await.map_err(|e| e.code())?;
+    let reading = match service.read().await {
+        Ok(reading) => reading,
+        // No location is open, so there is no token: the list of them is asked over stdio.
+        Err(BridgeError::NoLocation) => {
+            let place = service.locations().await;
+            Reading {
+                devices: Vec::new(),
+                location: None,
+                location_id: None,
+                locations: place.locations,
+            }
+        }
+        Err(e) => return Err(e.code()),
+    };
     allowed(service, shell)?;
     Ok(DeviceList {
         devices: reading.devices,
         location: reading.location,
+        location_id: reading.location_id,
+        locations: reading.locations,
     })
+}
+
+/// "Làm mới": ask the devices again. Only the adult the service is signed in as, checked when it
+/// is pressed and right before the command leaves.
+pub async fn refresh_for<F, Fut>(service: &DeviceService, current: F) -> Result<(), &'static str>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = crate::identity::PublicState>,
+{
+    let pressed = current().await;
+    allowed(service, &pressed)?;
+    service
+        .refresh_states(|| {
+            let shell = current();
+            let sub = pressed.sub.clone();
+            async move {
+                let shell = shell.await;
+                allowed(service, &shell)?;
+                (shell.sub == sub).then_some(()).ok_or("not_signed_in")
+            }
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn devices_refresh(
+    state: State<'_, DeviceState>,
+    identity: State<'_, IdentityState>,
+) -> Result<(), &'static str> {
+    refresh_for(&state.service, || identity.identity.state()).await
+}
+
+/// Open another location, for the home window.
+#[tauri::command]
+pub async fn devices_set_location(
+    state: State<'_, DeviceState>,
+    identity: State<'_, IdentityState>,
+    editor: State<'_, EditorDevices>,
+    id: String,
+) -> Result<(), &'static str> {
+    set_location_for(&state.service, &editor, || identity.identity.state(), &id).await
+}
+
+/// Only the adult the service is signed in as, checked before, right before the command leaves
+/// (still the same person) and after. What the programming window holds or waits to send belongs
+/// to the old location from the moment this starts.
+pub async fn set_location_for<F, Fut>(
+    service: &DeviceService,
+    editor: &EditorDevices,
+    current: F,
+    id: &str,
+) -> Result<(), &'static str>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = crate::identity::PublicState>,
+{
+    let pressed = current().await;
+    allowed(service, &pressed)?;
+    if id.is_empty() || id.len() > 128 {
+        return Err("not_found");
+    }
+    let result = service
+        .set_location(id, || {
+            let shell = current();
+            let sub = pressed.sub.clone();
+            let editor = editor.clone();
+            async move {
+                let shell = shell.await;
+                allowed(service, &shell)?;
+                if shell.sub != sub {
+                    return Err("not_signed_in");
+                }
+                editor.leave_location();
+                Ok(())
+            }
+        })
+        .await;
+    allowed(service, &current().await)?;
+    result
 }
 
 /// The command, under the same checks as the list: before, after, and again right before each

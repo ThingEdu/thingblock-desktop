@@ -215,7 +215,9 @@ empty file `device-service-trace.flag` in the app data dir
 sent (`> sign_in req=7`), the replies and events reduced to `ok`, `error`, `rogo_status`, `signed_in`,
 `same_account`, the ThingEdu state/code, back-off seconds (`< reply cmd=sign_in req=7 ok=yes
 signed_in=yes thingedu_state=opening`), every `sign_out` the shell sends with its reason
-(`shell_logout`, `reconcile`, `owed`, `other_account`), and the reconcile decisions in fixed words.
+(`shell_logout`, `reconcile`, `owed`, `other_account`), and the reconcile decisions in fixed words. It also holds how long each step of getting the kept session back
+took (`restore: …`, `refresh: …`, milliseconds) the service's `control ack status=` numbers, and whether a command was confirmed by reading the
+device back.
 Never a password, token, code, e-mail (not even the local part), name or account id: the fields are
 whitelisted in `device_service/trace.rs` and tested. Turn it off by deleting the flag file.
 
@@ -247,10 +249,16 @@ Every screen of the home window is built from `shell-ui/src/ui/` (tokens, compon
 `styles.css` only sizes the page. All texts are in `shell-ui/src/i18n` in both languages. The
 sign-in steps change the card beside the tiles; Devices and Account replace the window body and
 have `‹` (Esc). The Devices screen switches power only (no brightness, colour or pairing), reads the
-list again after a command and every 5 s while it is open, and shows nothing the service does not say
+list again after a command and every 5 s while it or the home page is on screen, and shows nothing the service does not say
 (no online/offline, no hub). Automated tests never send a command to a real device: the fake service
 in `device_service/tests.rs`, or the package in `--demo`. Smallest window 900x600: no horizontal
 scroll, only Devices scrolls vertically.
+
+### Confirmation policy
+
+The service takes `THINGEDGES_CONFIRM_POLICY`. The shell sends `readback`, or `delivered_if_online`
+when `device-service-delivered-if-online.flag` exists in the app data dir (read at each start of the
+service). Change it for a real account only when the owner asks.
 
 ## Way back from the editor
 
