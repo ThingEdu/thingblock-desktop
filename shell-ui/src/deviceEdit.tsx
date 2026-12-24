@@ -47,7 +47,10 @@ function useChange({ devices, onClose, onToast }: BoxProps, failed: Key) {
       if (alive.current) {
         setProblem(String(error));
         setSaving(false);
-      } else onToast(t(String(error) === 'no_answer' ? 'devices.save.unknown' : failed));
+      } else {
+        const code = String(error);
+        onToast(t(code === 'server_changed' ? 'devices.save.changedMore' : code === 'no_answer' ? 'devices.save.unknown' : failed));
+      }
     } finally {
       busy.current = false;
     }
@@ -69,10 +72,13 @@ const buttons = (saving: boolean, onClose: () => void, save: () => void, disable
 
 function Problem({ code, failed }: { code: string; failed: Key }) {
   const unknown = code === 'no_answer';
+  const saved = code === 'server_changed';
   return (
     <div className="te-panel-warn" role="alert">
-      <b>{t(unknown ? 'devices.save.unknown' : failed)}</b>
+      <b>{t(saved ? 'devices.save.done' : unknown ? 'devices.save.unknown' : failed)}</b>
       {unknown && <span>{t('devices.save.check')}</span>}
+      {code === 'record_unread' && <span>{t('devices.save.nothing')}</span>}
+      {saved && <span>{t('devices.save.changedMore')}</span>}
     </div>
   );
 }
@@ -110,7 +116,12 @@ function NameBox(props: BoxProps & { element?: number }) {
     <Dialog
       title={t(element === undefined ? 'devices.rename' : 'devices.rename.channel')}
       onClose={onClose}
-      actions={buttons(saving, onClose, save)}
+      // Saved already: there is nothing to send again.
+      actions={
+        problem === 'server_changed'
+          ? [{ label: t('devices.close'), onPress: onClose, tone: 'primary' as const }]
+          : buttons(saving, onClose, save)
+      }
     >
       <form
         className="te-form"

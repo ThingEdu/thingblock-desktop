@@ -126,7 +126,7 @@ class H(http.server.BaseHTTPRequestHandler):
             state["tokens"] = set()
         if token not in state["tokens"]:
             return self.reply(401, {"error": "invalid token"})
-        refusals = {"control_404": 404, "control_422": 422, "control_429": 429, "control_502": 502, "control_504": 504}
+        refusals = {"control_409": 409, "control_404": 404, "control_422": 422, "control_429": 429, "control_502": 502, "control_504": 504}
         if mode in refusals:
             return self.reply(refusals[mode], {"error": "no"})
         if mode == "control_slow":
@@ -233,6 +233,8 @@ for line in sys.stdin:
             out(dict({"event": "pair", "session": state["pair"], "step": name, "percent": 0, "may_have_changed": state.get("changed", False)}, **more))
         def answer(ok=True, **more):
             out(dict({"event": "reply", "cmd": cmd, "req": req, "ok": ok}, **more))
+        if cmd == "pair_start":
+            time.sleep(float(rd("pair_start_delay", "0")))
         fault = rd("pair_error", "")
         found = [{"id": "c1", "name": "AT20 moi", "product": "p", "rssi": -50, "suffix": "9F01"}]
         if fault:
@@ -240,7 +242,6 @@ for line in sys.stdin:
         elif cmd == "pair_hubs":
             answer(hubs=[{"id": d["id"], "name": d["name"]} for d in HOME.get(place(), []) if d["kind"] == "gateway"])
         elif cmd == "pair_start":
-            time.sleep(float(rd("pair_start_delay", "0")))
             state["n_pair"] = state.get("n_pair", 0) + 1
             state["pair"] = "p%d" % state["n_pair"]
             state["changed"] = False
@@ -1541,6 +1542,7 @@ async fn each_refusal_of_a_command_has_its_own_stable_code() {
         ("control_429", "busy"),
         ("control_502", "unavailable"),
         ("control_504", "no_answer"),
+        ("control_409", "replaced"),
     ] {
         let f = signed_in_fixture(mode, fast()).await;
         assert_eq!(
@@ -2836,6 +2838,8 @@ mod editor_window {
             ("control_404", Err("not_found")),
             ("control_502", Err("unavailable")),
             ("control_429", Ok("dropped")),
+            // Replaced by a newer command for the same channel: not an error of the program.
+            ("control_409", Ok("dropped")),
         ] {
             let w = window(mode).await;
             let epoch = w.snapshot().await.epoch;

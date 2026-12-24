@@ -217,6 +217,12 @@ async fn each_answer_of_the_service_has_a_stable_code() {
         ("sdk_error", "failed"),
         // A delete the SDK accepted and did not carry out in 30 s.
         ("not_deleted", "failed"),
+        // Renaming (F107): nothing was sent; sent but not read back; saved with other fields changed.
+        ("cannot_read_record", "record_unread"),
+        ("record_incomplete", "record_unread"),
+        ("not_saved", "failed"),
+        ("not_verified", "no_answer"),
+        ("server_changed_fields", "server_changed"),
         ("timeout", "no_answer"),
         ("pairing_running", "pairing_busy"),
         ("no such device", "not_found"),
@@ -254,24 +260,26 @@ async fn brightness_is_one_command_from_0_to_100() {
     f.service.stop().await;
 }
 
-/// F107: the SDK's label update also overwrites `fav`, `cdev` and `firmCode` on Rogo's server, and
-/// renaming back does not bring them back. Off until the service sends the label alone.
+/// The one switch (F107): the service of this build sends the label alone, so it is on. Off, no
+/// rename line leaves the shell.
 #[tokio::test]
-async fn a_rename_is_not_available_and_nothing_is_sent() {
+async fn renaming_follows_its_one_switch() {
+    const { assert!(admin::RENAME_AVAILABLE) };
     let f = home().await;
     let shell = adult("tu_a");
     for edit in [rename("at20", "Den moi"), channel(2, "Quat")] {
         let current = || std::future::ready(shell.clone());
         assert_eq!(
-            admin::edit_for(&f.service, current, edit).await,
+            admin::edit_for_with(&f.service, current, edit, false).await,
             Err("not_available")
         );
     }
-    assert!(written(&f.config).is_empty());
-    assert!(!sent_commands(&f.config)
-        .iter()
-        .any(|c| c.starts_with("rename")));
-    const { assert!(!admin::RENAME_AVAILABLE) };
+    assert!(changes(&f.config).is_empty());
+    let current = || std::future::ready(shell.clone());
+    admin::edit_for(&f.service, current, rename("at20", "Den moi"))
+        .await
+        .unwrap();
+    assert_eq!(changes(&f.config).len(), 1);
     f.service.stop().await;
 }
 

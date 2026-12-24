@@ -328,6 +328,34 @@ async fn a_start_answered_too_late_is_cancelled() {
     f.service.stop().await;
 }
 
+/// The late answer is a refusal: there is nothing to cancel, and the next start is not taken for it.
+#[tokio::test]
+async fn a_late_refusal_of_a_start_leaves_the_next_one_alone() {
+    let mut timing = fast();
+    timing.pair_wait = Duration::from_millis(200);
+    let f = signed_in_fixture("places", timing).await;
+    let current = always(adult("tu_a"));
+    pairing::hubs_for(&f.service, &current).await.unwrap();
+    let delay = f.config.data_dir.join("pair_start_delay");
+    let error = f.config.data_dir.join("pair_error");
+    std::fs::write(&delay, "0.6").unwrap();
+    std::fs::write(&error, "pairing_busy").unwrap();
+    assert_eq!(
+        pairing::start_for(&f.service, &current, "gw").await.err(),
+        Some("no_answer")
+    );
+    // The refusal arrives.
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    std::fs::remove_file(&delay).unwrap();
+    std::fs::remove_file(&error).unwrap();
+    pairing::start_for(&f.service, &current, "gw")
+        .await
+        .unwrap();
+    until("the devices", || steps(&f).iter().any(|s| s == "choose")).await;
+    assert_eq!(cancels(&f), 0);
+    f.service.stop().await;
+}
+
 #[tokio::test]
 async fn a_service_that_dies_in_the_middle_ends_the_addition() {
     let f = home().await;

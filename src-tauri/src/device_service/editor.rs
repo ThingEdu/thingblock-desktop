@@ -442,7 +442,9 @@ impl EditorDevices {
 
 fn sent_of(error: ControlError) -> Sent {
     match error {
-        ControlError::Busy | ControlError::NotAllowed("dropped") => Sent::Dropped,
+        ControlError::Busy | ControlError::Replaced | ControlError::NotAllowed("dropped") => {
+            Sent::Dropped
+        }
         ControlError::NoAnswer => Sent::NoAnswer,
         ControlError::Refused => Sent::Failed("refused"),
         ControlError::NotFound => Sent::Failed("not_found"),

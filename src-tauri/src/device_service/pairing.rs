@@ -117,16 +117,17 @@ pub(super) struct Track {
 impl DeviceService {
     /// Note the session as its reply is read, before the events that follow it are.
     pub(super) fn on_pair_started(&self, reply: &Value) {
-        if !ok(reply) {
-            return;
-        }
         let mut track = self.pair_track();
+        // The late answer of a start given up, whatever it says: the next start is not it.
         if track.abandoned {
             track.abandoned = false;
-            if let Some(session) = text(reply, "session") {
+            if let (true, Some(session)) = (ok(reply), text(reply, "session")) {
                 let this = self.clone();
                 tokio::spawn(async move { this.send_cancel(&session).await });
             }
+            return;
+        }
+        if !ok(reply) {
             return;
         }
         let Some((cancels, sub)) = track.starting.clone() else {

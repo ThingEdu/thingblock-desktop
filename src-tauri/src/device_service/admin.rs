@@ -19,10 +19,9 @@ use super::{protocol, ControlError, DeviceService};
 use crate::identity::commands::IdentityState;
 use crate::identity::PublicState;
 
-/// Renaming a device or a channel is off (F107): the SDK's label update the service uses also
-/// overwrites `fav`, `cdev` and `firmCode` on Rogo's server, and renaming back does not restore
-/// them (an infrared device changes type). Turn on with a service that sends the label alone.
-pub const RENAME_AVAILABLE: bool = false;
+/// The one switch of renaming. On with a service that sends only what changes (F107: the SDK's own
+/// label update also overwrote `fav`, `cdev` and `firmCode` on Rogo's server).
+pub const RENAME_AVAILABLE: bool = true;
 
 /// The longest name the service takes.
 const MAX_NAME: usize = 64;
@@ -65,7 +64,12 @@ pub(super) fn code_of(reply: &Value) -> &'static str {
         Some("needs name") => "bad_name",
         Some("needs confirm") => "confirm",
         Some("not_allowed") => "not_allowed",
-        Some("timeout") => "no_answer",
+        // Sent, but whether it was saved could not be read back.
+        Some("timeout" | "not_verified") => "no_answer",
+        // The device's record could not be read, or lacks what a rename needs: nothing was sent.
+        Some("cannot_read_record" | "record_incomplete") => "record_unread",
+        // Saved, and the server changed other fields of the device with it.
+        Some("server_changed_fields") => "server_changed",
         Some("pairing_running" | "pairing_busy") => "pairing_busy",
         Some("unknown cmd" | "unknown command") => "unsupported",
         _ => "failed",

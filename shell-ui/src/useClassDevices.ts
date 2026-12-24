@@ -316,6 +316,12 @@ export function useClassDevices(enabled: boolean, watching: boolean, onScreen = 
         done();
       } catch (error) {
         if (!latest()) return;
+        // A newer command (of the programming window, say) took its place: nothing to say.
+        if (String(error) === 'replaced') {
+          done();
+          void read();
+          return;
+        }
         const sent = order.current.sent;
         change((now) =>
           String(error) === 'no_answer'
@@ -346,6 +352,11 @@ export function useClassDevices(enabled: boolean, watching: boolean, onScreen = 
         if (latest()) setLevels(({ [id]: _, ...rest }) => rest);
       } catch (error) {
         if (!latest()) return;
+        if (String(error) === 'replaced') {
+          setLevels(({ [id]: _, ...rest }) => rest);
+          void read();
+          return;
+        }
         const status = String(error) === 'no_answer' ? 'unconfirmed' : 'failed';
         setLevels((all) => ({ ...all, [id]: { status, value } }));
         void read();

@@ -421,6 +421,8 @@ pub enum ControlError {
     NoAnswer,
     /// 404: no such device.
     NotFound,
+    /// 409: a newer command for the same channel took its place. Nothing went wrong.
+    Replaced,
     /// Anything else, the local port not answering included.
     Unavailable,
     /// The person who pressed may no longer use these devices; carries the screen's code.
@@ -436,6 +438,7 @@ impl ControlError {
             ControlError::Busy => "busy",
             ControlError::NoAnswer => "no_answer",
             ControlError::NotFound => "not_found",
+            ControlError::Replaced => "replaced",
             ControlError::Unavailable => "unavailable",
             ControlError::NotAllowed(code) => code,
         }
@@ -1118,6 +1121,7 @@ impl DeviceService {
                     continue;
                 }
                 404 => Err(ControlError::NotFound),
+                409 => Err(ControlError::Replaced),
                 422 => Err(ControlError::Refused),
                 429 => Err(ControlError::Busy),
                 504 => Err(ControlError::NoAnswer),

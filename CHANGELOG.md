@@ -13,14 +13,14 @@ Full device management on the computer (T-448, draft PR on top of T-447, not mer
 yet). macOS arm64.
 
 - A side panel per device: switches, brightness of lamps that have it, group and type.
-- Move a device to another group, delete it (asked first; the central controller cannot be
-  deleted). Renaming devices and channels is built and switched off: the service's update also
-  overwrites other fields of the device on Rogo's server.
+- Rename a device or a channel, move a device to another group, delete it (asked first; the central
+  controller cannot be deleted). Renaming sends only what changes and is not yet tried against the
+  real server.
 - Add a Bluetooth Mesh device through the central controller, confirmed before it is written. Not yet
   tried on real hardware.
 - "Bài của tôi" says when there is no cloud saving instead of loading for ever; "Tìm hiểu thêm" in
   the block editor opens the browser.
-- Needs the device service of `components.lock.json` (ThingEdges, commit `c864232`).
+- Needs the device service of `components.lock.json` (ThingEdges, commit `c564ebb`).
 
 Smart devices for an account with several locations (T-447, draft PR, not merged, no bundle built
 yet). macOS arm64.
