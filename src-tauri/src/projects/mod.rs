@@ -414,6 +414,12 @@ impl Projects {
         self.cancels.fetch_add(1, Ordering::SeqCst);
     }
 
+    /// Changes with every "Huỷ": an open started before the change is no longer wanted, also
+    /// when its bytes are already here.
+    pub fn cancel_round(&self) -> u64 {
+        self.cancels.load(Ordering::SeqCst)
+    }
+
     pub async fn open(
         &self,
         identity: &Identity,

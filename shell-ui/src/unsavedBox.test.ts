@@ -61,6 +61,14 @@ describe('the "Save changes?" box', () => {
     expect(invoke).toHaveBeenCalledWith('editor_close_answer', { question: 7, answer: 'shown' });
   });
 
+  it('draws its buttons bold in the font of the box', () => {
+    draw();
+    for (const act of ['discard', 'stay', 'save']) {
+      expect(button(act)?.style.fontWeight).toBe('600');
+      expect(button(act)?.style.fontFamily).toBe('inherit');
+    }
+  });
+
   it('speaks the language of the app', () => {
     localStorage.setItem('thingblock.locale', 'en');
     draw();

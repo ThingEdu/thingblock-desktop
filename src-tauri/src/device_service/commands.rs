@@ -518,7 +518,7 @@ pub async fn devices_program(
         return Err("not_found");
     }
     let intent = Intent::Device(DeviceIntent { id, element });
-    windows::open_editor_for(&app, Some(intent))
+    windows::open_editor_for(&app, Some(intent), || true)
         .await
         .map_err(|_| "unavailable")
 }

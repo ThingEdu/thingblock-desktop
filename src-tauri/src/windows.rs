@@ -60,6 +60,9 @@ pub fn editor_title_for(title: &str, test: bool) -> String {
 /// The home screen tells the shell which language it shows: the window title follows.
 #[tauri::command]
 pub fn home_language(app: AppHandle, lang: String) -> Result<(), String> {
+    if let Some(questions) = app.try_state::<Questions>() {
+        questions.set_language(&lang);
+    }
     if lang != "vi" && lang != "en" {
         return Err("unknown language".into());
     }
@@ -261,13 +264,19 @@ pub fn session_changed(app: &AppHandle) {
 /// Open the editor window, or bring the existing one forward, and hide home.
 #[tauri::command]
 pub async fn open_editor(app: AppHandle) -> Result<(), String> {
-    open_editor_for(&app, None).await
+    open_editor_for(&app, None, || true).await
 }
 
 /// [`open_editor`] with what the window should do next. A new window is refused without a
 /// session: this is the only place one is created. A window holding another person's work is
 /// closed first, after its unsaved-work question; if they stay, `intent` is not kept.
-pub async fn open_editor_for(app: &AppHandle, intent: Option<Intent>) -> Result<(), String> {
+/// `still_wanted` is asked right before the intent is handed over: `false` ends with `cancelled`
+/// and no window is opened or brought forward.
+pub async fn open_editor_for(
+    app: &AppHandle,
+    intent: Option<Intent>,
+    still_wanted: impl Fn() -> bool,
+) -> Result<(), String> {
     let state = app.state::<IdentityState>().identity.state().await;
     let sub = signed_in_sub(&state).map(str::to_string);
     let mut existing = editor_window(app);
@@ -282,6 +291,9 @@ pub async fn open_editor_for(app: &AppHandle, intent: Option<Intent>) -> Result<
         } else {
             kept_the_others = true;
         }
+    }
+    if !still_wanted() {
+        return Err("cancelled".into());
     }
     // Set BEFORE the window comes up, so the page finds it however early it looks.
     let announce = match (intent, sub.as_deref()) {
@@ -401,7 +413,19 @@ pub fn open_in_browser(app: &AppHandle, url: &str) {
 /// work, ask first (see `unsaved_question`). Returns true when the window is gone (or never
 /// existed), false when the user chose to stay.
 pub async fn close_editor_with_guard(app: &AppHandle) -> bool {
-    close_editor_asking(app, Why::Close).await
+    // F85: after "stay", the window of the account before is still theirs when it is closed.
+    let state = app.state::<IdentityState>().identity.state().await;
+    let why = why_closing(&app.state::<EditorOwner>(), signed_in_sub(&state));
+    close_editor_asking(app, why).await
+}
+
+/// What the question says about the window that is about to go.
+fn why_closing(owner: &EditorOwner, signed_in: Option<&str>) -> Why {
+    if owner.is_foreign(signed_in) {
+        Why::OtherAccount
+    } else {
+        Why::Close
+    }
 }
 
 async fn close_editor_asking(app: &AppHandle, why: Why) -> bool {
@@ -491,6 +515,15 @@ pub fn install_menu(app: &AppHandle) -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_anothers_window_says_whose_the_work_is() {
+        let owner = EditorOwner::default();
+        owner.set(Some("tu_a"));
+        assert_eq!(why_closing(&owner, Some("tu_b")), Why::OtherAccount);
+        assert_eq!(why_closing(&owner, Some("tu_a")), Why::Close);
+        assert_eq!(why_closing(&owner, None), Why::Close);
+    }
 
     #[test]
     fn only_the_editor_window_is_granted_the_way_back() {

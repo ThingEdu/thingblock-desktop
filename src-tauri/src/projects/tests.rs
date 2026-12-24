@@ -621,6 +621,24 @@ async fn a_project_over_the_limit_is_not_sent() {
 }
 
 #[tokio::test]
+async fn a_cancel_after_the_bytes_arrived_still_counts() {
+    let app = app().await;
+    let round = app.projects.cancel_round();
+    app.projects.cancel_open();
+    assert_ne!(app.projects.cancel_round(), round);
+    // The command hands this round to the window, which asks it last (F87).
+    let command = include_str!("commands.rs");
+    assert!(command.contains("projects.cancel_round() == round"));
+    let windows = include_str!("../windows.rs");
+    let open = windows
+        .split("pub async fn open_editor_for")
+        .nth(1)
+        .unwrap();
+    let wanted = open.find("if !still_wanted()").unwrap();
+    assert!(wanted < open.find(".set(sub, intent)").unwrap());
+}
+
+#[tokio::test]
 async fn an_open_that_was_cancelled_hands_over_nothing() {
     let app = app().await;
     app.sign_in("a@example.com").await;

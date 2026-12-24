@@ -9,7 +9,7 @@
 //! button question takes over.
 
 use std::future::Future;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -24,12 +24,39 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 const ASK_GUARD_SCRIPT: &str = include_str!("ask_guard.js");
 const BOX_SCRIPT: &str = include_str!("unsaved_question.js");
 
-const UNSAVED_QUESTION: &str =
-    "Dự án có thay đổi chưa lưu. Chọn \"Ở lại\", rồi lưu bằng menu Tệp. Hoặc đóng và bỏ các thay đổi.";
-const OTHER_ACCOUNT_QUESTION: &str =
-    "Bài đang mở là của tài khoản đăng nhập trước. Chọn \"Ở lại\" để lưu vào máy bằng menu Tệp, hoặc đóng và bỏ các thay đổi.";
-const STAY_LABEL: &str = "Ở lại";
-const DISCARD_LABEL: &str = "Đóng, không lưu";
+/// The words of the system's own box.
+struct SystemWords {
+    question: &'static str,
+    stay: &'static str,
+    discard: &'static str,
+}
+
+fn system_words(english: bool, why: Why) -> SystemWords {
+    let question = match (english, why) {
+        (false, Why::Close) => {
+            "Dự án có thay đổi chưa lưu. Chọn \"Ở lại\", rồi lưu bằng menu Tệp. Hoặc đóng và bỏ các thay đổi."
+        }
+        (false, Why::OtherAccount) => {
+            "Bài đang mở là của tài khoản đăng nhập trước. Chọn \"Ở lại\" để lưu vào máy bằng menu Tệp, hoặc đóng và bỏ các thay đổi."
+        }
+        (true, Why::Close) => {
+            "The project has unsaved changes. Choose \"Stay\", then save with the File menu. Or close and drop the changes."
+        }
+        (true, Why::OtherAccount) => {
+            "The open project belongs to the previous account. Choose \"Stay\" to save it on this computer with the File menu, or close and drop the changes."
+        }
+    };
+    let (stay, discard) = if english {
+        ("Stay", "Close without saving")
+    } else {
+        ("Ở lại", "Đóng, không lưu")
+    };
+    SystemWords {
+        question,
+        stay,
+        discard,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Why {
@@ -96,7 +123,7 @@ struct Slot {
 
 /// The one question that can be open at a time.
 #[derive(Default)]
-pub struct Questions(Mutex<Slot>);
+pub struct Questions(Mutex<Slot>, AtomicBool);
 
 /// Frees the slot on every way out, also when the asking task is dropped.
 struct Ticket<'a>(&'a Questions);
@@ -108,6 +135,16 @@ impl Drop for Ticket<'_> {
 }
 
 impl Questions {
+    /// The language the home screen shows; the system's box follows it. The box drawn in the
+    /// page reads it from the page's own storage.
+    pub fn set_language(&self, lang: &str) {
+        self.1.store(lang == "en", Ordering::SeqCst);
+    }
+
+    fn english(&self) -> bool {
+        self.1.load(Ordering::SeqCst)
+    }
+
     /// May the window go? A second request while one is open shows the window again and gets
     /// the same answer.
     pub async fn ask(&self, page: &impl Page, why: Why) -> bool {
@@ -297,22 +334,19 @@ impl Page for EditorPage {
         self.bring_front();
         let app = self.app.clone();
         let parent = self.window.clone();
-        let question = match why {
-            Why::Close => UNSAVED_QUESTION,
-            Why::OtherAccount => OTHER_ACCOUNT_QUESTION,
-        };
+        let words = system_words(app.state::<Questions>().english(), why);
         // A sheet of the editor window: it blocks the close button and cannot outlive a killed
         // app. "Ở lại" is the first (default) button, so Enter and Esc keep the project. A
         // dialog that could not be shown counts as "Ở lại".
         let stay_pressed = tauri::async_runtime::spawn_blocking(move || {
             app.dialog()
-                .message(question)
+                .message(words.question)
                 .title("ThingEdu")
                 .parent(&parent)
                 .kind(MessageDialogKind::Warning)
                 .buttons(MessageDialogButtons::OkCancelCustom(
-                    STAY_LABEL.into(),
-                    DISCARD_LABEL.into(),
+                    words.stay.into(),
+                    words.discard.into(),
                 ))
                 .blocking_show()
         })
@@ -341,6 +375,26 @@ pub fn editor_close_answer(
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn the_systems_box_speaks_the_language_of_the_app() {
+        let questions = Questions::default();
+        assert!(
+            !questions.english(),
+            "Vietnamese until the home screen says"
+        );
+        questions.set_language("en");
+        let words = system_words(questions.english(), Why::Close);
+        assert_eq!(
+            (words.stay, words.discard),
+            ("Stay", "Close without saving")
+        );
+        assert!(words.question.contains("unsaved"));
+        let other = system_words(true, Why::OtherAccount);
+        assert!(other.question.contains("previous account"));
+        questions.set_language("vi");
+        assert_eq!(system_words(questions.english(), Why::Close).stay, "Ở lại");
+    }
 
     #[derive(Default)]
     struct Fake {
@@ -656,8 +710,9 @@ mod tests {
             .unwrap();
         let body = &body[..body.find(".blocking_show()").unwrap()];
         assert!(body.contains(".parent(&parent)"));
-        assert!(body.contains("STAY_LABEL.into(),\n                    DISCARD_LABEL.into()"));
-        assert_eq!((STAY_LABEL, DISCARD_LABEL), ("Ở lại", "Đóng, không lưu"));
-        assert!(UNSAVED_QUESTION.contains("menu Tệp"));
+        assert!(body.contains("words.stay.into(),\n                    words.discard.into()"));
+        let words = system_words(false, Why::Close);
+        assert_eq!((words.stay, words.discard), ("Ở lại", "Đóng, không lưu"));
+        assert!(words.question.contains("menu Tệp"));
     }
 }

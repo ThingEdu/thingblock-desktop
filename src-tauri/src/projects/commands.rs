@@ -238,10 +238,13 @@ pub async fn projects_open(
     title: String,
 ) -> Result<(), Problem> {
     only(&window, HOME)?;
+    let round = projects.cancel_round();
     let intent = projects.open(&identity.identity, &id, &title).await?;
-    windows::open_editor_for(&app, Some(Intent::Project(intent)))
-        .await
-        .map_err(|code| Problem::code(&code))
+    windows::open_editor_for(&app, Some(Intent::Project(intent)), || {
+        projects.cancel_round() == round
+    })
+    .await
+    .map_err(|code| Problem::code(&code))
 }
 
 #[cfg(test)]
