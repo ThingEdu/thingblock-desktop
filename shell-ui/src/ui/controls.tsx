@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
-import { Icon } from './icons';
+import { Icon, type IconName } from './icons';
 import { usePress, type Press } from './usePress';
 
 export function Switch({
@@ -100,8 +100,13 @@ export function Menu<T extends string>({
   value,
   onSelect,
   align = 'end',
+  icon,
+  label,
 }: {
-  trigger: ReactNode;
+  trigger?: ReactNode;
+  /** Instead of `trigger`: one icon with no arrow, named `label` for screen readers. */
+  icon?: IconName;
+  label?: string;
   options: readonly Option<T>[];
   value?: T;
   onSelect: (value: T) => void;
@@ -144,13 +149,20 @@ export function Menu<T extends string>({
       <button
         ref={button}
         type="button"
-        className="te-select"
+        className={icon ? 'te-icon-btn' : 'te-select'}
+        aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
       >
-        {trigger}
-        <Icon name="down" size={16} />
+        {icon ? (
+          <Icon name={icon} size={20} />
+        ) : (
+          <>
+            {trigger}
+            <Icon name="down" size={16} />
+          </>
+        )}
       </button>
       {open && (
         <>

@@ -58,9 +58,9 @@ describe('class devices in the frame', () => {
     await screen.findByRole('article', { name: 'Đèn bàn' });
     expect(inMain().getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Công tắc / Ổ cắm', 'Đèn', 'Thiết bị khác']);
     expect(screen.getByText('2 thiết bị')).toBeInTheDocument();
-    expect(card('Đèn bàn')).toHaveTextContent('LabĐèn');
-    expect(card('Ổ cắm')).toHaveTextContent('Góc robotỔ cắm');
-    expect(card('Cảm biến')).toHaveTextContent('Chưa xếp nhómCảm biến');
+    expect(card('Đèn bàn')).toHaveTextContent('Lab · Đèn');
+    expect(card('Ổ cắm')).toHaveTextContent('Góc robot · Ổ cắm');
+    expect(card('Cảm biến')).toHaveTextContent('Chưa xếp nhóm · Cảm biến');
     expect(card('Đèn bàn').querySelector('[data-icon="bulb"]')).not.toBeNull();
     expect(card('Ổ cắm').querySelector('[data-icon="plug"]')).not.toBeNull();
   });
@@ -325,7 +325,7 @@ describe('class devices in the frame', () => {
     await listed(['curtain', 'ac', 'tv', 'fan', 'button', 'sensor'].map(of));
     await screen.findByRole('article', { name: 'curtain' });
     for (const [kind, name] of Object.entries({ curtain: 'Khác', ac: 'Khác', tv: 'Khác', fan: 'Quạt', button: 'Nút bấm', sensor: 'Cảm biến' }))
-      expect(card(kind)).toHaveTextContent(`Chưa xếp nhóm${name}`);
+      expect(card(kind)).toHaveTextContent(`Chưa xếp nhóm · ${name}`);
   });
 
   it('"Làm mới" reads the state and the list again, and the sidebar goes home', async () => {

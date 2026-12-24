@@ -111,6 +111,7 @@ export const identity = {
     invoke<void>('identity_complete_password_change', { newPassword }),
   logout: () => invoke<void>('identity_logout'),
   cancel: () => invoke<void>('identity_cancel'),
+  devicesProgram: (id: string) => invoke<void>('devices_program', { id, element: null }),
   devicesSignIn: (password: string, email?: string) =>
     invoke<void>('devices_sign_in', { password, email: email ?? null }),
   devicesList: () => invoke<DevicesList>('devices_list'),

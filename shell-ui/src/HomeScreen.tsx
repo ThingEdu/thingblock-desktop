@@ -1,3 +1,5 @@
+import { type ReactNode } from 'react';
+
 import { t, useLang } from './i18n';
 import { PRODUCTS, type ProductId } from './products';
 import type { TileId } from './tiles';
@@ -12,6 +14,7 @@ export function HomeScreen({
   onProduct,
   onDevices,
   onBackToEditor,
+  recent,
 }: {
   tiles: TileId[];
   offline: boolean;
@@ -21,6 +24,8 @@ export function HomeScreen({
   onDevices: () => void;
   /** Given while a programming window from before the session ran out is still open. */
   onBackToEditor?: () => Promise<void>;
+  /** "Bài gần đây", between the products and the devices. */
+  recent?: ReactNode;
 }) {
   useLang();
   const devices = tiles.includes('devices');
@@ -46,6 +51,7 @@ export function HomeScreen({
           />
         ))}
       </Products>
+      {recent}
       {devices && (
         <>
           <h2 className="te-content-title">{t('home.tile.devices')}</h2>

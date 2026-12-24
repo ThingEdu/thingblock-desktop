@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 
 import { AccountScreen, displayName } from './account/AccountScreen';
 import { identity, onDevicesChanged, type NotebookResult } from './account/identity';
@@ -10,6 +10,10 @@ import { HomeScreen } from './HomeScreen';
 import { onHomeVisible, onLanguageChosen, openEditor, setHomeLanguage } from './host';
 import { setLang, t, useLang } from './i18n';
 import { PRODUCTS, type ProductId } from './products';
+import { onHomeTarget, problemCode, projects as projectsApi, type HomeTarget, type ProjectRow } from './projects/api';
+import { NewProjectButton, ProjectsScreen } from './projects/ProjectsScreen';
+import { RecentStrip } from './projects/RecentStrip';
+import { useProjects } from './projects/useProjects';
 import { RemoteScreen } from './remote/RemoteScreen';
 import { stopRobots } from './remote/session';
 import { useRemoteStop } from './remote/useRemoteStop';
@@ -29,7 +33,7 @@ import {
   useToast,
 } from './ui';
 
-type Screen = 'home' | 'devices' | 'remote' | 'account';
+type Screen = 'home' | 'devices' | 'projects' | 'remote' | 'account';
 
 /** What to tell the person after Thing Notebook was pressed. */
 function notebookNotice(result: NotebookResult): string | null {
@@ -133,6 +137,32 @@ export function App() {
     shown === 'devices' && homeVisible,
   );
   const listed = hasDevices && devices.listing.kind === 'rows' ? devices.listing : null;
+  // Read when the home screen or the list is looked at; coming back from ThingBlock reads again.
+  const saved = useProjects(
+    signedIn ? (identityState.sub ?? identityState.email ?? identityState.displayName ?? '?') : null,
+    homeVisible && (screen === 'home' || screen === 'projects') ? screen : null,
+    offline,
+  );
+  const hasProjects = signedIn && saved.listing.kind !== 'off' && saved.listing.kind !== 'loading';
+  const [opening, setOpening] = useState<string | null>(null);
+  const [target, setTarget] = useState<{ to: HomeTarget } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    let stop: (() => void) | undefined;
+    onHomeTarget((to) => alive && setTarget({ to }))
+      .then((unlisten) => (alive ? (stop = unlisten) : unlisten()))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+      stop?.();
+    };
+  }, []);
+  // What the programming window asked for; a signed-out screen already offers the sign-in.
+  useEffect(() => {
+    if (!target) return;
+    setTarget(null);
+    if (signedIn && (target.to === 'devices' || target.to === 'projects')) setScreen(target.to);
+  }, [target, signedIn]);
 
   useEffect(() => {
     if (!editorOpen) setLeftOpen(false);
@@ -172,6 +202,34 @@ export function App() {
     }
   };
 
+  const openProject = async (row: ProjectRow) => {
+    await stopRobots();
+    setOpening(row.title);
+    // The list says so in its own place; the home strip has none.
+    if (screen === 'home') showToast(t('projects.opening', { title: row.title }));
+    try {
+      await projectsApi.open(row.id, row.title);
+    } catch (error) {
+      const code = problemCode(error);
+      // The window of the previous person stayed open: the shell has already brought it forward.
+      if (code !== 'other_account') {
+        showToast(t(code === 'PROJECT_NOT_FOUND' ? 'projects.gone' : 'projects.openFailed'));
+        saved.reload();
+      }
+    } finally {
+      setOpening(null);
+    }
+  };
+
+  const program = async (id: string) => {
+    await stopRobots();
+    try {
+      await identity.devicesProgram(id);
+    } catch {
+      showToast(t('home.editorFailed'));
+    }
+  };
+
   const open = (id: ProductId) => {
     if (id === 'thingblock') return openThingBlock();
     if (id === 'notebook') return runNotebook();
@@ -201,7 +259,19 @@ export function App() {
   const home = () => setScreen('home');
   let body;
   if (shown === 'devices') {
-    body = <DevicesScreen devices={devices} onBack={home} />;
+    body = <DevicesScreen devices={devices} onBack={home} onProgram={program} />;
+  } else if (shown === 'projects') {
+    body = (
+      <ProjectsScreen
+        listing={saved.listing}
+        onBack={home}
+        onReload={saved.reload}
+        onOpen={openProject}
+        onStartEditor={openThingBlock}
+        opening={opening}
+        toast={showToast}
+      />
+    );
   } else if (shown === 'remote') {
     body = <RemoteScreen onBack={home} onOpenEditor={openThingBlock} editorOpen={editorOpen} />;
   } else if (shown === 'account') {
@@ -219,6 +289,9 @@ export function App() {
         onProduct={open}
         onDevices={() => setScreen('devices')}
         onBackToEditor={leftOpen && editorOpen ? openThingBlock : undefined}
+        recent={
+          hasProjects && <RecentStrip listing={saved.listing} onOpen={openProject} onAll={() => setScreen('projects')} />
+        }
       />
     );
   }
@@ -239,16 +312,22 @@ export function App() {
       </NavGroup>
       <NavGroup title={t('products.title')}>
         {PRODUCTS.filter((p) => tiles.includes(p.id)).map((p) => (
-          <NavItem
-            key={p.id}
-            icon={p.icon}
-            external={p.external}
-            current={shown === p.id}
-            disabled={p.id === 'notebook' && offline}
-            onPress={() => open(p.id)}
-          >
-            {t(p.name)}
-          </NavItem>
+          <Fragment key={p.id}>
+            <NavItem
+              icon={p.icon}
+              external={p.external}
+              current={shown === p.id}
+              disabled={p.id === 'notebook' && offline}
+              onPress={() => open(p.id)}
+            >
+              {t(p.name)}
+            </NavItem>
+            {p.id === 'thingblock' && (hasProjects || shown === 'projects') && (
+              <NavItem icon="cloud" sub current={shown === 'projects'} onPress={() => setScreen('projects')}>
+                {t('projects.title')}
+              </NavItem>
+            )}
+          </Fragment>
         ))}
       </NavGroup>
       {tiles.includes('devices') && (
@@ -273,6 +352,7 @@ export function App() {
             right={
               <>
                 {offline && <NetworkBanner>{t('home.offline')}</NetworkBanner>}
+                {shown === 'projects' && !offline && !editorOpen && <NewProjectButton onPress={openThingBlock} />}
                 {shown === 'devices' && listed && listed.rows.length > 0 && (
                   <IconButton label={t('devices.refresh')} icon="refresh" onPress={devices.refresh} />
                 )}

@@ -7,11 +7,13 @@ import {
   ChipGroup,
   Dialog,
   EmptyState,
+  Icon,
   IconBox,
   PasswordField,
   Switch,
   TextField,
   useEscape,
+  usePress,
   type IconName,
   type Tone,
 } from './ui';
@@ -86,7 +88,31 @@ function PowerSwitch({
   return <Switch label={label} checked={checked} disabled={sending} onToggle={() => onPress(!checked)} />;
 }
 
-function DeviceCard({ device, sends, onSend }: { device: DeviceRow } & Pick<ClassDevices, 'sends'> & { onSend: ClassDevices['send'] }) {
+/** Open ThingBlock with this device already chosen in its blocks. */
+function ProgramLink({ name, onPress }: { name: string; onPress: () => Promise<void> }) {
+  const { pending, press } = usePress(onPress);
+  return (
+    <button
+      type="button"
+      className="te-link te-dev-program"
+      aria-label={t('devices.program.label', { name })}
+      disabled={pending}
+      onClick={press}
+    >
+      <Icon name="blocks" size={14} />
+      {t('devices.program')}
+    </button>
+  );
+}
+
+function DeviceCard({
+  device,
+  sends,
+  onSend,
+  onProgram,
+}: { device: DeviceRow; onProgram?: (id: string) => Promise<void> } & Pick<ClassDevices, 'sends'> & {
+    onSend: ClassDevices['send'];
+  }) {
   const kind = KINDS[device.kind] ?? OTHER;
   const channels = device.channels ?? [];
   // Sensors and buttons have no power: no switch, and no state the service could give.
@@ -130,15 +156,27 @@ function DeviceCard({ device, sends, onSend }: { device: DeviceRow } & Pick<Clas
         </ul>
       )}
       <footer className="te-dev-foot">
-        <span>{roomOf(device) ?? t('devices.room.none')}</span>
-        <span>{t(kind.name)}</span>
+        <span>
+          {roomOf(device) ?? t('devices.room.none')}
+          {' · '}
+          {t(kind.name)}
+        </span>
+        {switchable && onProgram && <ProgramLink name={device.name} onPress={() => onProgram(device.id)} />}
       </footer>
     </article>
   );
 }
 
 /** `''` is all, `-` the ungrouped, `r:<name>` one group. */
-function DeviceGrid({ rows, devices }: { rows: DeviceRow[]; devices: ClassDevices }) {
+function DeviceGrid({
+  rows,
+  devices,
+  onProgram,
+}: {
+  rows: DeviceRow[];
+  devices: ClassDevices;
+  onProgram?: (id: string) => Promise<void>;
+}) {
   const [chosen, setChosen] = useState('');
   const rooms = roomsOf(rows);
   const options = [
@@ -164,7 +202,13 @@ function DeviceGrid({ rows, devices }: { rows: DeviceRow[]; devices: ClassDevice
             </header>
             <div className="te-devices-grid">
               {group.map((device) => (
-                <DeviceCard key={device.id} device={device} sends={devices.sends} onSend={devices.send} />
+                <DeviceCard
+                  key={device.id}
+                  device={device}
+                  sends={devices.sends}
+                  onSend={devices.send}
+                  onProgram={onProgram}
+                />
               ))}
             </div>
           </section>
@@ -266,7 +310,15 @@ function PasswordBox({
 }
 
 /** The Devices screen: the class devices by kind, each switched from its card. */
-export function DevicesScreen({ devices, onBack }: { devices: ClassDevices; onBack: () => void }) {
+export function DevicesScreen({
+  devices,
+  onBack,
+  onProgram,
+}: {
+  devices: ClassDevices;
+  onBack: () => void;
+  onProgram?: (id: string) => Promise<void>;
+}) {
   useLang();
   useEscape(onBack);
   const { state, listing } = devices;
@@ -300,7 +352,7 @@ export function DevicesScreen({ devices, onBack }: { devices: ClassDevices; onBa
   } else if (listing.rows.length === 0) {
     body = <EmptyState icon="devices" title={t('devices.empty.title')} hint={t('devices.empty.hint')} />;
   } else {
-    body = <DeviceGrid rows={listing.rows} devices={devices} />;
+    body = <DeviceGrid rows={listing.rows} devices={devices} onProgram={onProgram} />;
   }
 
   return (
