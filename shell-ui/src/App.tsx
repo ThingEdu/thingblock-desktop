@@ -79,6 +79,9 @@ export function App() {
   const [screen, setScreen] = useState<Screen>('home');
   const [card, setCard] = useState<CardView>({ name: 'login' });
   const openingNotebook = useRef(false);
+  // The session ran out with the programming window open: said again after the next sign-in, with
+  // the way back, until that window is closed.
+  const [leftOpen, setLeftOpen] = useState(false);
 
   const state = identityState.state;
   // A kept session without a network is still a sign-in.
@@ -88,12 +91,14 @@ export function App() {
   const tiles = visibleTiles(caps, identityState);
 
   useEffect(() => {
+    if (!editorOpen) setLeftOpen(false);
+    else if (expired) setLeftOpen(true);
+  }, [editorOpen, expired]);
+
+  useEffect(() => {
     if (state === 'signed_in') setCard({ name: 'login' });
     else if (state !== 'offline') setScreen('home');
-    if (state === 'expired') {
-      setCard({ name: 'login' });
-      if (identityState.reason !== 'disabled') showToast(t('session.ended'));
-    }
+    if (state === 'expired') setCard({ name: 'login' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
 
@@ -135,6 +140,9 @@ export function App() {
           onCard={setCard}
           expiredEmail={expired ? (identityState.email ?? '') : ''}
           disabled={expired && identityState.reason === 'disabled'}
+          ended={expired}
+          editorOpen={editorOpen}
+          onBackToEditor={openThingBlock}
           toast={showToast}
         />
         {toast}
@@ -153,7 +161,15 @@ export function App() {
   } else if (shown === 'account') {
     body = <AccountScreen state={identityState} editorOpen={editorOpen} onBack={home} onSignedOut={home} />;
   } else {
-    body = <HomeScreen tiles={tiles} offline={offline} onProduct={open} onDevices={() => setScreen('devices')} />;
+    body = (
+      <HomeScreen
+        tiles={tiles}
+        offline={offline}
+        onProduct={open}
+        onDevices={() => setScreen('devices')}
+        onBackToEditor={leftOpen && editorOpen ? openThingBlock : undefined}
+      />
+    );
   }
 
   const sidebar = (

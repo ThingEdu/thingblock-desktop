@@ -264,6 +264,36 @@ describe('no network, session ended (AC8)', () => {
     expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveValue('');
   });
 
+  it('the sentence stays on the sign-in column, it is not a passing note (F46)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      handlers.set('identity_state', () => ({ state: 'expired', remembered: false }));
+      render(<App />);
+      expect(await screen.findByText('Hết phiên đăng nhập.')).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(screen.getAllByText('Hết phiên đăng nhập.')).toHaveLength(1);
+      expect(screen.queryByRole('button', { name: 'Về cửa sổ ThingBlock' })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('with the programming window open: a way back to the work, before and after signing in', async () => {
+    handlers.set('editor_is_open', () => true);
+    await signedIn();
+    expect(screen.queryByRole('button', { name: 'Về cửa sổ ThingBlock' })).toBeNull();
+    await act(async () => emit('identity://changed', { state: 'expired', remembered: false }));
+    expect(screen.getByText('Cửa sổ ThingBlock vẫn đang mở. Quay lại để lưu bài.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Về cửa sổ ThingBlock' }));
+    expect(called('open_editor')).toHaveLength(1);
+
+    await act(async () => emit('identity://changed', adult));
+    await userEvent.click(screen.getByRole('button', { name: 'Về cửa sổ ThingBlock' }));
+    expect(called('open_editor')).toHaveLength(2);
+    await act(async () => emit('shell://editor-open', false));
+    expect(screen.queryByRole('button', { name: 'Về cửa sổ ThingBlock' })).toBeNull();
+  });
+
   it('a disabled account keeps its sentence, on the sign-in column', async () => {
     handlers.set('identity_state', () => ({ state: 'expired', remembered: false, reason: 'disabled' }));
     render(<App />);
