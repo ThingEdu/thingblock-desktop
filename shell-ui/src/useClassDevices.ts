@@ -268,7 +268,7 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
   );
 
   /** After something was changed: read at once. */
-  const reload = useCallback(async () => void (await read()), [read]);
+  const reload = useCallback(() => read(), [read]);
   const clearMoved = useCallback(() => setMoved(null), []);
 
   const refresh = useCallback(() => {

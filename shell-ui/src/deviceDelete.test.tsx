@@ -100,6 +100,31 @@ describe('delete', () => {
     expect(called('devices_list').length).toBeGreaterThan(reads);
   });
 
+  // F98: the service may say "not found" for a device its own earlier delete has taken away.
+  it('"not found" on a device that the new list no longer has is a delete that happened', async () => {
+    const { home } = await openDevices();
+    handlers.set('devices_delete', () => {
+      home.devices = [gang, hub];
+      throw 'not_found';
+    });
+    await openMenu('Đèn AT20', 'Xoá');
+    await press('Xoá');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.getByText('Đã xoá thiết bị.')).toBeInTheDocument();
+    expect(screen.queryByRole('article', { name: 'Đèn AT20' })).toBeNull();
+  });
+
+  it('"not found" on a device that is still listed is a failure', async () => {
+    handlers.set('devices_delete', () => {
+      throw 'not_found';
+    });
+    await openDevices();
+    await openMenu('Đèn AT20', 'Xoá');
+    await press('Xoá');
+    expect(box()).toHaveTextContent('Chưa xoá được');
+    expect(screen.queryByText('Đã xoá thiết bị.')).toBeNull();
+  });
+
   it('AC15: the controller has no way to be deleted', async () => {
     await openDevices();
     await userEvent.click(within(card('Neo One-2')).getByRole('button', { name: 'Tuỳ chọn Neo One-2' }));

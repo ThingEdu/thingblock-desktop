@@ -561,11 +561,10 @@ export function DevicesScreen({
   // Nothing of one session is left on screen for the next.
   useEffect(() => {
     if (rows) return;
-    onAdding(false);
     seen.current.clear();
     setOpenId(null);
     setAsked(null);
-  }, [rows, onAdding]);
+  }, [rows]);
   // The location the box was opened in; a switch by the service is said inside it, not by closing.
   const place = useRef('');
   if (!adding) place.current = devices.places.location ?? '';
@@ -635,7 +634,9 @@ export function DevicesScreen({
         />
       )}
     </div>
-    {adding && rows && (
+    {/* Not tied to the list: a read that fails while a device is being written must not end it.
+        Signing out or leaving the screen takes the box, and so the addition, away. */}
+    {adding && (
       <AddDevice location={place.current} devices={devices} onClose={closeAdd} onAdded={setFresh} />
     )}
     {open && (

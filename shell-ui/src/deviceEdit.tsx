@@ -209,9 +209,19 @@ interface DeleteProps {
 
 /** The question before a delete. "Huỷ" and the red button are at the two ends. */
 function DeleteBox(props: BoxProps & DeleteProps) {
-  const { device, onClose, unanswered, onDeleted } = props;
+  const { device, devices, onClose, unanswered, onDeleted } = props;
   const { saving, problem, run } = useChange(props, 'devices.delete.failed');
-  const remove = () => void run(() => identity.devicesDelete(device.id), onDeleted);
+  const remove = () =>
+    void run(async () => {
+      try {
+        await identity.devicesDelete(device.id);
+      } catch (code) {
+        // "Not found" for a device the list no longer has either: it was deleted after all.
+        if (String(code) !== 'not_found') throw code;
+        const rows = await devices.reload();
+        if (!rows || rows.some((d) => d.id === device.id)) throw code;
+      }
+    }, onDeleted);
   const refused = problem === 'not_allowed';
   const actions: DialogAction[] = refused
     ? [{ label: t('devices.close'), onPress: onClose, tone: 'primary' }]

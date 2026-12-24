@@ -24,11 +24,15 @@ type Own =
   | { at: 'checking' }
   | { at: 'hubs'; hubs: Hub[] }
   | { at: 'noCheck' }
+  /** The addition before this one has not stopped yet. */
+  | { at: 'busy' }
   /** The service has the session; its events say the step. */
   | { at: 'session' };
 
 /** Signal at least this strong reads as near. */
 const NEAR = -65;
+/** Several devices of a kind share a name: the end of the address tells them apart. */
+const labelOf = ({ id, name }: Candidate) => `${name} · ${id.replace(/[^0-9a-z]/gi, '').slice(-4).toUpperCase()}`;
 const fold = (name: string) => name.trim().toLocaleLowerCase('vi');
 
 function Busy({ text, percent }: { text: Key; percent?: number }) {
@@ -162,8 +166,8 @@ export function AddDevice({
       if (mine !== round.current) return;
       setHub((now) => hubs.find((h) => h.id === now?.id) ?? hubs[0] ?? null);
       setOwn({ at: 'hubs', hubs });
-    } catch {
-      if (mine === round.current) setOwn({ at: 'noCheck' });
+    } catch (code) {
+      if (mine === round.current) setOwn({ at: String(code) === 'pairing_busy' ? 'busy' : 'noCheck' });
     }
   };
 
@@ -196,6 +200,8 @@ export function AddDevice({
   // by then, so the box stays and the name can be sent again.
   const refused = problem !== null && step !== 'naming';
 
+  // Once the controller has the device there is nothing left to cancel, only to leave.
+  const done = step === 'naming' || step === 'syncing';
   const close = () => {
     // Stopping now cannot take back what may be written already: asked first.
     if (own.at === 'session' && written && !over && !refused) return setLeaving(true);
@@ -247,6 +253,13 @@ export function AddDevice({
   } else if (own.at === 'checking') {
     body = <Busy text="add.checking" />;
     actions = [back(() => (void cancel(), setOwn({ at: 'type' }))), cancelAction];
+  } else if (own.at === 'busy' || (own.at === 'session' && problem === 'pairing_busy')) {
+    body = (
+      <Warn title="add.stopping">
+        <span>{t('add.stopping.hint')}</span>
+      </Warn>
+    );
+    actions = [cancelAction, primary('devices.retry', () => void lookForHubs())];
   } else if (own.at === 'noCheck' || (own.at === 'hubs' && own.hubs.length === 0)) {
     body = (
       <Warn title={own.at === 'noCheck' ? 'add.noCheck' : 'add.noHub'}>
@@ -294,7 +307,7 @@ export function AddDevice({
   } else if (confirming) {
     body = (
       <>
-        <h3>{t('add.confirm', { name: confirming.name, hub: hub?.name ?? '' })}</h3>
+        <h3>{t('add.confirm', { name: labelOf(confirming), hub: hub?.name ?? '' })}</h3>
         <p className="te-note">{t('add.confirm.hint')}</p>
       </>
     );
@@ -332,7 +345,7 @@ export function AddDevice({
               <label key={c.id} className="te-choice">
                 <input type="radio" name="te-candidate" checked={selected.id === c.id} onChange={() => setPicked(c.id)} />
                 <span>
-                  {c.name}
+                  {labelOf(c)}
                   <small>{t(c.rssi >= NEAR ? 'add.near' : 'add.far')}</small>
                 </span>
               </label>
@@ -429,10 +442,10 @@ export function AddDevice({
           onClose={() => setLeaving(false)}
           actions={[
             { label: t('add.stop.go'), onPress: () => setLeaving(false) },
-            { label: t('add.stop.end'), onPress: onClose, tone: 'bad' },
+            { label: t(done ? 'devices.close' : 'add.stop.end'), onPress: onClose, tone: 'bad' },
           ]}
         >
-          <p className="te-note">{t('add.stop.hint')}</p>
+          <p className="te-note">{t(done ? 'add.stop.written' : 'add.stop.hint')}</p>
         </Dialog>
       )}
     </>

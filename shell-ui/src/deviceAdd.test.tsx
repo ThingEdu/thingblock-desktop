@@ -1,9 +1,10 @@
 import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { box, card, gang, hub, lamp, openDevices } from './test/devicesApp';
 import { called, emit, handlers } from './test/tauriMock';
+import { MISSES, POLL_MS } from './useClassDevices';
 
 const candidates = [
   { id: 'c1', name: 'Đèn mới', rssi: -48 },
@@ -78,7 +79,7 @@ describe('add a device', () => {
     await userEvent.click(within(box()).getByRole('radio', { name: /Đèn mới/ }));
     await press('Thêm');
     // Asked before anything is written.
-    expect(box()).toHaveTextContent('Ghép «Đèn mới» vào Neo One-2?');
+    expect(box()).toHaveTextContent('Ghép «Đèn mới · C1» vào Neo One-2?');
     expect(called('devices_pair_select')).toHaveLength(0);
     await press('Ghép thiết bị');
     expect(called('devices_pair_select').map((c) => c.args)).toEqual([{ session: 'p1', candidate: 'c1', confirm: true }]);
@@ -214,6 +215,78 @@ describe('add a device', () => {
     await press('Quay lại');
     expect(called('devices_pair_cancel')).toHaveLength(1);
     expect(box()).toHaveTextContent('Chọn bộ điều khiển trung tâm');
+  });
+
+  // F100: the list behind is read every 5 s also while a device is being written.
+  it.each(['unavailable', 'not_signed_in', 'not_ready'])(
+    'a list that cannot be read ("%s") neither closes the box nor cancels',
+    async (code) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        await open();
+        await toPairing();
+        await step('commissioning', { percent: 40, mayHaveChanged: true });
+        handlers.set('devices_list', () => {
+          throw code;
+        });
+        for (let i = 0; i < MISSES + 1; i += 1) await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+        expect(wizard()).toHaveTextContent('Đang ghép thiết bị…');
+        expect(called('devices_pair_cancel')).toHaveLength(0);
+        await step('naming', { mayHaveChanged: true });
+        expect(within(box()).getByRole('textbox', { name: 'Tên' })).toHaveValue('Đèn mới');
+        await press('Huỷ');
+        expect(called('devices_pair_cancel')).toHaveLength(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each(['naming', 'syncing'])('once written to the controller ("%s") it says it cannot be undone', async (at) => {
+    await open();
+    await toPairing();
+    await step(at, { mayHaveChanged: true });
+    await userEvent.keyboard('{Escape}');
+    const ask = screen.getByRole('alertdialog', { name: 'Dừng thêm thiết bị?' });
+    expect(ask).toHaveTextContent('Thiết bị đã ghi vào bộ điều khiển trung tâm, không huỷ được nữa.');
+    await userEvent.click(within(ask).getByRole('button', { name: 'Đóng' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it.each(['devices_pair_start', 'devices_pair_hubs'])(
+    'while the one before is still stopping ("%s") it says so and can be tried again',
+    async (command) => {
+      await open();
+      handlers.set(command, () => {
+        throw 'pairing_busy';
+      });
+      await mesh();
+      if (command === 'devices_pair_start') await press('Tìm thiết bị');
+      expect(box()).toHaveTextContent('Đang dừng lượt thêm trước');
+      expect(box()).not.toHaveTextContent('Chưa thêm được thiết bị');
+      handlers.set(command, () => (command === 'devices_pair_hubs' ? [{ id: 'gw', name: 'Neo One-2' }] : 'p1'));
+      await press('Thử lại');
+      expect(box()).toHaveTextContent('Chọn bộ điều khiển trung tâm');
+    },
+  );
+
+  // F102: a class has several lamps of one kind.
+  it('tells alike devices apart by the end of their address', async () => {
+    await open();
+    await mesh();
+    await press('Tìm thiết bị');
+    await step('choose', {
+      candidates: [
+        { id: 'AA:BB:CC:DD:12:9F', name: 'Đèn mới', rssi: -48 },
+        { id: 'AA:BB:CC:DD:7C:01', name: 'Đèn mới', rssi: -50 },
+      ],
+    });
+    expect(within(box()).getAllByRole('radio').map((r) => r.closest('label')?.textContent)).toEqual([
+      'Đèn mới · 129FSóng gần',
+      'Đèn mới · 7C01Sóng gần',
+    ]);
+    await press('Thêm');
+    expect(box()).toHaveTextContent('Ghép «Đèn mới · 129F» vào Neo One-2?');
   });
 
   it('leaving the screen or losing the account cancels', async () => {
