@@ -71,6 +71,9 @@ export interface Send {
   told?: boolean;
 }
 
+/** Sent, but the device has not said it did it: no answer, or only taken by the controller. */
+const unanswered = (error: unknown) => ['no_answer', 'unconfirmed'].includes(String(error));
+
 /** What a switch shows: what the list says, or what a press that is still open asked. */
 export function shownPower(power: Power, confirmed: boolean | null | undefined, send?: Send): Power {
   if (!send) return power;
@@ -78,7 +81,8 @@ export function shownPower(power: Power, confirmed: boolean | null | undefined, 
   const asked = send.on ? 'on' : 'off';
   if (!send.told) return asked;
   // A list that only repeats what was asked, with nothing saying the device said so, proves nothing.
-  return power === asked && confirmed !== true && !send.differed ? (send.before ?? power) : power;
+  // `false` is the service's own word "taken as done, not confirmed": its value is shown.
+  return power === asked && confirmed == null && !send.differed ? (send.before ?? power) : power;
 }
 
 /** A brightness let go of: under way, not confirmed, or not given at all. */
@@ -324,7 +328,7 @@ export function useClassDevices(enabled: boolean, watching: boolean, onScreen = 
         }
         const sent = order.current.sent;
         change((now) =>
-          String(error) === 'no_answer'
+          unanswered(error)
             ? { ...now, status: 'unconfirmed', gaveUp: sent }
             : { ...now, status: 'failed', since: sent },
         );
@@ -357,7 +361,7 @@ export function useClassDevices(enabled: boolean, watching: boolean, onScreen = 
           void read();
           return;
         }
-        const status = String(error) === 'no_answer' ? 'unconfirmed' : 'failed';
+        const status = unanswered(error) ? 'unconfirmed' : 'failed';
         setLevels((all) => ({ ...all, [id]: { status, value } }));
         void read();
       }

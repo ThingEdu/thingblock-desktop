@@ -273,8 +273,9 @@ pub fn format_event(event: &Event) -> String {
 /// (`control ack status=N detail=N`; 2 = handed over, 3 = the device confirmed). Two numbers,
 /// nothing else of the line.
 pub fn format_ack(line: &str) -> Option<String> {
+    // The words may be followed by what the service does instead ("..., degraded: ...").
     for words in ["control confirmed by read-back", "read-back not possible"] {
-        if line.ends_with(words) {
+        if line.contains(words) {
             return Some(format!("< {words}"));
         }
     }
@@ -333,6 +334,11 @@ mod tests {
             ),
             (
                 "[probe 1] read-back not possible",
+                "< read-back not possible",
+            ),
+            // F112: the words are no longer at the end of the line.
+            (
+                "[probe 1] WARNING: read-back not possible, degraded: an online device counts as done, not confirmed",
                 "< read-back not possible",
             ),
             (

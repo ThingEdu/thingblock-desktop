@@ -267,7 +267,8 @@ scroll, only Devices scrolls vertically.
 - Renaming has one switch (`admin::RENAME_AVAILABLE`); the screens learn it from
   `shell_capabilities.deviceRename`. Turn it off if a service would send more than the changed label
   (F107). Never rename on a real account without comparing the server record before and after.
-- A `409` of `control` is a command replaced by a newer one: dropped, never shown.
+- A `409` of `control` is a command replaced by a newer one: dropped, never shown. A `200` with
+  `confirmed:false` is not success: "Chưa xác nhận" on the screen, `no_answer` to the blocks.
 - Delete needs `confirm` from the screen and again in the line; the controller is refused. So does
   `pair_select`, because the service writes the device to the controller as soon as it has
   identified it.

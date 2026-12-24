@@ -364,5 +364,6 @@ pub async fn devices_set_brightness(
     brightness_for(&state.service, || identity.identity.state(), &id, value).await
 }
 
-/// How long an edit may take: the service waits up to 30 s for the SDK.
-pub const EDIT_WAIT: Duration = Duration::from_secs(35);
+/// How long an edit may take: one rename takes the service up to 30 s (it reads the record, with a
+/// second try, writes and reads it again), and edits run one after another.
+pub const EDIT_WAIT: Duration = Duration::from_secs(45);

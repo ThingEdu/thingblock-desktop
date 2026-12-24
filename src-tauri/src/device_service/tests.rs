@@ -136,7 +136,7 @@ class H(http.server.BaseHTTPRequestHandler):
         for key in list(on):
             if body.get("action") in ("power", "toggle") and (body.get("element") is None or str(body["element"]) == key):
                 on[key] = body.get("on", not on[key])
-        self.reply(200, {"ok": True, "message": "sent"})
+        self.reply(200, {"ok": True, "message": "sent", "confirmed": mode != "control_unconfirmed"})
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 out({"event": "ready", "port": srv.server_address[1], "pid": os.getpid(), "api": 1, "mode": "demo", "profile": profile,
@@ -1543,6 +1543,8 @@ async fn each_refusal_of_a_command_has_its_own_stable_code() {
         ("control_502", "unavailable"),
         ("control_504", "no_answer"),
         ("control_409", "replaced"),
+        // F113: taken by the box, not reported by the device.
+        ("control_unconfirmed", "unconfirmed"),
     ] {
         let f = signed_in_fixture(mode, fast()).await;
         assert_eq!(
@@ -1681,6 +1683,12 @@ async fn a_sign_in_that_starts_while_a_command_runs_hides_its_result() {
 
 /// The service takes up to 8 s for a command (ack, then reading the device back), plus its own
 /// SDK calls: the shell waits well past that.
+#[test]
+fn a_rename_is_waited_for_longer_than_the_service_takes() {
+    // F114: one rename may take the service 30 s, after whatever edit is ahead of it.
+    assert!(Timing::default().edit_wait >= Duration::from_secs(45));
+}
+
 #[test]
 fn a_command_is_waited_for_longer_than_the_service_takes() {
     assert!(Timing::default().control_wait >= Duration::from_secs(20));
@@ -2835,6 +2843,8 @@ mod editor_window {
         for (mode, expected) in [
             ("control_422", Err("refused")),
             ("control_504", Err("no_answer")),
+            // F113: the program is not told it worked.
+            ("control_unconfirmed", Err("no_answer")),
             ("control_404", Err("not_found")),
             ("control_502", Err("unavailable")),
             ("control_429", Ok("dropped")),

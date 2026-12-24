@@ -54,11 +54,35 @@ describe('what a rename can answer', () => {
     expect(box()).toHaveTextContent('Chưa đổi gì trên máy chủ.');
   });
 
-  it('saved, but the server changed more than the name: said, and nothing to send again', async () => {
+  // F111: the name may or may not have been saved with it.
+  it('the server changed more than the name: said without claiming a save, nothing to send again', async () => {
     await rename('server_changed');
-    expect(box()).toHaveTextContent('Tên đã lưu');
-    expect(box()).toHaveTextContent('Máy chủ đổi thêm dữ liệu khác của thiết bị. Hãy báo đội kỹ thuật.');
+    expect(box()).toHaveTextContent('Dữ liệu thiết bị đã đổi');
+    expect(box()).toHaveTextContent('Máy chủ đổi thêm dữ liệu khác của thiết bị. Tên mới có thể chưa được lưu. Hãy báo đội kỹ thuật.');
+    expect(box()).not.toHaveTextContent('Tên đã lưu');
     expect(within(box()).getAllByRole('button').map((b) => b.textContent)).toEqual(['Đóng']);
-    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+  });
+});
+
+// F113: the box took the command for an online device; the device has not said it did it.
+describe('a command taken but not confirmed', () => {
+  it('reads "Chưa xác nhận" and stands where the service says it stands', async () => {
+    let power = 'off';
+    const lampNow = () => ({
+      id: 'at20', name: 'Đèn AT20', kind: 'light', room: null, power, capabilities: ['power'],
+      channels: [{ element: 1, label: '', power, confirmed: power !== 'on' }],
+    });
+    handlers.set('devices_control', () => {
+      power = 'on';
+      throw 'unconfirmed';
+    });
+    const { home } = await openDevices();
+    handlers.set('devices_list', () => ({ ...home, devices: [lampNow()] }));
+    await userEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    await userEvent.click(within(card('Đèn AT20')).getByRole('switch'));
+    await userEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    expect(card('Đèn AT20')).toHaveTextContent('Chưa xác nhận');
+    expect(card('Đèn AT20')).not.toHaveTextContent('Không phản hồi');
+    expect(within(card('Đèn AT20')).getByRole('switch')).toBeChecked();
   });
 });

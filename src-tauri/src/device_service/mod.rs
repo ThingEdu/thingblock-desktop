@@ -423,6 +423,8 @@ pub enum ControlError {
     NotFound,
     /// 409: a newer command for the same channel took its place. Nothing went wrong.
     Replaced,
+    /// 200 with `confirmed:false`: the box took it, the device has not said it did it.
+    Unconfirmed,
     /// Anything else, the local port not answering included.
     Unavailable,
     /// The person who pressed may no longer use these devices; carries the screen's code.
@@ -439,6 +441,7 @@ impl ControlError {
             ControlError::NoAnswer => "no_answer",
             ControlError::NotFound => "not_found",
             ControlError::Replaced => "replaced",
+            ControlError::Unconfirmed => "unconfirmed",
             ControlError::Unavailable => "unavailable",
             ControlError::NotAllowed(code) => code,
         }
@@ -1115,7 +1118,13 @@ impl DeviceService {
                 .await
                 .map_err(|_| ControlError::Unavailable)?;
             return match reply.status().as_u16() {
-                200 => Ok(()),
+                // Absent (an older service) means confirmed.
+                200 => match reply.json::<Value>().await {
+                    Ok(body) if body.get("confirmed") == Some(&Value::Bool(false)) => {
+                        Err(ControlError::Unconfirmed)
+                    }
+                    _ => Ok(()),
+                },
                 401 if attempt == 0 => {
                     self.forget_token(token.as_str());
                     continue;
