@@ -138,6 +138,9 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
     };
   }, [ready, watching, read]);
 
+  // Gone from the screen: nothing still waiting for a command may go on reading.
+  useEffect(() => () => void (order.current.session += 1), []);
+
   const send = useCallback(
     async (id: string, element: number | null, on: boolean) => {
       const key = sendKey(id, element);
@@ -148,6 +151,7 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
         setSends(({ [key]: _, ...rest }) => rest);
       try {
         await identity.devicesControl(id, element, on);
+        if (!same()) return;
         // Accepted only means "handed over": the state can arrive later. The switch stays where
         // it was put until the list agrees, or for so long; the command is not sent again.
         const until = Date.now() + CONFIRM_FOR_MS;

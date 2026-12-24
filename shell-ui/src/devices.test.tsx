@@ -305,6 +305,21 @@ describe('class devices in the frame', () => {
     }
   });
 
+  it('F60: the waiting stops when the window goes', async () => {
+    const view = await listed([lamp]);
+    const toggle = await screen.findByRole('switch', { name: 'Đèn bàn' });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await act(async () => toggle.click());
+      view.unmount();
+      const reads = called('devices_list').length;
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(called('devices_list').length).toBe(reads);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('F62: curtain, air conditioner and TV are "Khác"; fan, sensor and button keep their names', async () => {
     const of = (kind: string) => ({ ...sensor, id: kind, name: kind, kind });
     await listed(['curtain', 'ac', 'tv', 'fan', 'button', 'sensor'].map(of));
