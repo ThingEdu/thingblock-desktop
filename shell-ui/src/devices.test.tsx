@@ -218,6 +218,79 @@ describe('class devices in the frame', () => {
     expect(within(card('Ổ cắm')).getByRole('switch')).toBeEnabled();
   });
 
+  it('a value remembered for an offline device is neither shown on its switch nor counted', async () => {
+    await listed([{ ...lamp, online: false }, gang]);
+    expect(await screen.findByRole('switch', { name: 'Đèn bàn' })).not.toBeChecked();
+    const counts = screen.getByRole('region', { name: 'Thiết bị thông minh' });
+    expect(Array.from(counts.querySelectorAll('.te-metric')).map((m) => m.textContent)).toEqual([
+      'Thiết bị2',
+      'Nhóm1',
+      'Đang bật1',
+      'Đang tắt0',
+    ]);
+    await userEvent.click(screen.getByRole('button', { name: 'Trang chủ' }));
+    expect(screen.getByRole('button', { name: /2 thiết bị · 1 đang bật/ })).toBeInTheDocument();
+  });
+
+  // The service waits up to 8 s for the device (ack, or reading it back) before it answers.
+  it('stays "Đang gửi…" while a confirmation takes longer than 8 seconds', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      handlers.set('devices_control', () => new Promise<void>((resolve) => setTimeout(resolve, 9000)));
+      await listed([lamp]);
+      const toggle = await screen.findByRole('switch', { name: 'Đèn bàn' });
+      await userEvent.click(toggle);
+      await act(() => vi.advanceTimersByTimeAsync(8500));
+      expect(card('Đèn bàn')).toHaveTextContent('Đang gửi…');
+      expect(toggle).toBeDisabled();
+      expect(card('Đèn bàn')).not.toHaveTextContent('Không phản hồi');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  describe('a device that has not reported since the location was opened', () => {
+    const unknownChannel = (element: number, label: string) => ({ element, label, power: 'unknown' });
+    const asking = { ...lamp, power: 'unknown', channels: [unknownChannel(1, '')], reported: false, pending: true };
+    const silent = { ...gang, power: 'unknown', channels: [unknownChannel(1, 'Nút 1'), unknownChannel(2, 'Nút 2')], reported: false, pending: false };
+
+    it('says it is asking, then that it does not know; its switch is neither way and still works', async () => {
+      await listed([asking, silent]);
+      await screen.findByRole('article', { name: 'Đèn bàn' });
+      expect(card('Đèn bàn')).toHaveTextContent('Đang lấy trạng thái…');
+      expect(card('Công tắc 2 kênh')).toHaveTextContent('Chưa rõ trạng thái');
+      expect(card('Công tắc 2 kênh')).not.toHaveTextContent(/Tắt|Đang lấy/);
+      for (const toggle of screen.getAllByRole('switch')) {
+        expect(toggle).toHaveAttribute('data-unknown');
+        expect(toggle).toBeEnabled();
+      }
+      await userEvent.click(screen.getByRole('switch', { name: 'Đèn bàn' }));
+      expect(called('devices_control')[0].args).toEqual({ id: 'l1', element: 1, on: true });
+    });
+
+    it('is counted neither as on nor as off', async () => {
+      await listed([asking, silent]);
+      await screen.findByRole('article', { name: 'Đèn bàn' });
+      const counts = screen.getByRole('region', { name: 'Thiết bị thông minh' });
+      expect(Array.from(counts.querySelectorAll('.te-metric')).map((m) => m.textContent)).toEqual([
+        'Thiết bị2',
+        'Nhóm1',
+        'Đang bật0',
+        'Đang tắt0',
+      ]);
+    });
+
+    it('"Làm mới" has the devices asked again before the list is read', async () => {
+      await listed([silent]);
+      await screen.findByRole('article', { name: 'Công tắc 2 kênh' });
+      expect(called('devices_refresh')).toHaveLength(0);
+      const reads = called('devices_list').length;
+      await userEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+      expect(called('devices_refresh')).toHaveLength(1);
+      expect(called('devices_list').length).toBeGreaterThan(reads);
+    });
+  });
+
   it('AC6: nothing is made up: no "offline", no hub card, no location without a name', async () => {
     await listed([{ ...lamp, room: null }]);
     await screen.findByRole('article', { name: 'Đèn bàn' });

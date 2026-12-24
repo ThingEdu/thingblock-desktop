@@ -2027,3 +2027,12 @@ button.te-setting {
   align-items: flex-start;
   gap: 8px;
 }
+
+/* Not known to be on or off: in the middle, still pressable. */
+.te-switch[data-unknown] .te-switch-track {
+  border-style: dashed;
+}
+
+.te-switch[data-unknown] .te-switch-track::after {
+  left: 13px;
+}

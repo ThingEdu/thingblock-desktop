@@ -1587,6 +1587,39 @@ async fn a_sign_in_that_starts_while_a_command_runs_hides_its_result() {
     f.service.stop().await;
 }
 
+/// The service takes up to 8 s for a command (ack, then reading the device back), plus its own
+/// SDK calls: the shell waits well past that.
+#[test]
+fn a_command_is_waited_for_longer_than_the_service_takes() {
+    assert!(Timing::default().control_wait >= Duration::from_secs(20));
+}
+
+/// "Làm mới": the devices are asked again, only for the adult the service is signed in as.
+#[tokio::test]
+async fn refreshing_asks_the_service_and_only_for_the_right_person() {
+    let f = signed_in_fixture("ok", fast()).await;
+    let asked = |config: &Config| {
+        sent_commands(config)
+            .iter()
+            .filter(|c| *c == "refresh_states")
+            .count()
+    };
+    for shell in [adult("tu_b")] {
+        let result = commands::refresh_for(&f.service, || std::future::ready(shell.clone())).await;
+        assert_eq!(result, Err("not_signed_in"));
+    }
+    assert_eq!(asked(&f.config), 0);
+    let shell = adult("tu_a");
+    commands::refresh_for(&f.service, || std::future::ready(shell.clone()))
+        .await
+        .unwrap();
+    until("the command", || asked(&f.config) == 1).await;
+    let allow = "\"allow-devices-refresh\"";
+    assert!(include_str!("../../capabilities/home.json").contains(allow));
+    assert!(!include_str!("../../capabilities/editor.json").contains(allow));
+    f.service.stop().await;
+}
+
 #[test]
 fn only_the_home_window_may_switch_devices() {
     let allow = "\"allow-devices-set-location\"";
@@ -2933,4 +2966,36 @@ mod editor_window {
             assert!(!editor.contains(&format!("allow-{command}")), "{command}");
         }
     }
+}
+
+/// The pinned package in demo mode: its 4-button switch answers a state request after 3 s.
+#[tokio::test]
+#[ignore = "needs a ThingEdges package (THINGEDU_DEVICE_SERVICE_DIR)"]
+async fn real_package_demo_says_what_it_is_still_asking_and_asks_again() {
+    let dir = real_dir().expect("THINGEDU_DEVICE_SERVICE_DIR");
+    let data = tempfile::tempdir().unwrap();
+    let service = DeviceService::new(Arc::new(Recorder::default()), Timing::default());
+    service
+        .start(real_config(&dir, &data.path().join("ds"), true, None))
+        .await
+        .unwrap();
+    until("real ready", || service.state().state == "ready").await;
+    let four = || async {
+        let list = service.list_devices().await.unwrap();
+        list.into_iter().find(|d| d.id == "demo-sw4").unwrap()
+    };
+    let ok = || std::future::ready(Ok(()));
+    service.refresh_states(ok).await.unwrap();
+    let asking = four().await;
+    println!("asking: {asking:?}");
+    assert_eq!((asking.reported, asking.pending), (Some(false), Some(true)));
+    assert!(asking.channels.iter().all(|c| c.power == "unknown"));
+    let labels: Vec<_> = asking.channels.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels, ["Nút 1", "Nút 2", "Nút 3", "Nút 4"]);
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    let told = four().await;
+    println!("told: {told:?}");
+    assert_eq!(told.pending, Some(false));
+    service.stop().await;
+    assert!(leftover_java(&dir).is_empty(), "{:?}", leftover_java(&dir));
 }

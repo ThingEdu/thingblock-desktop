@@ -147,6 +147,9 @@ function NoDevices({
 
 const roomOf = (device: DeviceRow) => device.room?.trim() || null;
 
+/** What is counted: an offline device is neither on nor off. */
+export const powerOf = (device: DeviceRow): Power => (device.online === false ? 'unknown' : device.power);
+
 /** The groups of the devices, in the order they first appear. */
 export function roomsOf(rows: DeviceRow[]): string[] {
   return Array.from(new Set(rows.map(roomOf).filter((room): room is string => room !== null)));
@@ -157,11 +160,14 @@ function Status({
   power,
   send,
   offline,
+  asking,
   onRetry,
 }: {
   power: Power;
   send?: Send;
   offline?: boolean;
+  /** The service is still asking the device. */
+  asking?: boolean;
   onRetry: (on: boolean) => void;
 }) {
   if (offline) {
@@ -190,6 +196,14 @@ function Status({
       </span>
     );
   }
+  if (asking && power === 'unknown') {
+    return (
+      <span className="te-dev-status" role="status">
+        <span className="te-spin" aria-hidden="true" />
+        {t('devices.state.asking')}
+      </span>
+    );
+  }
   return (
     <span className="te-dev-status">
       <i className={`te-dot te-dot-${power === 'on' ? 'ok' : 'off'}`} aria-hidden="true" />
@@ -215,9 +229,16 @@ function PowerSwitch({
   const sending = send?.status === 'sending';
   // Not confirmed: back to where it was, whatever the list says.
   const shown = send?.status === 'failed' ? (send.before ?? power) : power;
-  const checked = sending ? send.on : shown === 'on';
+  // Offline: whatever was last heard of it is not shown as its state.
+  const checked = !offline && (sending ? send.on : shown === 'on');
   return (
-    <Switch label={label} checked={checked} disabled={sending || offline} onToggle={() => onPress(!checked)} />
+    <Switch
+      label={label}
+      checked={checked}
+      unknown={!sending && !offline && shown === 'unknown'}
+      disabled={sending || offline}
+      onToggle={() => onPress(!checked)}
+    />
   );
 }
 
@@ -254,6 +275,7 @@ function DeviceCard({
   const many = switchable && channels.length >= 2;
   // Only what the service says: unknown is not offline.
   const offline = device.online === false;
+  const asking = device.pending === true && device.reported === false;
   const only = channels.length === 1 ? channels[0].element : null;
   const onlySend = sends[sendKey(device.id, only)];
   const press = (element: number | null) => (on: boolean) => void onSend(device.id, element, on);
@@ -264,7 +286,7 @@ function DeviceCard({
         <span className="te-dev-name">
           <b title={device.name}>{device.name}</b>
           {(offline || (switchable && !many)) && (
-            <Status power={device.power} send={onlySend} offline={offline} onRetry={press(only)} />
+            <Status power={device.power} send={onlySend} offline={offline} asking={asking} onRetry={press(only)} />
           )}
         </span>
         {switchable && !many && (
@@ -286,7 +308,9 @@ function DeviceCard({
               <li key={channel.element}>
                 <span className="te-dev-name">
                   <span>{label}</span>
-                  {!offline && <Status power={channel.power} send={send} onRetry={press(channel.element)} />}
+                  {!offline && (
+                    <Status power={channel.power} send={send} asking={asking} onRetry={press(channel.element)} />
+                  )}
                 </span>
                 <PowerSwitch
                   label={`${device.name} · ${label}`}
@@ -530,8 +554,8 @@ export function ClassOverview({ rows }: { rows: DeviceRow[] }) {
   const cells: [Tone, number, Key][] = [
     ['blue', rows.length, 'devices.title'],
     ['purple', roomsOf(rows).length, 'devices.overview.groups'],
-    ['teal', rows.filter((d) => d.power === 'on').length, 'devices.overview.on'],
-    ['orange', rows.filter((d) => d.power === 'off').length, 'devices.overview.off'],
+    ['teal', rows.filter((d) => powerOf(d) === 'on').length, 'devices.overview.on'],
+    ['orange', rows.filter((d) => powerOf(d) === 'off').length, 'devices.overview.off'],
   ];
   return (
     <section className="te-overview" aria-label={t('band.title')}>

@@ -344,6 +344,36 @@ pub async fn list_for_shell(
     })
 }
 
+/// "Làm mới": ask the devices again. Only the adult the service is signed in as, checked when it
+/// is pressed and right before the command leaves.
+pub async fn refresh_for<F, Fut>(service: &DeviceService, current: F) -> Result<(), &'static str>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = crate::identity::PublicState>,
+{
+    let pressed = current().await;
+    allowed(service, &pressed)?;
+    service
+        .refresh_states(|| {
+            let shell = current();
+            let sub = pressed.sub.clone();
+            async move {
+                let shell = shell.await;
+                allowed(service, &shell)?;
+                (shell.sub == sub).then_some(()).ok_or("not_signed_in")
+            }
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn devices_refresh(
+    state: State<'_, DeviceState>,
+    identity: State<'_, IdentityState>,
+) -> Result<(), &'static str> {
+    refresh_for(&state.service, || identity.identity.state()).await
+}
+
 /// Open another location, for the home window.
 #[tauri::command]
 pub async fn devices_set_location(

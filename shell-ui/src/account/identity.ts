@@ -60,6 +60,10 @@ export interface DeviceRow {
   capabilities?: string[];
   /** `false` only when the service says so; `null` when it does not know. */
   online?: boolean | null;
+  /** `false`: the device has not said its state since the location was opened. */
+  reported?: boolean | null;
+  /** The service is asking it. */
+  pending?: boolean | null;
 }
 
 export interface DevicesList {
@@ -129,6 +133,8 @@ export const identity = {
   devicesSetLocation: (id: string) => invoke<void>('devices_set_location', { id }),
   devicesControl: (id: string, element: number | null, on: boolean) =>
     invoke<void>('devices_control', { id, element, on }),
+  /** Have every device asked for its state again. */
+  devicesRefresh: () => invoke<void>('devices_refresh'),
   devicesState: () => invoke<DevicesState>('devices_state'),
   capabilities: () => invoke<Capabilities>('shell_capabilities'),
   serverReachable: () => invoke<boolean>('identity_server_reachable'),

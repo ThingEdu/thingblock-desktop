@@ -8,7 +8,10 @@ export function Switch({
   label,
   onToggle,
   disabled,
+  unknown,
 }: {
+  /** Neither way is known: drawn in the middle, pressable. */
+  unknown?: boolean;
   checked: boolean;
   label: string;
   onToggle: Press;
@@ -21,6 +24,7 @@ export function Switch({
       role="switch"
       className="te-switch"
       aria-checked={checked}
+      data-unknown={unknown ? '' : undefined}
       aria-label={label}
       disabled={disabled || pending}
       onClick={press}

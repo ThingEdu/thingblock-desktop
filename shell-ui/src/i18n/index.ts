@@ -256,6 +256,8 @@ const vi = {
   'devices.overview.off': 'Đang tắt',
   'devices.location': 'Địa điểm',
   'devices.state.offline': 'Ngoại tuyến',
+  'devices.state.asking': 'Đang lấy trạng thái…',
+  'add.back': 'Quay lại',
   'devices.offline.hint': 'Kiểm tra nguồn điện của thiết bị.',
 } as const;
 
@@ -514,6 +516,8 @@ const en: Record<Key, string> = {
   'devices.overview.off': 'Off',
   'devices.location': 'Location',
   'devices.state.offline': 'Offline',
+  'devices.state.asking': 'Getting the state…',
+  'add.back': 'Back',
   'devices.offline.hint': 'Check the device’s power.',
 };
 

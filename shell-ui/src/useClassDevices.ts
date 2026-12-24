@@ -237,7 +237,11 @@ export function useClassDevices(enabled: boolean, watching: boolean) {
   const refresh = useCallback(() => {
     order.current.misses = 0;
     setListing((shown) => (shown.kind === 'error' ? { kind: 'loading' } : shown));
-    setRound((n) => n + 1);
+    // The devices are asked first; the list is read whether or not that could be done.
+    identity
+      .devicesRefresh()
+      .catch(() => undefined)
+      .finally(() => setRound((n) => n + 1));
   }, []);
 
   /** Look at another location. Rejects when the service did not switch. */

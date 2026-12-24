@@ -94,6 +94,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
             device_service::commands::devices_list,
             device_service::commands::devices_control,
             device_service::commands::devices_set_location,
+            device_service::commands::devices_refresh,
             device_service::commands::devices_sign_in,
             remote_stop::remote_stopped,
             device_service::commands::devices_program,

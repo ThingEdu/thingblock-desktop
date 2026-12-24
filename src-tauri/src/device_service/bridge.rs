@@ -39,6 +39,11 @@ pub struct Device {
     pub capabilities: Vec<String>,
     /// As the service says it; `None` when it does not know.
     pub online: Option<bool>,
+    /// Has the device itself said its state since the location was opened; `None` from a service
+    /// that cannot tell, and for sensors.
+    pub reported: Option<bool>,
+    /// The service is asking it right now.
+    pub pending: Option<bool>,
     /// Power per channel as the service reports it, keyed by element number. For the
     /// programming window only: its devices may report a state without listing channels.
     #[serde(skip)]
@@ -173,6 +178,12 @@ pub fn join(devices: &Value, states: &Value) -> Vec<Device> {
     list.iter()
         .filter_map(|d| {
             let id = d.get("id")?.as_str()?.to_string();
+            let flag = |name: &str| {
+                states
+                    .pointer(&format!("/states/{id}/{name}"))
+                    .and_then(Value::as_bool)
+            };
+            let (reported, pending) = (flag("reported"), flag("pending"));
             let power = match states
                 .pointer(&format!("/states/{id}/on"))
                 .and_then(Value::as_object)
@@ -180,6 +191,9 @@ pub fn join(devices: &Value, states: &Value) -> Vec<Device> {
                 Some(on) if !on.is_empty() => {
                     if on.values().any(|v| v.as_bool() == Some(true)) {
                         "on"
+                    } else if reported == Some(false) {
+                        // Heard from only in part: the rest may well be on.
+                        "unknown"
                     } else {
                         "off"
                     }
@@ -188,6 +202,8 @@ pub fn join(devices: &Value, states: &Value) -> Vec<Device> {
             };
             Some(Device {
                 online: d.get("online").and_then(Value::as_bool),
+                reported,
+                pending,
                 name: d
                     .get("name")
                     .and_then(Value::as_str)
@@ -309,6 +325,39 @@ mod tests {
             named(json!([{"element": 3, "label": "Đèn AT20"}])),
             pairs(&[(3, "Đèn AT20")])
         );
+    }
+
+    /// Since the location was opened a device may not have said anything yet: a channel without a
+    /// value is unknown, never off, and a device heard from only in part is not "off".
+    #[test]
+    fn what_was_not_reported_is_unknown() {
+        let devices = json!({"devices": [
+            {"id": "a", "reported": false, "channels": [{"element": 1}, {"element": 2}]},
+            {"id": "b", "reported": false, "channels": [{"element": 1}, {"element": 2}]},
+            {"id": "c", "reported": true, "channels": [{"element": 1}]},
+            {"id": "d", "channels": [{"element": 1}]}
+        ]});
+        let states = json!({"states": {
+            "a": {"reported": false, "pending": true},
+            "b": {"on": {"1": false}, "reported": false, "pending": false},
+            "c": {"on": {"1": false}, "reported": true, "pending": false},
+            "d": {"on": {"1": false}}
+        }});
+        let list = join(&devices, &states);
+        let seen: Vec<_> = list
+            .iter()
+            .map(|d| (d.power, d.reported, d.pending))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("unknown", Some(false), Some(true)),
+                ("unknown", Some(false), Some(false)),
+                ("off", Some(true), Some(false)),
+                ("off", None, None),
+            ]
+        );
+        assert_eq!(list[1].channels[1].power, "unknown");
     }
 
     #[test]

@@ -918,6 +918,32 @@ impl DeviceService {
         })
     }
 
+    /// Have every device asked for its state again (stdio `refresh_states`). `may_send` is asked
+    /// right before the command leaves. A service without the command has nothing to ask.
+    pub async fn refresh_states<F, Fut>(&self, may_send: F) -> Result<(), &'static str>
+    where
+        F: Fn() -> Fut,
+        Fut: std::future::Future<Output = Result<(), &'static str>>,
+    {
+        if self.state().state != "ready" {
+            return Err("not_ready");
+        }
+        may_send().await?;
+        let reply = self
+            .request(
+                |req| Zeroizing::new(protocol::command_line("refresh_states", req, json!({}))),
+                Duration::from_secs(5),
+            )
+            .await
+            .map_err(|_| "unavailable")?;
+        self.outdate_reads();
+        match protocol::error_of(&reply) {
+            None | Some("unknown cmd" | "unknown command") => Ok(()),
+            Some("not_signed_in") => Err("not_signed_in"),
+            Some(_) => Err("unavailable"),
+        }
+    }
+
     /// [`Self::control_power_if`] with nobody to ask (tests).
     #[cfg(test)]
     pub async fn control_power(
