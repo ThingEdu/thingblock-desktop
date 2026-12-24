@@ -38,6 +38,7 @@ const COMMANDS: &[&str] = &[
     "projects_delete",
     "projects_download",
     "projects_list",
+    "projects_cancel_open",
     "projects_open",
     "projects_rename",
     "read_project_file",

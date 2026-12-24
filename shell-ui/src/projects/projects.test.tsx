@@ -114,6 +114,23 @@ describe('"Bài của tôi"', () => {
     expect(screen.getByText('Đang mở «Xe dò line»…')).toBeInTheDocument();
   });
 
+  it('can be cancelled while the project is fetched', async () => {
+    await home();
+    const pending: ((reason: unknown) => void)[] = [];
+    handlers.set('projects_open', () => new Promise((_, reject) => pending.push(reject)));
+    await openList();
+    await userEvent.click(await main().findByRole('button', { name: /^Xe dò line/ }));
+    await userEvent.click(main().getByRole('button', { name: 'Huỷ' }));
+    expect(called('projects_cancel_open')).toHaveLength(1);
+    expect(await main().findAllByRole('listitem')).toHaveLength(4);
+
+    // The first one ends late: it says nothing and leaves the next one on screen.
+    await userEvent.click(main().getByRole('button', { name: /^Đèn giao thông/ }));
+    await act(async () => pending[0]({ code: 'cancelled' }));
+    expect(screen.getByText('Đang mở «Đèn giao thông»…')).toBeInTheDocument();
+    expect(screen.queryByText('Chưa mở được bài. Thử lại.')).toBeNull();
+  });
+
   it('renames', async () => {
     await home();
     await openList();

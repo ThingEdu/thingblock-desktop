@@ -23,6 +23,7 @@ mod projects;
 mod remote_stop;
 #[cfg(target_os = "macos")]
 mod terminate_guard;
+mod unsaved_question;
 mod windows;
 
 /// WS port the bundled `thingblock-link` sidecar listens on. Contract with the
@@ -73,7 +74,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
             windows::open_editor,
             windows::home_language,
             windows::show_home_window,
-            windows::editor_close_answer,
+            unsaved_question::editor_close_answer,
             windows::editor_is_open,
             windows::close_editor_for_sign_out,
             identity::commands::identity_state,
@@ -104,6 +105,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
             projects::commands::projects_rename,
             projects::commands::projects_delete,
             projects::commands::projects_download,
+            projects::commands::projects_cancel_open,
             projects::commands::projects_open
         ]);
     move |invoke| {
@@ -128,7 +130,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(LinkSidecarState::default())
         .manage(project_file::ProjectFileState::default())
-        .manage(windows::CloseGuardState::default())
+        .manage(unsaved_question::Questions::default())
         .manage(remote_stop::RemoteStopState::default())
         .manage(editor_intent::IntentSlot::default())
         .manage(windows::EditorOwner::default())

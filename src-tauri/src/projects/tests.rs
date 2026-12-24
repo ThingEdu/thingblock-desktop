@@ -619,3 +619,23 @@ async fn a_project_over_the_limit_is_not_sent() {
     assert_eq!(problem.code, "PROJECT_TOO_LARGE");
     assert!(app.calls().await.is_empty());
 }
+
+#[tokio::test]
+async fn an_open_that_was_cancelled_hands_over_nothing() {
+    let app = app().await;
+    app.sign_in("a@example.com").await;
+    let id = "8e79b224-1eb5-4b39-b6ba-2e128cc8f8ee";
+    let slow = ResponseTemplate::new(200)
+        .set_body_bytes(BYTES)
+        .insert_header("x-content-sha256", sha256_hex(BYTES).as_str())
+        .insert_header("x-project-rev", "1")
+        .set_delay(Duration::from_millis(300));
+    app.on("GET", "/content$", slow, 2).await;
+    let (opened, ()) = tokio::join!(app.projects.open(&app.identity, id, "Xe"), async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        app.projects.cancel_open();
+    });
+    assert_eq!(opened.unwrap_err().code, "cancelled");
+    // The next one is not touched by that.
+    assert!(app.projects.open(&app.identity, id, "Xe").await.is_ok());
+}

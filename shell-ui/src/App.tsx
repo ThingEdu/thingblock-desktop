@@ -145,6 +145,8 @@ export function App() {
   );
   const hasProjects = signedIn && saved.listing.kind !== 'off' && saved.listing.kind !== 'loading';
   const [opening, setOpening] = useState<string | null>(null);
+  // Only the newest open may end what is on screen.
+  const openRound = useRef(0);
   const [target, setTarget] = useState<{ to: HomeTarget } | null>(null);
   useEffect(() => {
     let alive = true;
@@ -204,6 +206,7 @@ export function App() {
 
   const openProject = async (row: ProjectRow) => {
     await stopRobots();
+    const round = ++openRound.current;
     setOpening(row.title);
     // The list says so in its own place; the home strip has none.
     if (screen === 'home') showToast(t('projects.opening', { title: row.title }));
@@ -212,13 +215,19 @@ export function App() {
     } catch (error) {
       const code = problemCode(error);
       // The window of the previous person stayed open: the shell has already brought it forward.
-      if (code !== 'other_account') {
+      if (code !== 'other_account' && code !== 'cancelled') {
         showToast(t(code === 'PROJECT_NOT_FOUND' ? 'projects.gone' : 'projects.openFailed'));
         saved.reload();
       }
     } finally {
-      setOpening(null);
+      if (round === openRound.current) setOpening(null);
     }
+  };
+
+  const cancelOpen = async () => {
+    openRound.current++;
+    setOpening(null);
+    await projectsApi.cancelOpen();
   };
 
   const program = async (id: string) => {
@@ -269,6 +278,7 @@ export function App() {
         onOpen={openProject}
         onStartEditor={openThingBlock}
         opening={opening}
+        onCancelOpen={cancelOpen}
         toast={showToast}
       />
     );

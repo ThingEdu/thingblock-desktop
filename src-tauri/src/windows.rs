@@ -4,14 +4,12 @@
 //! window, so the editor sees the same host (`__TAURI_INTERNALS__`) it saw when it was the only
 //! window. While the editor is open the home window is hidden; closing the editor shows it again.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
 use tauri::menu::{Menu, MenuItem, Submenu};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::device_service::editor::{Caller, EditorDevices};
@@ -20,6 +18,7 @@ use crate::identity::commands::IdentityState;
 use crate::identity::{Phase, PublicState};
 use crate::language_menu;
 use crate::navigation::{self, Decision};
+use crate::unsaved_question::{EditorPage, Questions, Why};
 
 pub const HOME: &str = "home";
 pub const EDITOR: &str = "editor";
@@ -114,58 +113,6 @@ const EDITOR_MIN_HEIGHT: f64 = 600.0;
 const EDITOR_PAGE: &str = "editor/index.html";
 /// Where `tauri dev` serves the editor (its own dev server, see `npm run dev:ui`).
 const EDITOR_DEV_URL: &str = "http://localhost:8601";
-/// How long to wait for the editor page to say whether it has unsaved work.
-const GUARD_ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Script run in the editor page when its window is asked to close. It asks the editor's own
-/// `beforeunload` guard (the one that protects unsaved work in a browser tab, installed with
-/// `addEventListener` or as `window.onbeforeunload`) whether leaving would lose anything, and
-/// reports the answer back. A native window close never runs that guard by itself, so the shell
-/// does. No guard installed means nothing to protect; a guard that fails counts as unsaved work.
-const ASK_GUARD_SCRIPT: &str = include_str!("ask_guard.js");
-
-const UNSAVED_QUESTION: &str =
-    "Dự án có thay đổi chưa lưu. Chọn \"Ở lại\", rồi lưu bằng menu Tệp. Hoặc đóng và bỏ các thay đổi.";
-const STAY_LABEL: &str = "Ở lại";
-const DISCARD_LABEL: &str = "Đóng, không lưu";
-
-/// The question has two buttons and the dialog reports whether the FIRST one ("Ở lại") was
-/// pressed. Only the second one lets the window go.
-fn leaves_after_question(stay_pressed: bool) -> bool {
-    !stay_pressed
-}
-
-/// Whether to ask at all: only when the editor says there is unsaved work, or did not answer in
-/// time (then the project is assumed to be at risk).
-fn needs_question(answer: Option<bool>) -> bool {
-    answer.unwrap_or(true)
-}
-
-/// Receives the editor page's answer to `ASK_GUARD_SCRIPT` while a close is being decided.
-#[derive(Default)]
-pub struct CloseGuardState {
-    pending: Mutex<Option<tauri::async_runtime::Sender<bool>>>,
-    /// Held from asking the editor until the user has answered the unsaved-work dialog, so a
-    /// second close request (a repeated Cmd+Q, an Apple event quit) cannot open a second dialog.
-    asking: AtomicBool,
-}
-
-/// The right to ask the unsaved-work question; released when dropped, on every way out.
-struct QuestionTicket<'a>(&'a AtomicBool);
-
-impl CloseGuardState {
-    /// `None` while another close is already being decided.
-    fn begin_question(&self) -> Option<QuestionTicket<'_>> {
-        (!self.asking.swap(true, Ordering::SeqCst)).then_some(QuestionTicket(&self.asking))
-    }
-}
-
-impl Drop for QuestionTicket<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
-    }
-}
-
 /// Event the home window listens to: `true` while the editor window exists.
 pub const EDITOR_OPEN_EVENT: &str = "shell://editor-open";
 
@@ -253,6 +200,19 @@ impl EditorOwner {
     }
 }
 
+/// F49: whether the sign-in that just happened has to be asked about the window on screen: it is
+/// somebody else's, and this person has not been asked yet.
+fn ask_about_others_window(
+    window_open: bool,
+    owner: &EditorOwner,
+    signed_in: Option<&str>,
+) -> bool {
+    let Some(sub) = signed_in else {
+        return false;
+    };
+    window_open && owner.is_foreign(Some(sub)) && owner.first_ask(sub)
+}
+
 /// The account signed in, with or without a network.
 pub fn signed_in_sub(state: &PublicState) -> Option<&str> {
     matches!(state.state, Phase::SignedIn | Phase::Offline)
@@ -270,9 +230,6 @@ pub async fn caller(app: &AppHandle) -> Caller {
         foreign,
     }
 }
-
-const OTHER_ACCOUNT_QUESTION: &str =
-    "Bài đang mở là của tài khoản đăng nhập trước. Chọn \"Ở lại\" để lưu vào máy bằng menu Tệp, hoặc đóng và bỏ các thay đổi.";
 
 /// Called on every change of the session: what belonged to the account before must not be
 /// carried into the next one.
@@ -295,9 +252,8 @@ pub fn session_changed(app: &AppHandle) {
                 devices.pacer.stop();
             }
         }
-        let Some(sub) = sub else { return };
-        if editor_window(&app).is_some() && owner.is_foreign(Some(sub)) && owner.first_ask(sub) {
-            close_editor_asking(&app, OTHER_ACCOUNT_QUESTION).await;
+        if ask_about_others_window(editor_window(&app).is_some(), &owner, sub) {
+            close_editor_asking(&app, Why::OtherAccount).await;
         }
     });
 }
@@ -320,7 +276,7 @@ pub async fn open_editor_for(app: &AppHandle, intent: Option<Intent>) -> Result<
     }
     let mut kept_the_others = false;
     if existing.is_some() && app.state::<EditorOwner>().is_foreign(sub.as_deref()) {
-        if close_editor_asking(app, OTHER_ACCOUNT_QUESTION).await {
+        if close_editor_asking(app, Why::OtherAccount).await {
             wait_until_gone(app).await;
             existing = None;
         } else {
@@ -387,6 +343,7 @@ fn create_editor(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         // A page loaded again is a new program: what the old one queued is not sent.
         .on_page_load(move |_window, payload| {
             if payload.event() == PageLoadEvent::Started {
+                load_app.state::<Questions>().page_reloaded();
                 if let Some(devices) = load_app.try_state::<EditorDevices>() {
                     devices.pacer.stop();
                 }
@@ -440,77 +397,23 @@ pub fn open_in_browser(app: &AppHandle, url: &str) {
     }
 }
 
-/// Answer of the editor page to `ASK_GUARD_SCRIPT`.
-#[tauri::command]
-pub async fn editor_close_answer(
-    state: tauri::State<'_, CloseGuardState>,
-    dirty: bool,
-) -> Result<(), String> {
-    let sender = state.pending.lock().unwrap().take();
-    if let Some(sender) = sender {
-        let _ = sender.send(dirty).await;
-    }
-    Ok(())
-}
-
 /// Close the editor window the way a user closing it would: if the editor says there is unsaved
-/// work, ask first. Returns true when the window is gone (or never existed), false when the user
-/// chose to stay.
+/// work, ask first (see `unsaved_question`). Returns true when the window is gone (or never
+/// existed), false when the user chose to stay.
 pub async fn close_editor_with_guard(app: &AppHandle) -> bool {
-    close_editor_asking(app, UNSAVED_QUESTION).await
+    close_editor_asking(app, Why::Close).await
 }
 
-/// [`close_editor_with_guard`] with the words of the question.
-async fn close_editor_asking(app: &AppHandle, question: &'static str) -> bool {
+async fn close_editor_asking(app: &AppHandle, why: Why) -> bool {
     let Some(editor) = editor_window(app) else {
         return true;
     };
-    let state = app.state::<CloseGuardState>();
-    let (tx, mut rx) = tauri::async_runtime::channel::<bool>(1);
-    // A close is already being decided (the question may be on screen): do not stack another.
-    let Some(_ticket) = state.begin_question() else {
-        return false;
+    let page = EditorPage {
+        app: app.clone(),
+        window: editor.clone(),
     };
-    *state.pending.lock().unwrap() = Some(tx);
-    if editor.eval(ASK_GUARD_SCRIPT).is_err() {
-        state.pending.lock().unwrap().take();
+    if !app.state::<Questions>().ask(&page, why).await {
         return false;
-    }
-    let answer = match tokio::time::timeout(GUARD_ANSWER_TIMEOUT, rx.recv()).await {
-        Ok(answer) => answer,
-        Err(_) => {
-            state.pending.lock().unwrap().take();
-            None
-        }
-    };
-    if needs_question(answer) {
-        let app = app.clone();
-        // The question is a sheet of the editor window, so that window has to be on screen.
-        // As a sheet it blocks the window's close button (no second question can be asked for)
-        // and it belongs to this process (it cannot outlive a killed app).
-        let _ = editor.unminimize();
-        let _ = editor.show();
-        let _ = editor.set_focus();
-        let parent = editor.clone();
-        // "Ở lại" is the first (default) button, so Enter keeps the project; discarding takes a
-        // deliberate click on the second one. A dialog that could not be shown counts as "Ở lại".
-        let stay_pressed = tauri::async_runtime::spawn_blocking(move || {
-            app.dialog()
-                .message(question)
-                .title("ThingEdu")
-                .parent(&parent)
-                .kind(MessageDialogKind::Warning)
-                .buttons(MessageDialogButtons::OkCancelCustom(
-                    STAY_LABEL.into(),
-                    DISCARD_LABEL.into(),
-                ))
-                .blocking_show()
-        })
-        .await
-        .unwrap_or(true);
-        if !leaves_after_question(stay_pressed) {
-            return false;
-        }
     }
     // Nothing of this window stays behind for the next one.
     if let Some(intents) = app.try_state::<IntentSlot>() {
@@ -590,29 +493,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_one_unsaved_work_question_is_open_at_a_time() {
-        let state = CloseGuardState::default();
-        let first = state.begin_question();
-        assert!(first.is_some());
-        assert!(
-            state.begin_question().is_none(),
-            "a second dialog must not open"
-        );
-        drop(first);
-        assert!(
-            state.begin_question().is_some(),
-            "the next close can ask again once the first is decided"
-        );
-    }
-
-    #[test]
-    fn only_the_second_button_lets_the_window_go() {
-        // Enter and Esc both mean the first button, "Ở lại".
-        assert!(!leaves_after_question(true));
-        assert!(leaves_after_question(false));
-    }
-
-    #[test]
     fn only_the_editor_window_is_granted_the_way_back() {
         let editor = include_str!("../capabilities/editor.json");
         let home = include_str!("../capabilities/home.json");
@@ -662,17 +542,6 @@ mod tests {
     #[test]
     fn the_editor_window_cannot_be_narrower_than_the_editor_layout() {
         assert_eq!(EDITOR_MIN_WIDTH, 1024.0);
-    }
-
-    #[test]
-    fn the_unsaved_work_question_is_attached_to_the_editor_window() {
-        let source = include_str!("windows.rs");
-        let ask = source
-            .split("pub async fn close_editor_with_guard")
-            .nth(1)
-            .unwrap();
-        let ask = &ask[..ask.find(".blocking_show()").unwrap()];
-        assert!(ask.contains(".parent(&parent)"));
     }
 
     #[test]
@@ -750,17 +619,33 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_answer_is_treated_as_unsaved_work() {
-        assert!(needs_question(Some(true)));
-        assert!(!needs_question(Some(false)));
-        assert!(needs_question(None));
+    fn another_person_signing_in_is_asked_once_about_the_open_window() {
+        let owner = EditorOwner::default();
+        owner.set(Some("tu_a"));
+        assert!(!ask_about_others_window(true, &owner, Some("tu_a")));
+        assert!(!ask_about_others_window(true, &owner, None), "expired");
+        assert!(!ask_about_others_window(false, &owner, Some("tu_b")));
+        assert!(ask_about_others_window(true, &owner, Some("tu_b")));
+        assert!(!ask_about_others_window(true, &owner, Some("tu_b")), "once");
     }
 
+    // No app exists in a unit test: F49, the session change shows the question about the other's
+    // window; and ADR-11, opening a project into one's own window is asked by the page, not here.
     #[test]
-    fn the_question_names_the_editor_file_menu_and_stay_is_listed_first() {
-        // The approved design calls the editor's file menu "Tệp".
-        assert!(UNSAVED_QUESTION.contains("menu Tệp"));
-        assert!(!UNSAVED_QUESTION.contains("File"));
-        assert_eq!((STAY_LABEL, DISCARD_LABEL), ("Ở lại", "Đóng, không lưu"));
+    fn the_shell_asks_on_another_account_and_not_on_opening_a_project() {
+        let source = include_str!("windows.rs");
+        let body = |start: &str| {
+            let body = source.split(start).nth(1).unwrap();
+            body[..body.find("\n}\n").unwrap()].to_string()
+        };
+        let changed = body("pub fn session_changed(");
+        assert!(changed.contains("if ask_about_others_window("));
+        assert!(changed.contains("close_editor_asking(&app, Why::OtherAccount)"));
+        let open = body("pub async fn open_editor_for(");
+        assert_eq!(open.matches("close_editor_").count(), 1);
+        let ask = open
+            .find("close_editor_asking(app, Why::OtherAccount)")
+            .unwrap();
+        assert!(open.find("is_foreign(").unwrap() < ask);
     }
 }

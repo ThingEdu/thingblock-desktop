@@ -10,11 +10,14 @@ const SCRIPT = readFileSync(resolve(__dirname, '../../src-tauri/src/ask_guard.js
 async function ask(): Promise<boolean> {
   const invoke = vi.fn().mockResolvedValue(undefined);
   (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = { invoke };
-  new Function(SCRIPT)();
+  new Function(`${SCRIPT}(5);`)();
   await vi.waitFor(() => expect(invoke).toHaveBeenCalled());
   expect(invoke).toHaveBeenCalledTimes(1);
   expect(invoke.mock.calls[0][0]).toBe('editor_close_answer');
-  return invoke.mock.calls[0][1].dirty as boolean;
+  const sent = invoke.mock.calls[0][1] as { question: number; answer: string };
+  expect(sent.question).toBe(5);
+  expect(['clean', 'dirty']).toContain(sent.answer);
+  return sent.answer === 'dirty';
 }
 
 const listeners: EventListener[] = [];

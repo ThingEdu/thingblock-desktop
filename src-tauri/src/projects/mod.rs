@@ -14,6 +14,7 @@ mod tests;
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -108,6 +109,8 @@ struct Card {
 pub struct Projects {
     client: Option<ProjectsClient>,
     cards: Mutex<HashMap<String, Card>>,
+    /// Goes up with every "Huỷ" of the home screen: an open started before it hands over nothing.
+    cancels: AtomicU64,
 }
 
 /// 36 characters, lower case: the only spelling the service knows.
@@ -134,6 +137,7 @@ impl Projects {
         Self {
             client,
             cards: Mutex::new(HashMap::new()),
+            cancels: AtomicU64::new(0),
         }
     }
 
@@ -406,13 +410,22 @@ impl Projects {
     }
 
     /// A project chosen on the home screen, ready for the programming window to take.
+    pub fn cancel_open(&self) {
+        self.cancels.fetch_add(1, Ordering::SeqCst);
+    }
+
     pub async fn open(
         &self,
         identity: &Identity,
         id: &str,
         title: &str,
     ) -> Result<ProjectIntent, Problem> {
-        let (content, owner) = self.content(identity, id).await?;
+        let before = self.cancels.load(Ordering::SeqCst);
+        let fetched = self.content(identity, id).await;
+        if self.cancels.load(Ordering::SeqCst) != before {
+            return Err(Problem::code("cancelled"));
+        }
+        let (content, owner) = fetched?;
         let doc = self.keep(Card {
             owner,
             id: id.to_string(),
