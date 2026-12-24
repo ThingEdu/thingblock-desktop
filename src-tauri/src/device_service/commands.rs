@@ -176,7 +176,6 @@ fn package_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
 
 /// Build the module, manage it, and start the service when this build can use one.
 pub fn install(app: &AppHandle, data_dir: &Path, api_base: Option<&str>) {
-    super::trace::init(data_dir);
     let service = DeviceService::new(Arc::new(TauriNotify(app.clone())), Timing::default());
     app.manage(DeviceState {
         service: service.clone(),
