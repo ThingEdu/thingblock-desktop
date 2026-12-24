@@ -154,7 +154,9 @@ describe('the frame after sign-in (AC5)', () => {
       'Thing Notebook',
       'Thing Remote',
     ]);
-    const devices = within(side().getByRole('navigation', { name: 'Thiết bị' }));
+    // F84: the section of the home screen and of the sidebar carries the screen's name.
+    expect(screen.getByRole('heading', { level: 2, name: 'Thiết bị thông minh' })).toBeInTheDocument();
+    const devices = within(side().getByRole('navigation', { name: 'Thiết bị thông minh' }));
     expect(devices.getByRole('button', { name: 'Thiết bị thông minh' })).toBeEnabled();
     const bar = within(screen.getByRole('banner'));
     expect(bar.getByText('09:41')).toBeInTheDocument();
@@ -241,7 +243,7 @@ describe('student (AC7)', () => {
   it('has the three products and no devices group or strip', async () => {
     await signedIn({ kind: 'student' });
     for (const name of ['ThingBlock', 'Thing Notebook', 'Thing Remote']) expect(card(name)).toBeEnabled();
-    expect(screen.queryByRole('navigation', { name: 'Thiết bị' })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Thiết bị thông minh' })).toBeNull();
     expect(screen.queryByText('Thiết bị thông minh')).toBeNull();
     expect(called('devices_list')).toHaveLength(0);
   });

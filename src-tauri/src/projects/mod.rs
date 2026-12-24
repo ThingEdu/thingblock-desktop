@@ -216,7 +216,10 @@ impl Projects {
             account_label,
         };
         let state = identity.state().await;
-        if foreign || signed_in_sub(&state).is_none() {
+        if foreign {
+            return no("other_account", None);
+        }
+        if signed_in_sub(&state).is_none() {
             return no("signed_out", None);
         }
         let account = label(&state);
@@ -246,7 +249,8 @@ impl Projects {
             Err(problem) => match problem.code.as_str() {
                 "offline" => no("offline", account),
                 "PROJECTS_NOT_ALLOWED" => no(not_allowed, account),
-                "SESSION_EXPIRED" | "AUTH_REQUIRED" | "other_account" => no("signed_out", None),
+                "SESSION_EXPIRED" | "AUTH_REQUIRED" => no("signed_out", None),
+                "other_account" => no("other_account", None),
                 _ => no("unavailable", account),
             },
         }

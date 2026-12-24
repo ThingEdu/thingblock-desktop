@@ -83,6 +83,8 @@ pub enum Failure {
     Network,
     /// No answer, a lost one, or one that is not the service's (a gateway's page).
     NoAnswer,
+    /// A `404` with no body: what the service's server answers for a path it does not have.
+    Blank404,
     Refused(Refusal),
 }
 
@@ -91,7 +93,7 @@ impl Failure {
     pub fn code(&self) -> &str {
         match self {
             Failure::Network => "offline",
-            Failure::NoAnswer => "UNAVAILABLE",
+            Failure::NoAnswer | Failure::Blank404 => "UNAVAILABLE",
             Failure::Refused(r) => &r.code,
         }
     }
@@ -219,6 +221,9 @@ impl ProjectsClient {
             }
             bytes.extend_from_slice(&chunk);
         }
+        if status == 404 && bytes.is_empty() {
+            return Err(Failure::Blank404);
+        }
         if !(200..300).contains(&status) {
             return Err(refusal(status, retry, &bytes));
         }
@@ -232,7 +237,17 @@ impl ProjectsClient {
 
     pub async fn list(&self, token: &Secret) -> Result<Listing, Failure> {
         let request = self.request(Method::GET, token, &[]);
-        data(&self.send(request, self.timing.call).await?.bytes)
+        let answer = self.send(request, self.timing.call).await;
+        // For the list a path the server does not have means it has no saved projects.
+        let answer = answer.map_err(|failure| match failure {
+            Failure::Blank404 => Failure::Refused(Refusal {
+                status: 404,
+                code: "NOT_FOUND".into(),
+                ..Refusal::default()
+            }),
+            other => other,
+        })?;
+        data(&answer.bytes)
     }
 
     /// The `.tb` bytes, checked against the hash the service sends with them.

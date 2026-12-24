@@ -6,7 +6,7 @@ export type Lang = 'vi' | 'en';
 const vi = {
   'home.tile.thingblock': 'ThingBlock',
   'home.tile.notebook': 'Thing Notebook',
-  'home.tile.devices': 'Thiết bị',
+  'home.tile.devices': 'Thiết bị thông minh',
   'home.tile.remote': 'Thing Remote',
   'nav.home': 'Trang chủ',
   'products.title': 'Sản phẩm',
@@ -253,7 +253,7 @@ export type Key = keyof typeof vi;
 const en: Record<Key, string> = {
   'home.tile.thingblock': 'ThingBlock',
   'home.tile.notebook': 'Thing Notebook',
-  'home.tile.devices': 'Devices',
+  'home.tile.devices': 'Smart devices',
   'home.tile.remote': 'Thing Remote',
   'nav.home': 'Home',
   'products.title': 'Products',

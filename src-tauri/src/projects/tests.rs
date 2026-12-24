@@ -320,7 +320,42 @@ async fn a_server_without_the_feature_only_takes_the_cloud_away() {
     app.on("GET", "^/v1/projects$", ResponseTemplate::new(404), 9)
         .await;
     let state = app.projects.cloud_state(&app.identity, false).await;
-    assert!(!state.can_save);
+    assert_eq!((state.can_save, state.reason), (false, Some("unavailable")));
+}
+
+/// F78: the real server answers `/v1/projects` with a 404 and no body at all. That is a server
+/// without saved projects, so the home screen hides them; it is not a list that failed to load.
+#[tokio::test]
+async fn an_empty_404_to_the_list_means_the_server_has_no_saved_projects() {
+    let app = app().await;
+    app.sign_in("a@example.com").await;
+    app.on("GET", "^/v1/projects$", ResponseTemplate::new(404), 9)
+        .await;
+    assert_eq!(
+        app.projects.list(&app.identity).await.unwrap_err().code,
+        "off"
+    );
+
+    // A gateway's page is still an answer that says nothing.
+    let other = self::app().await;
+    other.sign_in("a@example.com").await;
+    let page = ResponseTemplate::new(404).set_body_string("<html>Not Found</html>");
+    other.on("GET", "^/v1/projects$", page, 9).await;
+    assert_eq!(
+        other.projects.list(&other.identity).await.unwrap_err().code,
+        "UNAVAILABLE"
+    );
+
+    // Only the list decides that: a save that gets an empty 404 is still just not saved.
+    let saving = self::app().await;
+    saving.sign_in("a@example.com").await;
+    saving
+        .on("PUT", "/content$", ResponseTemplate::new(404), 9)
+        .await;
+    assert_eq!(
+        saving.save(None, None).await.unwrap_err().code,
+        "UNAVAILABLE"
+    );
 }
 
 #[tokio::test]
@@ -333,6 +368,7 @@ async fn the_cloud_state_says_who_may_save() {
     let app = app().await;
     let signed_out = app.projects.cloud_state(&app.identity, false).await;
     assert_eq!(signed_out.reason, Some("signed_out"));
+    contract_file("state-signed-out.json", &signed_out);
 
     app.sign_in("a@example.com").await;
     app.on("GET", "^/v1/projects$", listing(true), 1).await;
@@ -349,14 +385,15 @@ async fn the_cloud_state_says_who_may_save() {
     let before = app.calls().await.len();
     let foreign = app.projects.cloud_state(&app.identity, true).await;
     assert_eq!(
-        (foreign.can_save, foreign.reason, foreign.account_label),
-        (false, Some("signed_out"), None)
+        (
+            foreign.can_save,
+            foreign.reason,
+            foreign.account_label.clone()
+        ),
+        (false, Some("other_account"), None)
     );
     assert_eq!(app.calls().await.len(), before);
-    contract_file(
-        "state-signed-out.json",
-        &app.projects.cloud_state(&app.identity, true).await,
-    );
+    contract_file("state-other-account.json", &foreign);
 
     let student = self::app().await;
     student.sign_in("a-student@example.com").await;
