@@ -1102,6 +1102,40 @@ async fn a_server_that_never_answers_the_connection_is_offline_and_keeps_the_ses
     );
 }
 
+/// The screen must not offer to sign in while the kept session is still being looked for
+/// (review T-434, F44): every state says so, and one event follows however it ends.
+#[tokio::test]
+async fn until_the_kept_session_has_been_looked_for_the_state_says_restoring() {
+    for kept in ["a session", "nothing"] {
+        let f = fixture().await;
+        if kept == "a session" {
+            remembered_on_disk(&f).await;
+            mock(
+                &f.server,
+                "POST",
+                "/v1/auth/refresh",
+                refused(503, "UNAVAILABLE", json!({})),
+            )
+            .await;
+        }
+        let events = Arc::new(Recorder::default());
+        let restarted = new_identity(&f.server, &f.store, &events, &f.dir);
+        assert!(restarted.state().await.restoring, "{kept}");
+
+        restarted.restore_and_announce().await;
+
+        assert!(!restarted.state().await.restoring, "{kept}");
+        let last = events.states().pop().expect("an event however it ended");
+        assert_eq!(last["restoring"], false, "{kept}: {last}");
+        let expected = if kept == "a session" {
+            "offline"
+        } else {
+            "guest"
+        };
+        assert_eq!(last["state"], expected, "{kept}");
+    }
+}
+
 #[tokio::test]
 async fn start_up_when_the_secret_store_is_denied_is_a_plain_guest() {
     let f = fixture().await;

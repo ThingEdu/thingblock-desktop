@@ -530,6 +530,7 @@ mod tests {
             email: None,
             remembered: true,
             reason: None,
+            restoring: false,
         }
     }
 

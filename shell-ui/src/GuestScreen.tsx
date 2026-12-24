@@ -18,6 +18,7 @@ function watchNetwork(changed: () => void) {
 /** Nobody is signed in: the three products and the devices are introduced, nothing of them opens. */
 export function GuestScreen({
   devices,
+  restoring,
   card,
   onCard,
   expiredEmail,
@@ -26,6 +27,8 @@ export function GuestScreen({
 }: {
   /** The build can show class devices. */
   devices: boolean;
+  /** The kept session is still being looked for: no sign-in is offered yet. */
+  restoring: boolean;
   card: CardView;
   onCard: (view: CardView) => void;
   expiredEmail: string;
@@ -68,14 +71,20 @@ export function GuestScreen({
         </>
       }
     >
-      <SignInPanel
-        view={card}
-        onView={onCard}
-        expiredEmail={expiredEmail}
-        disabled={disabled}
-        offline={!online}
-        toast={toast}
-      />
+      {restoring ? (
+        <p className="te-restoring" role="status">
+          {t('session.restoring')}
+        </p>
+      ) : (
+        <SignInPanel
+          view={card}
+          onView={onCard}
+          expiredEmail={expiredEmail}
+          disabled={disabled}
+          offline={!online}
+          toast={toast}
+        />
+      )}
     </Split>
   );
 }

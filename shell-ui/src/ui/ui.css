@@ -1513,3 +1513,10 @@ button.te-setting {
   flex-direction: column;
   gap: var(--te-gap);
 }
+
+/* Where the sign-in will be, while the kept session is looked for. */
+.te-restoring {
+  margin: auto 0;
+  color: var(--te-muted);
+  text-align: center;
+}

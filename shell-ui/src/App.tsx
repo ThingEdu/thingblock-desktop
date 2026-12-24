@@ -130,6 +130,7 @@ export function App() {
       <div className="te-root">
         <GuestScreen
           devices={caps.devices}
+          restoring={identityState.restoring === true && state === 'guest'}
           card={card}
           onCard={setCard}
           expiredEmail={expired ? (identityState.email ?? '') : ''}

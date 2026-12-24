@@ -31,6 +31,31 @@ afterEach(() => {
   setLang('vi');
 });
 
+describe('while the kept session is looked for (F44)', () => {
+  const restoring = { state: 'guest', remembered: false, restoring: true };
+
+  it('waits, offers no sign-in, and opens home when the session is back', async () => {
+    handlers.set('identity_state', () => restoring);
+    handlers.set('shell_capabilities', () => release);
+    render(<App />);
+    expect(await screen.findByText('Đang kiểm tra phiên đăng nhập…')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Mật khẩu')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Đăng nhập' })).toBeNull();
+    await act(async () => emit('identity://changed', { ...adult, restoring: false }));
+    expect(await screen.findByRole('complementary')).toBeInTheDocument();
+    expect(screen.queryByText('Đang kiểm tra phiên đăng nhập…')).toBeNull();
+  });
+
+  it('offers the sign-in once it is known there is no session, also if the event was missed', async () => {
+    let answer: object = restoring;
+    handlers.set('identity_state', () => answer);
+    render(<App />);
+    expect(await screen.findByText('Đang kiểm tra phiên đăng nhập…')).toBeInTheDocument();
+    answer = { state: 'guest', remembered: false, restoring: false };
+    expect(await screen.findByLabelText('Mật khẩu', {}, { timeout: 2500 })).toBeInTheDocument();
+  });
+});
+
 describe('front page, signed out (AC3)', () => {
   it('introduces the three products and the devices, with nothing of them to press', async () => {
     handlers.set('shell_capabilities', () => release);
