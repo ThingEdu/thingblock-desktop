@@ -127,7 +127,13 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             windows::bring_forward(app);
         }))
-        .plugin(tauri_plugin_opener::init())
+        .plugin(
+            // Without the plugin's click handler a link that leaves the page is a new window, which
+            // `on_new_window` sends to the browser; the handler's own command is granted to nobody.
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(LinkSidecarState::default())
@@ -164,6 +170,8 @@ pub fn run() {
             terminate_guard::install(app.handle());
             #[cfg(target_os = "macos")]
             remote_stop::watch_menus(app.handle());
+            // Before the sign-in is restored: its steps are timed in the trace, when that is on.
+            device_service::trace::init(&app.path().app_data_dir()?);
             identity::commands::install(app.handle(), &app.path().app_data_dir()?);
             projects::commands::install(app.handle());
             device_service::commands::install(
