@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from './App';
 import { setLang } from './i18n';
-import { called, emit, handlers } from './test/tauriMock';
+import { called, emit, handlers, shellAnswered } from './test/tauriMock';
 
 const adult = { state: 'signed_in', kind: 'adult', displayName: 'Cô Lan', remembered: true };
 const release = { devices: true, notebook: true, pair: 'release' };
@@ -18,6 +18,7 @@ async function signedIn(extra: object = {}, caps: object = release) {
   handlers.set('identity_state', () => ({ ...adult, ...extra }));
   handlers.set('shell_capabilities', () => caps);
   render(<App />);
+  await shellAnswered();
   await screen.findByRole('complementary');
   await waitFor(() => expect(called('shell_capabilities')).toHaveLength(1));
 }
@@ -38,6 +39,7 @@ describe('while the kept session is looked for (F44)', () => {
     handlers.set('identity_state', () => restoring);
     handlers.set('shell_capabilities', () => release);
     render(<App />);
+    await shellAnswered();
     expect(await screen.findByText('Đang kiểm tra phiên đăng nhập…')).toBeInTheDocument();
     expect(screen.queryByLabelText('Mật khẩu')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Đăng nhập' })).toBeNull();
@@ -46,10 +48,18 @@ describe('while the kept session is looked for (F44)', () => {
     expect(screen.queryByText('Đang kiểm tra phiên đăng nhập…')).toBeNull();
   });
 
+  it('F58: offers no sign-in box before the shell has answered at all', () => {
+    handlers.set('identity_state', () => new Promise(() => undefined));
+    render(<App />);
+    expect(screen.getByText('Đang kiểm tra phiên đăng nhập…')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Mật khẩu')).toBeNull();
+  });
+
   it('offers the sign-in once it is known there is no session, also if the event was missed', async () => {
     let answer: object = restoring;
     handlers.set('identity_state', () => answer);
     render(<App />);
+    await shellAnswered();
     expect(await screen.findByText('Đang kiểm tra phiên đăng nhập…')).toBeInTheDocument();
     answer = { state: 'guest', remembered: false, restoring: false };
     expect(await screen.findByLabelText('Mật khẩu', {}, { timeout: 2500 })).toBeInTheDocument();
@@ -60,6 +70,7 @@ describe('front page, signed out (AC3)', () => {
   it('introduces the three products and the devices, with nothing of them to press', async () => {
     handlers.set('shell_capabilities', () => release);
     render(<App />);
+    await shellAnswered();
     expect(await screen.findByText('Thiết bị trong lớp')).toBeInTheDocument();
     expect(screen.getByText('Giáo dục STEM')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Học bằng cách làm.' })).toBeInTheDocument();
@@ -81,6 +92,7 @@ describe('front page, signed out (AC3)', () => {
 
   it('does not introduce devices in a build without the device service', async () => {
     render(<App />);
+    await shellAnswered();
     await screen.findByText('Thing Remote');
     await waitFor(() => expect(called('shell_capabilities')).toHaveLength(1));
     expect(screen.queryByText('Thiết bị trong lớp')).toBeNull();
@@ -89,6 +101,7 @@ describe('front page, signed out (AC3)', () => {
   it('without a network the first sign-in waits: pill, line, locked button', async () => {
     network(false);
     render(<App />);
+    await shellAnswered();
     expect(screen.getByText('Chưa có mạng')).toBeInTheDocument();
     expect(screen.getByText('Chưa có mạng. Lần đăng nhập đầu cần có mạng.')).toBeInTheDocument();
     const submit = screen.getByRole('button', { name: 'Đăng nhập' });
@@ -104,6 +117,7 @@ describe('front page, signed out (AC3)', () => {
 
   it('follows the language picked in the system menu, and ignores anything else', async () => {
     render(<App />);
+    await shellAnswered();
     await act(async () => emit('shell://language', 'en'));
     expect(screen.getByLabelText('Email or student ID')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Learn by making.' })).toBeInTheDocument();
@@ -117,6 +131,7 @@ describe('front page, signed out (AC3)', () => {
 describe('nothing opens without a sign-in (AC14)', () => {
   it('a guest has no way to the programming window or to Thing Notebook', async () => {
     render(<App />);
+    await shellAnswered();
     await screen.findByText('ThingBlock');
     await userEvent.click(screen.getByText('ThingBlock'));
     await userEvent.click(screen.getByText('Thing Notebook'));
@@ -151,6 +166,7 @@ describe('the frame after sign-in (AC5)', () => {
 
   it('a sign-in lands on the home screen', async () => {
     render(<App />);
+    await shellAnswered();
     await waitFor(() => expect(called('identity_state')).toHaveLength(1));
     await act(async () => emit('identity://changed', adult));
     expect(main().getByRole('heading', { name: 'Sản phẩm' })).toBeInTheDocument();
@@ -260,6 +276,7 @@ describe('no network, session ended (AC8)', () => {
   it('session ran out at start-up, with no email: an empty box', async () => {
     handlers.set('identity_state', () => ({ state: 'expired', remembered: false }));
     render(<App />);
+    await shellAnswered();
     expect(await screen.findByText('Hết phiên đăng nhập.')).toBeInTheDocument();
     expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveValue('');
   });
@@ -269,6 +286,7 @@ describe('no network, session ended (AC8)', () => {
     try {
       handlers.set('identity_state', () => ({ state: 'expired', remembered: false }));
       render(<App />);
+      await shellAnswered();
       expect(await screen.findByText('Hết phiên đăng nhập.')).toBeInTheDocument();
       await act(() => vi.advanceTimersByTimeAsync(60_000));
       expect(screen.getAllByText('Hết phiên đăng nhập.')).toHaveLength(1);
@@ -297,6 +315,7 @@ describe('no network, session ended (AC8)', () => {
   it('a disabled account keeps its sentence, on the sign-in column', async () => {
     handlers.set('identity_state', () => ({ state: 'expired', remembered: false, reason: 'disabled' }));
     render(<App />);
+    await shellAnswered();
     expect(
       await screen.findByText('Tài khoản này đang bị khoá. Liên hệ email hỗ trợ ThingEdu hoặc quản trị trung tâm của bạn.'),
     ).toBeInTheDocument();

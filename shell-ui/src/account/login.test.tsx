@@ -3,12 +3,13 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import { App } from '../App';
-import { called, emit, handlers } from '../test/tauriMock';
+import { called, emit, handlers, shellAnswered } from '../test/tauriMock';
 
 /** The sign-in box is part of the home screen: nothing to open. */
-function openLogin() {
+async function openLogin() {
   const user = userEvent.setup(vi.isFakeTimers() ? { advanceTimers: vi.advanceTimersByTime.bind(vi) } : {});
   render(<App />);
+  await shellAnswered();
   return user;
 }
 
@@ -22,7 +23,7 @@ const submit = (user: ReturnType<typeof userEvent.setup>) =>
 
 describe('B1 sign-in box on the home screen', () => {
   it('has one box for everyone and only the small links, no "remember me"', async () => {
-    openLogin();
+    await openLogin();
     expect(screen.getByRole('button', { name: 'Quên mật khẩu?' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Tạo tài khoản' }).querySelector('[data-icon="ext"]')).not.toBeNull();
     expect(screen.queryByText('Chưa có tài khoản?')).toBeNull();
@@ -36,7 +37,7 @@ describe('B1 sign-in box on the home screen', () => {
   it('sends what was typed, never a "remember" flag, and clears the password at once', async () => {
     let release: (value: unknown) => void = () => undefined;
     handlers.set('identity_login', () => new Promise((resolve) => (release = resolve)));
-    const user = openLogin();
+    const user = await openLogin();
     await fill(user, 'co.lan@example.com', 'bi-mat-1');
     await submit(user);
 
@@ -50,7 +51,7 @@ describe('B1 sign-in box on the home screen', () => {
   });
 
   it('says which box is empty instead of doing nothing, and sends nothing', async () => {
-    const user = openLogin();
+    const user = await openLogin();
     await submit(user);
     expect(screen.getByText('Nhập email hoặc mã học sinh.')).toBeInTheDocument();
     expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveFocus();
@@ -67,7 +68,7 @@ describe('B1 sign-in box on the home screen', () => {
 
   it('swaps the box for the initial when signed in', async () => {
     handlers.set('identity_login', () => ({ next: 'signed_in' }));
-    const user = openLogin();
+    const user = await openLogin();
     await fill(user, 'tb100001');
     await submit(user);
     await act(async () =>
@@ -93,7 +94,7 @@ describe('B1 sign-in box on the home screen', () => {
     handlers.set('identity_login', () => {
       throw { code, retryAfterSec: 900 };
     });
-    const user = openLogin();
+    const user = await openLogin();
     await fill(user, login);
     await submit(user);
     expect(await screen.findByRole('alert')).toHaveTextContent(text);
@@ -105,7 +106,7 @@ describe('B1 sign-in box on the home screen', () => {
     handlers.set('identity_login', () => {
       throw { code: 'invalid_credentials' };
     });
-    const user = openLogin();
+    const user = await openLogin();
     await fill(user, 'co.lan@example.com');
     await submit(user);
     await screen.findByRole('alert');
@@ -115,7 +116,7 @@ describe('B1 sign-in box on the home screen', () => {
   it('offers Huỷ after five seconds and drops the answer when pressed', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     handlers.set('identity_login', () => new Promise(() => undefined));
-    const user = openLogin();
+    const user = await openLogin();
     await fill(user, 'co.lan@example.com');
     await submit(user);
     expect(screen.queryByRole('button', { name: 'Huỷ' })).toBeNull();
@@ -129,7 +130,7 @@ describe('B1 sign-in box on the home screen', () => {
 
   it('goes to the code step, in the card, for an email that has not used its code', async () => {
     handlers.set('identity_login', () => ({ next: 'need_code', email: 'co.lan@example.com' }));
-    const user = openLogin();
+    const user = await openLogin();
     await fill(user, 'co.lan@example.com');
     await submit(user);
     expect(await screen.findByRole('heading', { name: 'Nhập mã trong email' })).toBeInTheDocument();
@@ -138,14 +139,14 @@ describe('B1 sign-in box on the home screen', () => {
 
   it('goes to the new-password step for a student with a temporary password', async () => {
     handlers.set('identity_login', () => ({ next: 'password_change', expiresAt: 1 }));
-    const user = openLogin();
+    const user = await openLogin();
     await fill(user, 'tb100001');
     await submit(user);
     expect(await screen.findByRole('heading', { name: 'Đặt mật khẩu mới' })).toBeInTheDocument();
   });
 
   it('the other steps change the card itself; Esc is the same as `‹`', async () => {
-    const user = openLogin();
+    const user = await openLogin();
     await user.click(screen.getByRole('button', { name: 'Quên mật khẩu?' }));
     expect(screen.getByRole('heading', { name: 'Quên mật khẩu' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -158,7 +159,7 @@ describe('B1 sign-in box on the home screen', () => {
 
   it('works from the keyboard alone: Enter sends', async () => {
     handlers.set('identity_login', () => ({ next: 'signed_in' }));
-    const user = openLogin();
+    const user = await openLogin();
     await user.type(screen.getByLabelText('Email hoặc mã học sinh'), 'tb100001');
     await user.tab();
     await user.keyboard('mat-khau{Enter}');
@@ -166,7 +167,7 @@ describe('B1 sign-in box on the home screen', () => {
   });
 
   it('shows and hides the password', async () => {
-    const user = openLogin();
+    const user = await openLogin();
     const box = screen.getByLabelText('Mật khẩu');
     expect(box).toHaveAttribute('type', 'password');
     await user.click(screen.getByRole('button', { name: 'Hiện' }));
