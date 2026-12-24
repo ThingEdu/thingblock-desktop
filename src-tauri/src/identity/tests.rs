@@ -1069,6 +1069,39 @@ async fn start_up_without_network_shows_the_remembered_name_as_offline() {
     assert_eq!(state.display_name.as_deref(), Some("Cô Lan"));
 }
 
+/// Wi-Fi without a way to the server: the connection is never answered. Nothing was sent, so the
+/// kept session must stay (review T-434, F43).
+#[tokio::test]
+async fn a_server_that_never_answers_the_connection_is_offline_and_keeps_the_session() {
+    let f = fixture().await;
+    remembered_on_disk(&f).await;
+    let kept = refresh_of(&f.store, SUB);
+    // Not routed anywhere: the TCP handshake gets no reply.
+    let api = ApiClient::new(
+        "http://10.255.255.1:81".parse().unwrap(),
+        "9.9.9",
+        Duration::from_secs(3),
+    );
+    let restarted = Identity::new(
+        Some(api),
+        f.store.clone(),
+        f.dir.path(),
+        f.events.clone(),
+        timing(),
+    );
+
+    let started = std::time::Instant::now();
+    restarted.restore().await;
+
+    assert_eq!(restarted.state().await.state, Phase::Offline);
+    assert_eq!(refresh_of(&f.store, SUB), kept, "the session is kept");
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "one connection attempt, not the re-send schedule: {:?}",
+        started.elapsed()
+    );
+}
+
 #[tokio::test]
 async fn start_up_when_the_secret_store_is_denied_is_a_plain_guest() {
     let f = fixture().await;
