@@ -1,12 +1,17 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { App } from './App';
-import { byRoom } from './devices';
+import { roomsOf } from './devices';
 import { called, emit, handlers } from './test/tauriMock';
+import { POLL_MS } from './useClassDevices';
 
-const lamp = { id: 'l1', name: 'Đèn bàn', kind: 'light', room: 'Lab', power: 'on' };
+const channel = (element: number, label: string, power: string) => ({ element, label, power });
+const lamp = { id: 'l1', name: 'Đèn bàn', kind: 'light', room: 'Lab', power: 'on', channels: [channel(1, '', 'on')], capabilities: ['power'] };
+const plug = { id: 'p3', name: 'Ổ cắm', kind: 'plug', room: 'Góc robot', power: 'off', channels: [channel(1, '', 'off')], capabilities: ['power'] };
+const gang = { id: 's2', name: 'Công tắc 2 kênh', kind: 'switch', room: 'Lab', power: 'on', channels: [channel(1, 'Đèn bảng', 'on'), channel(2, 'Quạt', 'off')], capabilities: ['power'] };
+const sensor = { id: 't4', name: 'Cảm biến', kind: 'sensor', room: null, power: 'unknown', channels: [channel(1, '', 'unknown')], capabilities: ['sensor'] };
 const ready = { state: 'ready', signedIn: true, thingeduState: 'active', profile: 'test' } as const;
 const adult = { state: 'signed_in', kind: 'adult', displayName: 'Cô Lan', remembered: true };
 
@@ -42,41 +47,197 @@ describe('class devices in the frame', () => {
     return view;
   };
 
-  it('lists by room, read-only: nothing on a row can be pressed, unknown says nothing', async () => {
-    await listed([
-      { id: 's2', name: 'Cảm biến', kind: 'sensor', room: null, power: 'unknown' },
-      lamp,
-      { id: 'p3', name: 'Ổ cắm', kind: 'plug', room: 'Lab', power: 'off' },
-    ]);
-    expect(await screen.findByText('Đèn bàn')).toBeInTheDocument();
-    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Lab', 'Chưa xếp nhóm']);
-    expect(screen.getByText('Bật')).toBeInTheDocument();
-    expect(screen.getByText('Tắt')).toBeInTheDocument();
-    for (const gone of ['Chưa rõ', 'Ngoại tuyến', 'Đã kết nối']) expect(screen.queryByText(gone)).toBeNull();
-    expect(document.querySelectorAll('.te-dot')).toHaveLength(2);
-    expect(document.querySelectorAll('input, [role="switch"], button.te-row')).toHaveLength(0);
-    // Back and refresh are the only buttons.
-    expect(within(screen.getByRole('main')).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Quay lại', 'Làm mới']);
-    expect(document.querySelector('[data-icon="bulb"]')).not.toBeNull();
-    expect(document.querySelector('[data-icon="plug"]')).not.toBeNull();
+  const card = (name: string) => screen.getByRole('article', { name });
+  const inMain = () => within(screen.getByRole('main'));
+
+  it('AC4: title, chips from the groups, kinds with their counts, a footer per card', async () => {
+    await listed([sensor, lamp, plug, gang]);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Thiết bị trong lớp' })).toBeInTheDocument();
+    expect(screen.getByText('Đèn, công tắc, cảm biến dùng trong bài học')).toBeInTheDocument();
+    expect(inMain().getAllByRole('radio').map((c) => c.textContent)).toEqual(['Tất cả', 'Lab', 'Góc robot', 'Chưa xếp nhóm']);
+    await screen.findByRole('article', { name: 'Đèn bàn' });
+    expect(inMain().getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Công tắc / Ổ cắm', 'Đèn', 'Thiết bị khác']);
+    expect(screen.getByText('2 thiết bị')).toBeInTheDocument();
+    expect(card('Đèn bàn')).toHaveTextContent('LabĐèn');
+    expect(card('Ổ cắm')).toHaveTextContent('Góc robotỔ cắm');
+    expect(card('Cảm biến')).toHaveTextContent('Chưa xếp nhómCảm biến');
+    expect(card('Đèn bàn').querySelector('[data-icon="bulb"]')).not.toBeNull();
+    expect(card('Ổ cắm').querySelector('[data-icon="plug"]')).not.toBeNull();
   });
 
-  it('"Làm mới" reads the state and the list again, and `‹` goes home', async () => {
+  it('AC4: one switch per device, one per channel from two up, none without power', async () => {
+    await listed([sensor, lamp, gang]);
+    await screen.findByRole('article', { name: 'Đèn bàn' });
+    expect(within(card('Đèn bàn')).getByRole('switch', { name: 'Đèn bàn' })).toBeChecked();
+    expect(within(card('Công tắc 2 kênh')).getAllByRole('switch').map((s) => s.getAttribute('aria-label'))).toEqual([
+      'Công tắc 2 kênh · Đèn bảng',
+      'Công tắc 2 kênh · Quạt',
+    ]);
+    expect(card('Công tắc 2 kênh')).toHaveClass('te-dev-multi');
+    expect(card('Đèn bàn')).not.toHaveClass('te-dev-multi');
+    expect(within(card('Cảm biến')).queryByRole('switch')).toBeNull();
+    expect(card('Cảm biến')).not.toHaveTextContent(/Bật|Tắt|Chưa rõ/);
+  });
+
+  it('AC4: a chip shows its group only', async () => {
+    await listed([sensor, lamp, plug]);
+    await screen.findByRole('article', { name: 'Đèn bàn' });
+    await userEvent.click(screen.getByRole('radio', { name: 'Góc robot' }));
+    expect(inMain().getAllByRole('article').map((a) => a.getAttribute('aria-label'))).toEqual(['Ổ cắm']);
+    await userEvent.click(screen.getByRole('radio', { name: 'Chưa xếp nhóm' }));
+    expect(inMain().getAllByRole('article').map((a) => a.getAttribute('aria-label'))).toEqual(['Cảm biến']);
+    await userEvent.click(screen.getByRole('radio', { name: 'Tất cả' }));
+    expect(inMain().getAllByRole('article')).toHaveLength(3);
+  });
+
+  it('AC4: an unknown state says so, sits off, and a press asks for on', async () => {
+    await listed([{ ...lamp, power: 'unknown', channels: [{ element: 1, label: '', power: 'unknown' }] }]);
+    await screen.findByText('Chưa rõ trạng thái');
+    const toggle = screen.getByRole('switch', { name: 'Đèn bàn' });
+    expect(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+    expect(called('devices_control')[0].args).toEqual({ id: 'l1', element: 1, on: true });
+  });
+
+  it('AC5: while it is sent the switch is locked; afterwards the state is the one read back', async () => {
+    let lampNow = lamp;
+    let finish: () => void = () => undefined;
+    handlers.set('devices_control', () => new Promise<void>((resolve) => (finish = resolve)));
+    await listed(() => ({ devices: [lampNow, plug] }));
+    const toggle = await screen.findByRole('switch', { name: 'Đèn bàn' });
+    await userEvent.click(toggle);
+    expect(card('Đèn bàn')).toHaveTextContent('Đang gửi…');
+    expect(card('Đèn bàn').querySelector('.te-spin')).not.toBeNull();
+    expect(toggle).toBeDisabled();
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Ổ cắm' })).toBeEnabled();
+    const reads = called('devices_list').length;
+    lampNow = { ...lamp, power: 'off', channels: [{ element: 1, label: '', power: 'off' }] };
+    await act(async () => finish());
+    expect(called('devices_list').length).toBe(reads + 1);
+    expect(toggle).toBeEnabled();
+    expect(toggle).not.toBeChecked();
+    expect(card('Đèn bàn')).toHaveTextContent('Tắt');
+    expect(card('Đèn bàn')).not.toHaveTextContent('Đang gửi…');
+  });
+
+  it.each(['refused', 'busy', 'no_answer', 'not_found', 'unavailable'])(
+    'AC5: "%s" puts the switch back and offers "Thử lại" in that card only',
+    async (code) => {
+      let works = false;
+      handlers.set('devices_control', () => {
+        if (!works) throw code;
+      });
+      await listed([lamp, gang]);
+      const fan = await screen.findByRole('switch', { name: 'Công tắc 2 kênh · Quạt' });
+      await userEvent.click(fan);
+      expect(fan).not.toBeChecked();
+      expect(fan).toBeEnabled();
+      expect(card('Công tắc 2 kênh')).toHaveTextContent('Không phản hồi');
+      expect(card('Đèn bàn')).not.toHaveTextContent('Không phản hồi');
+      expect(screen.getByRole('switch', { name: 'Đèn bàn' })).toBeEnabled();
+      works = true;
+      await userEvent.click(within(card('Công tắc 2 kênh')).getByRole('button', { name: 'Thử lại' }));
+      expect(called('devices_control').map((c) => c.args)).toEqual([
+        { id: 's2', element: 2, on: true },
+        { id: 's2', element: 2, on: true },
+      ]);
+      expect(screen.queryByText('Không phản hồi')).toBeNull();
+    },
+  );
+
+  it('AC6: nothing is made up: no "offline", no hub card, no location without a name', async () => {
+    await listed([{ ...lamp, room: null }]);
+    await screen.findByRole('article', { name: 'Đèn bàn' });
+    expect(inMain().getAllByRole('radio').map((c) => c.textContent)).toEqual(['Tất cả', 'Chưa xếp nhóm']);
+    for (const gone of ['Ngoại tuyến', 'Đã kết nối', 'Bộ điều khiển trung tâm']) expect(screen.queryByText(gone)).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Lớp học/ })).toBeNull();
+  });
+
+  it('AC7: the location by name, not pressable, and the counts only on this screen', async () => {
+    await listed(() => ({ devices: [lamp, plug, gang, sensor], location: 'Phòng STEM' }));
+    const place = await screen.findByRole('button', { name: 'Lớp học: Phòng STEM' });
+    expect(place).toBeDisabled();
+    const counts = screen.getByRole('region', { name: 'Trong lớp' });
+    expect(Array.from(counts.querySelectorAll('.te-metric')).map((m) => m.textContent)).toEqual([
+      'Thiết bị4',
+      'Nhóm2',
+      'Đang bật2',
+      'Đang tắt1',
+    ]);
+    await userEvent.click(screen.getByRole('button', { name: 'Trang chủ' }));
+    expect(screen.queryByRole('region', { name: 'Trong lớp' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Lớp học: Phòng STEM' })).toBeInTheDocument();
+  });
+
+  it('reads again every 5 seconds while the screen is open, and not after leaving it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await listed([lamp]);
+      await screen.findByRole('article', { name: 'Đèn bàn' });
+      const reads = called('devices_list').length;
+      await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+      await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+      expect(called('devices_list').length).toBe(reads + 2);
+      await userEvent.click(screen.getByRole('button', { name: 'Trang chủ' }));
+      const after = called('devices_list').length;
+      await act(() => vi.advanceTimersByTimeAsync(POLL_MS * 4));
+      expect(called('devices_list').length).toBe(after);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the list through a missed read or two, gives up at the third, and at once for another account', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let code: string | null = null;
+      await listed(() => {
+        if (code) throw code;
+        return { devices: [lamp] };
+      });
+      await screen.findByRole('article', { name: 'Đèn bàn' });
+      code = 'unavailable';
+      await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+      await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+      expect(card('Đèn bàn')).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+      expect(screen.getByRole('alert')).toHaveTextContent('Chưa kết nối được thiết bị');
+      code = null;
+      await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+      expect(card('Đèn bàn')).toBeInTheDocument();
+      code = 'not_signed_in';
+      await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+      expect(screen.queryByRole('article')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('forgets the list when the service stops holding the account', async () => {
     await listed([lamp]);
-    await screen.findByText('Đèn bàn');
-    const reads = called('devices_state').length;
+    await screen.findByRole('article', { name: 'Đèn bàn' });
+    await act(async () => emit('devices://changed', { ...ready, signingIn: true }));
+    expect(screen.queryByRole('article')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Trong lớp' })).toBeNull();
+    expect(screen.getByText('Đang kết nối thiết bị…')).toBeInTheDocument();
+  });
+
+  it('"Làm mới" reads the state and the list again, and the sidebar goes home', async () => {
+    await listed([lamp]);
+    await screen.findByRole('article', { name: 'Đèn bàn' });
+    const reads = called('devices_list').length;
+    const states = called('devices_state').length;
     await userEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
-    expect(await screen.findByText('Đèn bàn')).toBeInTheDocument();
-    // Once for the home strip, once for this screen, once for "Làm mới".
-    expect(called('devices_list')).toHaveLength(3);
-    expect(called('devices_state').length).toBeGreaterThan(reads);
-    await userEvent.click(screen.getByRole('button', { name: 'Quay lại' }));
+    expect(called('devices_list').length).toBe(reads + 1);
+    expect(called('devices_state').length).toBeGreaterThan(states);
+    await userEvent.keyboard('{Escape}');
     expect(atHome()).toBeInTheDocument();
   });
 
-  it('loading is a skeleton with no words; empty says where to add devices', async () => {
+  it('loading says so; empty says where to add devices, with no button', async () => {
     const { unmount } = await listed(() => new Promise(() => undefined));
-    expect(document.querySelectorAll('.te-skeleton').length).toBeGreaterThan(0);
+    expect(await screen.findByText('Đang tải thiết bị…')).toBeInTheDocument();
     expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
     expect(screen.queryByText(/Đang kết nối/)).toBeNull();
     unmount();
@@ -84,6 +245,7 @@ describe('class devices in the frame', () => {
     expect(await screen.findByText('Chưa có thiết bị')).toBeInTheDocument();
     expect(screen.getByText('Thêm bằng app ThingEdu trên điện thoại.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Làm mới' })).toBeNull();
+    expect(inMain().queryAllByRole('button')).toHaveLength(0);
   });
 
   it('a list that cannot be read is one line and "Thử lại"', async () => {
@@ -108,13 +270,9 @@ describe('class devices in the frame', () => {
     expect(screen.getByRole('button', { name: 'Thử lại' })).toBeInTheDocument();
   });
 
-  it('groups by room in order of appearance, devices without a room last', () => {
+  it('names the groups once each, in order of appearance, ungrouped left out', () => {
     const d = (id: string, room: string | null) => ({ id, name: id, kind: '', room, power: 'on' as const });
-    expect(byRoom([d('a', null), d('b', 'R2'), d('c', 'R1'), d('e', 'R2')]).map((g) => [g.room, g.devices.length])).toEqual([
-      ['R2', 2],
-      ['R1', 1],
-      [null, 1],
-    ]);
+    expect(roomsOf([d('a', null), d('b', 'R2'), d('c', 'R1'), d('e', 'R2')])).toEqual(['R2', 'R1']);
   });
 });
 
@@ -224,7 +382,7 @@ describe('the password box on the Devices screen', () => {
     setup();
     handlers.set('devices_state', () => ({ ...noSession, state: 'starting' }));
     await press();
-    expect(document.querySelectorAll('.te-skeleton').length).toBeGreaterThan(0);
+    expect(await screen.findByText('Đang tải thiết bị…')).toBeInTheDocument();
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 

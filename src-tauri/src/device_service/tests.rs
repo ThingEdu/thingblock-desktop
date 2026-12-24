@@ -44,6 +44,7 @@ DEVICES = {"devices": [
     {"id": "s2", "name": "Cong tac", "kind": "switch", "room": None, "channels": [{"element": 1}, {"element": 2}], "capabilities": ["power"]},
     {"id": "t3", "name": "Cam bien", "kind": "sensor", "room": "Lab", "channels": [], "capabilities": ["sensor"]}]}
 STATES = {"states": {"l1": {"on": {"1": True}}, "s2": {"on": {"1": False, "2": False}}, "t3": {"temperature": 27.5}}}
+POSTS = {"n": 0}
 if mode in ("qa_account", "restored"):
     DEVICES = {"devices": []}
     STATES = {"states": {}}
@@ -67,7 +68,36 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.reply(200, DEVICES)
         if self.path == "/v1/states":
             return self.reply(200, STATES)
+        if self.path == "/v1/info":
+            info = {"name": "ThingEdges Desktop", "api": 1, "signed_in": True}
+            if mode != "no_place_name":
+                info["location"] = "Phong STEM"
+            return self.reply(200, info)
         self.reply(404, {"error": "not found"})
+    def do_POST(self):
+        auth = self.headers.get("Authorization", "")
+        token = auth[7:] if auth.startswith("Bearer ") else ""
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+        with open(os.path.join(data_dir, "control.log"), "a") as f:
+            f.write(json.dumps([self.path, body, bool(token)]) + "\n")
+        POSTS["n"] += 1
+        if not state["signed"]:
+            return self.reply(503, {"error": "not signed in"})
+        if mode == "control_401_always" or (mode == "control_401" and POSTS["n"] == 1):
+            state["tokens"] = set()
+        if token not in state["tokens"]:
+            return self.reply(401, {"error": "invalid token"})
+        refusals = {"control_404": 404, "control_422": 422, "control_429": 429, "control_502": 502, "control_504": 504}
+        if mode in refusals:
+            return self.reply(refusals[mode], {"error": "no"})
+        if mode == "control_slow":
+            time.sleep(0.8)
+        device = self.path.split("/")[3]
+        on = STATES["states"].get(device, {}).get("on", {})
+        for key in list(on):
+            if body.get("element") is None or str(body["element"]) == key:
+                on[key] = body["on"]
+        self.reply(200, {"ok": True, "message": "sent"})
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 out({"event": "ready", "port": srv.server_address[1], "pid": os.getpid(), "api": 1, "mode": "demo", "profile": profile,
@@ -172,6 +202,8 @@ fn fast() -> Timing {
         term_wait: Duration::from_millis(800),
         kill_wait: Duration::from_secs(3),
         retry_wait: Duration::from_millis(300),
+        read_wait: Duration::from_secs(15),
+        control_wait: Duration::from_secs(30),
     }
 }
 
@@ -1290,6 +1322,257 @@ async fn an_account_without_a_location_is_an_empty_state_not_a_sign_in_problem()
         BridgeError::NoLocation
     );
     f.service.stop().await;
+}
+
+// ---- switching devices (T-435) --------------------------------------------------------------------
+
+async fn signed_in_fixture(mode: &str, timing: Timing) -> Fixture {
+    let mut f = fixture(mode, "test", "test");
+    f.service = DeviceService::new(f.recorder.clone(), timing);
+    f.service.start(f.config.clone()).await.unwrap();
+    until("ready", || f.service.state().state == "ready").await;
+    f.service
+        .sign_in_as("co.lan@example.com", "pw", "tu_a")
+        .await
+        .unwrap();
+    f
+}
+
+fn posts(config: &Config) -> Vec<Value> {
+    std::fs::read_to_string(config.data_dir.join("control.log"))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+fn token_requests(config: &Config) -> usize {
+    sent_commands(config)
+        .iter()
+        .filter(|c| *c == "local_token")
+        .count()
+}
+
+#[tokio::test]
+async fn an_adult_switches_one_channel_and_the_next_read_shows_it() {
+    let f = signed_in_fixture("ok", fast()).await;
+    let shell = adult("tu_a");
+    let before = commands::list_for_shell(&f.service, &shell).await.unwrap();
+    assert_eq!(before.location.as_deref(), Some("Phong STEM"));
+    commands::control_for_shell(&f.service, &shell, "s2", Some(2), true)
+        .await
+        .unwrap();
+    commands::control_for_shell(&f.service, &shell, "l1", None, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        posts(&f.config),
+        [
+            json!(["/v1/devices/s2/control", {"action": "power", "on": true, "element": 2}, true]),
+            json!(["/v1/devices/l1/control", {"action": "power", "on": false}, true]),
+        ]
+    );
+    let after = commands::list_for_shell(&f.service, &shell).await.unwrap();
+    let powers = |id: &str| -> Vec<&str> {
+        let device = after.devices.iter().find(|d| d.id == id).unwrap();
+        device.channels.iter().map(|c| c.power).collect()
+    };
+    assert_eq!(powers("s2"), ["off", "on"]);
+    assert_eq!(powers("l1"), ["off"]);
+    let webview = serde_json::to_string(&after).unwrap();
+    assert!(!webview.contains("TKN-"), "{webview}");
+    f.service.stop().await;
+}
+
+#[tokio::test]
+async fn a_list_whose_service_names_no_location_has_none() {
+    let f = signed_in_fixture("no_place_name", fast()).await;
+    let list = commands::list_for_shell(&f.service, &adult("tu_a"))
+        .await
+        .unwrap();
+    assert_eq!(list.location, None);
+    assert_eq!(list.devices.len(), 3);
+    f.service.stop().await;
+}
+
+#[tokio::test]
+async fn each_refusal_of_a_command_has_its_own_stable_code() {
+    for (mode, code) in [
+        ("control_404", "not_found"),
+        ("control_422", "refused"),
+        ("control_429", "busy"),
+        ("control_502", "unavailable"),
+        ("control_504", "no_answer"),
+    ] {
+        let f = signed_in_fixture(mode, fast()).await;
+        assert_eq!(
+            commands::control_for_shell(&f.service, &adult("tu_a"), "l1", None, false).await,
+            Err(code),
+            "{mode}"
+        );
+        assert_eq!(posts(&f.config).len(), 1, "{mode} is not sent again");
+        f.service.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn a_refused_token_is_replaced_once_and_the_command_sent_again() {
+    let f = signed_in_fixture("control_401", fast()).await;
+    let asked = token_requests(&f.config);
+    f.service.control_power("l1", None, false).await.unwrap();
+    assert_eq!(posts(&f.config).len(), 2);
+    assert_eq!(token_requests(&f.config), asked + 1);
+    f.service.stop().await;
+
+    let g = signed_in_fixture("control_401_always", fast()).await;
+    let asked = token_requests(&g.config);
+    assert_eq!(
+        g.service.control_power("l1", None, false).await,
+        Err(ControlError::Unavailable)
+    );
+    assert_eq!(posts(&g.config).len(), 2, "no third try");
+    assert_eq!(token_requests(&g.config), asked + 1);
+    g.service.stop().await;
+}
+
+#[tokio::test]
+async fn a_command_has_its_own_longer_wait_than_a_read() {
+    let real = Timing::default();
+    assert_eq!(real.read_wait, Duration::from_secs(15));
+    assert!(real.control_wait >= Duration::from_secs(30));
+
+    let short_reads = Timing {
+        read_wait: Duration::from_millis(400),
+        ..fast()
+    };
+    let f = signed_in_fixture("control_slow", short_reads).await;
+    f.service
+        .control_power("l1", None, false)
+        .await
+        .expect("waited past the read limit");
+    f.service.stop().await;
+}
+
+#[tokio::test]
+async fn nobody_but_the_adult_whose_account_the_service_holds_can_switch_anything() {
+    let f = signed_in_fixture("ok", fast()).await;
+    let mut student = adult("tu_a");
+    student.kind = Some(crate::identity::client::Kind::Student);
+    let mut guest = adult("tu_a");
+    guest.state = crate::identity::Phase::Guest;
+    guest.sub = None;
+    for (who, shell) in [
+        ("another adult", adult("tu_b")),
+        ("a student", student),
+        ("a guest", guest),
+    ] {
+        assert_eq!(
+            commands::control_for_shell(&f.service, &shell, "l1", None, false).await,
+            Err("not_signed_in"),
+            "{who}"
+        );
+    }
+    let signing_in = f.service.begin_sign_in();
+    assert_eq!(
+        commands::control_for_shell(&f.service, &adult("tu_a"), "l1", None, false).await,
+        Err("not_ready")
+    );
+    drop(signing_in);
+    for id in ["", ".", ".."] {
+        assert_eq!(
+            commands::control_for_shell(&f.service, &adult("tu_a"), id, None, false).await,
+            Err("not_found")
+        );
+    }
+    assert!(posts(&f.config).is_empty(), "nothing was sent to a device");
+    f.service.stop().await;
+    assert_eq!(
+        commands::control_for_shell(&f.service, &adult("tu_a"), "l1", None, false).await,
+        Err("not_ready")
+    );
+}
+
+#[tokio::test]
+async fn a_sign_in_that_starts_while_a_command_runs_hides_its_result() {
+    let f = signed_in_fixture("control_slow", fast()).await;
+    let shell = adult("tu_a");
+    let command = commands::control_for_shell(&f.service, &shell, "l1", None, false);
+    let change = async {
+        until("sent", || !posts(&f.config).is_empty()).await;
+        f.service.begin_sign_in()
+    };
+    let (result, _signing_in) = tokio::join!(command, change);
+    assert_eq!(result, Err("not_ready"));
+    f.service.stop().await;
+}
+
+#[test]
+fn only_the_home_window_may_switch_devices() {
+    let granted = |file: &str| file.contains("\"allow-devices-control\"");
+    assert!(granted(include_str!("../../capabilities/home.json")));
+    assert!(!granted(include_str!("../../capabilities/editor.json")));
+}
+
+/// The real package in demo mode (fake devices, no keys, no network): the command reaches its
+/// `/v1/devices/{id}/control` and the next read shows it.
+#[tokio::test]
+#[ignore = "needs a ThingEdges package (THINGEDU_DEVICE_SERVICE_DIR)"]
+async fn real_package_demo_switches_its_fake_devices() {
+    let dir = real_dir().expect("THINGEDU_DEVICE_SERVICE_DIR");
+    let data = tempfile::tempdir().unwrap();
+    let service = DeviceService::new(Arc::new(Recorder::default()), Timing::default());
+    service
+        .start(real_config(&dir, &data.path().join("ds"), true, None))
+        .await
+        .unwrap();
+    until("real ready", || service.state().state == "ready").await;
+    let show = |list: &[bridge::Device]| {
+        list.iter()
+            .map(|d| {
+                let channels: Vec<_> = d.channels.iter().map(|c| (c.element, c.power)).collect();
+                format!("{} {:?} {:?}", d.id, d.capabilities, channels)
+            })
+            .collect::<Vec<_>>()
+    };
+    println!(
+        "before: {:#?}",
+        show(&service.list_devices().await.unwrap())
+    );
+    println!("location: {:?}", service.location_name().await);
+    service
+        .control_power("demo-light", None, true)
+        .await
+        .unwrap();
+    service
+        .control_power("demo-sw", Some(2), true)
+        .await
+        .unwrap();
+    let after = service.list_devices().await.unwrap();
+    println!("after: {:#?}", show(&after));
+    let channel = |id: &str, element: i64| {
+        let device = after.iter().find(|d| d.id == id).unwrap();
+        device
+            .channels
+            .iter()
+            .find(|c| c.element == element)
+            .unwrap()
+            .power
+    };
+    assert_eq!(channel("demo-light", 1), "on");
+    assert_eq!(channel("demo-sw", 2), "on");
+    let refused = service.control_power("demo-sensor", None, true).await;
+    let unknown = service.control_power("nothing-here", None, true).await;
+    println!("sensor: {refused:?}, unknown: {unknown:?}");
+    assert_eq!(refused, Err(ControlError::Refused));
+    assert_eq!(unknown, Err(ControlError::NotFound));
+    let mut burst = Vec::new();
+    for _ in 0..8 {
+        burst.push(service.control_power("demo-light", None, true).await);
+    }
+    println!("burst: {burst:?}");
+    assert!(burst.contains(&Err(ControlError::Busy)));
+    service.stop().await;
+    assert!(leftover_java(&dir).is_empty(), "{:?}", leftover_java(&dir));
 }
 
 // ---- the key set shipped inside the app (build-time defaults) -----------------------------------

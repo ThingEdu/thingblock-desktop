@@ -1,5 +1,6 @@
-//! The shell reads the device list through the service's local HTTP port, read-only
-//! (`GET /v1/devices`, `GET /v1/states`), with a token the service gives the shell over stdio
+//! The shell reads the device list through the service's local HTTP port
+//! (`GET /v1/devices`, `GET /v1/states`, `GET /v1/info`) and switches power
+//! (`POST /v1/devices/{id}/control`), with a token the service gives the shell over stdio
 //! (`local_token`, contract 5.1): no pairing window, no HTTP pairing. The token lives in Rust
 //! memory only, appears in exactly one reply line, is never logged and never reaches the webview;
 //! the screen says just "ThingEdu Desktop".
@@ -13,6 +14,16 @@ pub const APP_NAME: &str = "ThingEdu Desktop";
 /// approves a pairing request of this name (it never pairs over HTTP).
 pub const APP_PREFIX: &str = "ThingEdu Desktop";
 
+/// One switchable or measuring part of a device. `element` is the service's channel number, sent
+/// back to switch just this channel.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Channel {
+    pub element: i64,
+    pub label: String,
+    /// `on`, `off` or `unknown`.
+    pub power: &'static str,
+}
+
 /// What the home screen may show of one device. No ids that matter outside, no token.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +34,48 @@ pub struct Device {
     pub room: Option<String>,
     /// `on`, `off` or `unknown`: for devices with channels, `on` when any channel is on.
     pub power: &'static str,
+    pub channels: Vec<Channel>,
+    /// The service's words (`power`, `sensor`, ...): only `power` gets a switch.
+    pub capabilities: Vec<String>,
+}
+
+/// What the Devices screen lists.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceList {
+    pub devices: Vec<Device>,
+    /// The name of the open location, when the service says one.
+    pub location: Option<String>,
+}
+
+/// The channels of one `/v1/devices` entry, each with its own state from `on`
+/// (`{"<element>": bool}`).
+fn channels(device: &Value, on: Option<&Value>) -> Vec<Channel> {
+    let Some(list) = device.get("channels").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|c| {
+            let element = c.get("element")?.as_i64()?;
+            let power = match on
+                .and_then(|on| on.get(element.to_string()))
+                .and_then(Value::as_bool)
+            {
+                Some(true) => "on",
+                Some(false) => "off",
+                None => "unknown",
+            };
+            Some(Channel {
+                element,
+                label: c
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                power,
+            })
+        })
+        .collect()
 }
 
 /// `GET /v1/devices` joined with `GET /v1/states`.
@@ -59,6 +112,17 @@ pub fn join(devices: &Value, states: &Value) -> Vec<Device> {
                     .to_string(),
                 room: d.get("room").and_then(Value::as_str).map(str::to_string),
                 power,
+                channels: channels(d, states.pointer(&format!("/states/{id}/on"))),
+                capabilities: d
+                    .get("capabilities")
+                    .and_then(Value::as_array)
+                    .map(|c| {
+                        c.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
                 id,
             })
         })
@@ -93,5 +157,29 @@ mod tests {
         assert_eq!(list[0].room.as_deref(), Some("Lab"));
         assert_eq!(list[3].name, "z9", "a nameless device shows its id");
         assert!(join(&json!({}), &json!({})).is_empty());
+    }
+
+    #[test]
+    fn each_channel_keeps_its_own_state_and_the_capabilities_are_passed_on() {
+        let devices = json!({"devices": [
+            {"id": "s", "kind": "switch", "capabilities": ["power"], "channels": [
+                {"element": 1, "label": "Board"}, {"element": 2, "label": "Fan"}, {"element": 3},
+                {"label": "no element"}
+            ]},
+            {"id": "t", "kind": "sensor"}
+        ]});
+        let states = json!({"states": {"s": {"on": {"1": true, "2": false}}}});
+        let list = join(&devices, &states);
+        let channels: Vec<_> = list[0]
+            .channels
+            .iter()
+            .map(|c| (c.element, c.label.as_str(), c.power))
+            .collect();
+        assert_eq!(
+            channels,
+            [(1, "Board", "on"), (2, "Fan", "off"), (3, "", "unknown")]
+        );
+        assert_eq!(list[0].capabilities, ["power"]);
+        assert!(list[1].channels.is_empty() && list[1].capabilities.is_empty());
     }
 }

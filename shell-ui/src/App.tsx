@@ -4,7 +4,7 @@ import { AccountScreen, displayName } from './account/AccountScreen';
 import { identity, onDevicesChanged, type NotebookResult } from './account/identity';
 import type { CardView } from './account/SignInPanel';
 import { useEditorOpen, useIdentity } from './account/useIdentity';
-import { DevicesScreen } from './devices';
+import { ClassOverview, DevicesScreen } from './devices';
 import { GuestScreen } from './GuestScreen';
 import { HomeScreen } from './HomeScreen';
 import { onLanguageChosen, openEditor, setHomeLanguage } from './host';
@@ -12,7 +12,20 @@ import { setLang, t, useLang } from './i18n';
 import { PRODUCTS, type ProductId } from './products';
 import { RemoteScreen } from './remote';
 import { visibleTiles, type Capabilities } from './tiles';
-import { AccountCard, Brand, ClockBar, Frame, NavGroup, NavItem, NetworkBanner, Sidebar, useToast } from './ui';
+import { useClassDevices } from './useClassDevices';
+import {
+  AccountCard,
+  Brand,
+  ClockBar,
+  Frame,
+  IconButton,
+  LocationButton,
+  NavGroup,
+  NavItem,
+  NetworkBanner,
+  Sidebar,
+  useToast,
+} from './ui';
 
 type Screen = 'home' | 'devices' | 'remote' | 'account';
 
@@ -86,6 +99,16 @@ export function App() {
   const offline = state === 'offline';
   const expired = state === 'expired';
   const tiles = visibleTiles(caps, identityState);
+  // A screen that is no longer offered (the service stopped, a student account) falls back home.
+  const shown: Screen = screen === 'devices' && !tiles.includes('devices') ? 'home' : screen;
+  // The list is read for the Devices screen, and for the sidebar and home strip when there is a
+  // network; it is read again and again only while the screen is in front.
+  const hasDevices = signedIn && tiles.includes('devices');
+  const devices = useClassDevices(
+    hasDevices && (!offline || shown === 'devices'),
+    shown === 'devices' && !editorOpen,
+  );
+  const listed = hasDevices && devices.listing.kind === 'rows' ? devices.listing : null;
 
   useEffect(() => {
     if (state === 'signed_in') setCard({ name: 'login' });
@@ -142,17 +165,27 @@ export function App() {
   }
 
   const home = () => setScreen('home');
-  // A screen that is no longer offered (the service stopped, a student account) falls back home.
-  const shown: Screen = screen === 'devices' && !tiles.includes('devices') ? 'home' : screen;
   let body;
   if (shown === 'devices') {
-    body = <DevicesScreen onBack={home} />;
+    body = <DevicesScreen devices={devices} onBack={home} />;
   } else if (shown === 'remote') {
     body = <RemoteScreen onBack={home} />;
   } else if (shown === 'account') {
     body = <AccountScreen state={identityState} editorOpen={editorOpen} onBack={home} onSignedOut={home} />;
   } else {
-    body = <HomeScreen tiles={tiles} offline={offline} onProduct={open} onDevices={() => setScreen('devices')} />;
+    const count =
+      listed && !offline
+        ? { n: listed.rows.length, on: listed.rows.filter((d) => d.power === 'on').length }
+        : null;
+    body = (
+      <HomeScreen
+        tiles={tiles}
+        offline={offline}
+        count={count}
+        onProduct={open}
+        onDevices={() => setScreen('devices')}
+      />
+    );
   }
 
   const sidebar = (
@@ -185,11 +218,13 @@ export function App() {
       </NavGroup>
       {tiles.includes('devices') && (
         <NavGroup title={t('home.tile.devices')}>
+          {listed?.location && <LocationButton label={t('devices.location')} name={listed.location} />}
           <NavItem icon="devices" current={shown === 'devices'} disabled={offline} onPress={() => setScreen('devices')}>
             {t('band.title')}
           </NavItem>
         </NavGroup>
       )}
+      {shown === 'devices' && listed && listed.rows.length > 0 && <ClassOverview rows={listed.rows} />}
     </Sidebar>
   );
 
@@ -200,7 +235,14 @@ export function App() {
         topbar={
           <ClockBar
             locale={lang === 'vi' ? 'vi-VN' : 'en-GB'}
-            right={offline ? <NetworkBanner>{t('home.offline')}</NetworkBanner> : undefined}
+            right={
+              <>
+                {offline && <NetworkBanner>{t('home.offline')}</NetworkBanner>}
+                {shown === 'devices' && listed && listed.rows.length > 0 && (
+                  <IconButton label={t('devices.refresh')} icon="refresh" onPress={devices.refresh} />
+                )}
+              </>
+            }
           />
         }
       >

@@ -8,6 +8,7 @@
   "permissions": [
     "core:default",
     "allow-close-editor-for-sign-out",
+    "allow-devices-control",
     "allow-devices-list",
     "allow-devices-sign-in",
     "allow-devices-state",

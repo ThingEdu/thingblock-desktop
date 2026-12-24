@@ -97,6 +97,7 @@ pub fn run() {
             identity::commands::shell_capabilities,
             device_service::commands::devices_state,
             device_service::commands::devices_list,
+            device_service::commands::devices_control,
             device_service::commands::devices_sign_in
         ])
         .setup(|app| {

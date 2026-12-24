@@ -156,8 +156,10 @@ released independently; this shell pins to built artifacts.
 `ready.profile` (test build: `test`, release build: `release`; anything else stops it), passes the
 Rogo keys only in the child's environment (never on the command line, never logged or traced; source order:
 the shell's environment, then a valid user file, then the bundled defaults, see "Keys" below), hands the typed password over once after an
-adult sign-in, asks for `local_token` (replace:true) after every service sign-in and reads
-`/v1/devices` + `/v1/states` with it (read-only; no pairing code in the shell), signs the service out
+adult sign-in, asks for `local_token` (replace:true) after every service sign-in, reads
+`/v1/devices` + `/v1/states` + `/v1/info` (location name) with it and switches power with
+`POST /v1/devices/{id}/control` (no pairing code in the shell; reads wait 15 s, a command 30 s; a 401
+is retried once with a new token; only for the adult the service is signed in as), signs the service out
 whenever the shell has no session, and stops it on every quit path (stdin closed, 10 s, SIGTERM, 3 s,
 SIGKILL). The package is pinned in `components.lock.json`, staged by `scripts/stage-device-service.sh`
 and checked against `MANIFEST.sha256` at start-up. Build: `scripts/build-macos.sh --profile test|release`.
@@ -228,8 +230,11 @@ the choice and answers with `home_language`; the menu words and marks follow tha
 Every screen of the home window is built from `shell-ui/src/ui/` (tokens, components, icons);
 `styles.css` only sizes the page. All texts are in `shell-ui/src/i18n` in both languages. The
 sign-in steps change the card beside the tiles; Devices and Account replace the window body and
-have `‹` (Esc). The Devices screen is read-only and shows nothing for an unknown state. Smallest
-window 900x600: no horizontal scroll, only Devices scrolls vertically.
+have `‹` (Esc). The Devices screen switches power only (no brightness, colour or pairing), reads the
+list again after a command and every 5 s while it is open, and shows nothing the service does not say
+(no online/offline, no hub). Automated tests never send a command to a real device: the fake service
+in `device_service/tests.rs`, or the package in `--demo`. Smallest window 900x600: no horizontal
+scroll, only Devices scrolls vertically.
 
 ## Way back from the editor
 

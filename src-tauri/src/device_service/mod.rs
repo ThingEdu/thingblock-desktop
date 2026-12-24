@@ -53,6 +53,10 @@ pub struct Timing {
     /// After the service says another one runs on its data dir (exit 11): wait this long, then
     /// start once more. That only happens while an orphan is shutting itself down.
     pub retry_wait: Duration,
+    /// How long one read of the local port may take.
+    pub read_wait: Duration,
+    /// How long a switch command may take: the service waits up to about 25 s for the device.
+    pub control_wait: Duration,
 }
 
 impl Default for Timing {
@@ -63,6 +67,8 @@ impl Default for Timing {
             term_wait: Duration::from_secs(3),
             kill_wait: Duration::from_secs(3),
             retry_wait: Duration::from_secs(10),
+            read_wait: Duration::from_secs(15),
+            control_wait: Duration::from_secs(30),
         }
     }
 }
@@ -325,6 +331,49 @@ pub enum BridgeError {
     Http,
 }
 
+/// Why a switch command did not go through.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ControlError {
+    /// No token could be had, for the same reasons as the list.
+    Bridge(BridgeError),
+    /// 422: the device refused, or cannot do this.
+    Refused,
+    /// 429: too many commands for this device.
+    Busy,
+    /// 504: the device did not answer.
+    NoAnswer,
+    /// 404: no such device.
+    NotFound,
+    /// Anything else, the local port not answering included.
+    Unavailable,
+}
+
+impl ControlError {
+    /// The stable code the screen gets.
+    pub fn code(&self) -> &'static str {
+        match self {
+            ControlError::Bridge(e) => e.code(),
+            ControlError::Refused => "refused",
+            ControlError::Busy => "busy",
+            ControlError::NoAnswer => "no_answer",
+            ControlError::NotFound => "not_found",
+            ControlError::Unavailable => "unavailable",
+        }
+    }
+}
+
+impl BridgeError {
+    /// The stable code the screen gets.
+    pub fn code(&self) -> &'static str {
+        match self {
+            BridgeError::NotReady => "not_ready",
+            BridgeError::NoLocation => "no_location",
+            BridgeError::NotSignedIn => "not_signed_in",
+            BridgeError::Http => "unavailable",
+        }
+    }
+}
+
 struct Inner {
     bridge: Mutex<Bridge>,
     http: reqwest::Client,
@@ -372,7 +421,7 @@ impl DeviceService {
                 http: reqwest::Client::builder()
                     .no_proxy()
                     .redirect(reqwest::redirect::Policy::none())
-                    .timeout(Duration::from_secs(15))
+                    .timeout(timing.read_wait)
                     .build()
                     .expect("a plain client builds"),
                 state: Mutex::new(PublicState::absent("not_started")),
@@ -741,7 +790,97 @@ impl DeviceService {
         }
     }
 
-    /// The device list (read-only): `GET /v1/devices` and `GET /v1/states` with the shell's own
+    /// The service refused this token: drop it, unless somebody else already replaced it.
+    fn forget_token(&self, refused: &str) {
+        let mut bridge = self.inner.bridge.lock().unwrap();
+        if bridge.token.as_ref().is_some_and(|t| t.as_str() == refused) {
+            bridge.token = None;
+        }
+    }
+
+    /// The name of the open location (`GET /v1/info`, with the shell's token), or `None` when the
+    /// service does not say one. The list does not depend on it.
+    pub async fn location_name(&self) -> Option<String> {
+        let token = self.inner.bridge.lock().unwrap().token.clone()?;
+        let port = self.port()?;
+        let info: Value = self
+            .inner
+            .http
+            .get(format!("http://127.0.0.1:{port}/v1/info"))
+            .bearer_auth(token.as_str())
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?
+            .json()
+            .await
+            .ok()?;
+        info.get("location")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+    }
+
+    /// Switch a device on or off: every channel, or only `element`. A refused token is replaced
+    /// once and the command sent again (a 401 means it was not carried out).
+    pub async fn control_power(
+        &self,
+        id: &str,
+        element: Option<i64>,
+        on: bool,
+    ) -> Result<(), ControlError> {
+        if self.state().state != "ready" {
+            return Err(ControlError::Bridge(BridgeError::NotReady));
+        }
+        // The id comes from the webview. `.` and `..` would change the path instead of naming a
+        // device.
+        if id.is_empty() || id == "." || id == ".." {
+            return Err(ControlError::NotFound);
+        }
+        let mut command = json!({"action": "power", "on": on});
+        if let Some(element) = element {
+            command["element"] = element.into();
+        }
+        for attempt in 0..2 {
+            let token = self.ensure_token().await.map_err(ControlError::Bridge)?;
+            let port = self
+                .port()
+                .ok_or(ControlError::Bridge(BridgeError::NotReady))?;
+            let mut url = reqwest::Url::parse(&format!("http://127.0.0.1:{port}"))
+                .expect("a loopback address parses");
+            url.path_segments_mut()
+                .expect("an http URL has a path")
+                .extend(["v1", "devices", id, "control"]);
+            // No error text is logged: it would carry the URL and with it the device id.
+            let reply = self
+                .inner
+                .http
+                .post(url)
+                .bearer_auth(token.as_str())
+                .json(&command)
+                .timeout(self.inner.timing.control_wait)
+                .send()
+                .await
+                .map_err(|_| ControlError::Unavailable)?;
+            return match reply.status().as_u16() {
+                200 => Ok(()),
+                401 if attempt == 0 => {
+                    self.forget_token(token.as_str());
+                    continue;
+                }
+                404 => Err(ControlError::NotFound),
+                422 => Err(ControlError::Refused),
+                429 => Err(ControlError::Busy),
+                504 => Err(ControlError::NoAnswer),
+                _ => Err(ControlError::Unavailable),
+            };
+        }
+        Err(ControlError::Unavailable)
+    }
+
+    /// The device list: `GET /v1/devices` and `GET /v1/states` with the shell's own
     /// token. It asks for a token when it has none (after a restart the service may still be
     /// signed in, the shell's token is gone), and once more when the token was refused.
     pub async fn list_devices(&self) -> Result<Vec<Device>, BridgeError> {
@@ -764,16 +903,8 @@ impl DeviceService {
                 return Err(BridgeError::Http);
             };
             if devices.status().as_u16() == 401 && attempt == 0 {
-                // The token is not valid for the account that is signed in now: ask for a new one
-                // (unless somebody else already replaced it).
-                let mut bridge = self.inner.bridge.lock().unwrap();
-                if bridge
-                    .token
-                    .as_ref()
-                    .is_some_and(|t| t.as_str() == token.as_str())
-                {
-                    bridge.token = None;
-                }
+                // The token is not valid for the account that is signed in now: ask for a new one.
+                self.forget_token(token.as_str());
                 continue;
             }
             return match (devices.status().as_u16(), states.status().as_u16()) {

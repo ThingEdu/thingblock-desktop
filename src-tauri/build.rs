@@ -6,6 +6,7 @@ mod pair;
 const COMMANDS: &[&str] = &[
     "close_editor_for_sign_out",
     "confirm_dialog",
+    "devices_control",
     "devices_list",
     "devices_sign_in",
     "devices_state",
