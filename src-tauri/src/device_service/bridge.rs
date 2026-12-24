@@ -41,8 +41,8 @@ pub struct Device {
     /// programming window only: its devices may report a state without listing channels.
     #[serde(skip)]
     pub on: std::collections::BTreeMap<String, bool>,
-    /// 0 to 100, when the service reports one. For the programming window only.
-    #[serde(skip)]
+    /// 0 to 100, when the service reports one.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub brightness: Option<f64>,
 }
 

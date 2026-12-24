@@ -12,6 +12,7 @@
 //!   SIGTERM, 3 s, then SIGKILL; if the shell dies the service sees EOF on its stdin and stops by itself;
 //! - no raw stdin or stdout line is ever logged.
 
+pub mod admin;
 pub mod bridge;
 pub mod commands;
 pub mod editor;
@@ -66,6 +67,8 @@ pub struct Timing {
     pub location_wait: Duration,
     /// How long opening another location may take.
     pub switch_wait: Duration,
+    /// How long a rename, a move or a delete may take.
+    pub edit_wait: Duration,
 }
 
 impl Default for Timing {
@@ -81,6 +84,7 @@ impl Default for Timing {
             read_share: Duration::from_secs(1),
             location_wait: Duration::from_secs(2),
             switch_wait: Duration::from_secs(30),
+            edit_wait: admin::EDIT_WAIT,
         }
     }
 }
@@ -1198,6 +1202,50 @@ impl DeviceService {
             Err(_) => {
                 self.inner.pending.lock().unwrap().remove(&req);
                 Err(CallError::Timeout)
+            }
+        }
+    }
+
+    pub(crate) fn timing(&self) -> &Timing {
+        &self.inner.timing
+    }
+
+    /// [`Self::request`] for a command that changes something: `may_send` is asked with the stdin
+    /// already in hand, so nothing can happen between the answer and the write.
+    pub(crate) async fn request_if<F, Fut>(
+        &self,
+        may_send: F,
+        cmd: &str,
+        fields: Value,
+        timeout: Duration,
+    ) -> Result<Value, &'static str>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<(), &'static str>>,
+    {
+        if self.state().state != "ready" {
+            return Err("not_ready");
+        }
+        let req = self.inner.next_req.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut stdin = self.inner.stdin.lock().await;
+            let stdin = stdin.as_mut().ok_or("unavailable")?;
+            may_send().await?;
+            self.inner.pending.lock().unwrap().insert(req, tx);
+            let line = protocol::command_line(cmd, req, fields);
+            trace::sent(&line);
+            if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+                self.inner.pending.lock().unwrap().remove(&req);
+                return Err("unavailable");
+            }
+        }
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(reply)) => Ok(reply),
+            Ok(Err(_)) => Err("unavailable"),
+            Err(_) => {
+                self.inner.pending.lock().unwrap().remove(&req);
+                Err("no_answer")
             }
         }
     }

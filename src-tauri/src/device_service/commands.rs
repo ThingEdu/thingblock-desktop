@@ -303,7 +303,7 @@ pub async fn devices_control(
 /// The devices belong to the adult the service is signed in as: never a guest, a student or
 /// somebody else's leftover account. While a sign-in runs the marker already names the new person
 /// but the service may still hold the previous one, so nobody may use it then.
-fn allowed(
+pub(super) fn allowed(
     service: &DeviceService,
     shell: &crate::identity::PublicState,
 ) -> Result<(), &'static str> {

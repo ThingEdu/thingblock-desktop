@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::*;
+
+mod admin;
 use crate::device_service::editor::EditorDevices;
 
 /// The fake. Behaviour comes from `<data-dir>/mode` (written by the test, so tests do not share
@@ -199,6 +201,26 @@ for line in sys.stdin:
             with open(os.path.join(data_dir, "place"), "w") as f:
                 f.write(c.get("id"))
             out({"event": "reply", "cmd": cmd, "req": req, "ok": True, "current": named(c.get("id"))})
+    elif cmd in ("rooms", "rename_device", "set_device_room", "rename_channel", "delete_device"):
+        with open(os.path.join(data_dir, "admin.log"), "a") as f:
+            f.write(json.dumps({k: v for k, v in c.items() if k != "req"}) + "\n")
+        fault = rd("admin_error", "")
+        here = HOME.get(place(), []) if NEW else []
+        device = next((d for d in here if d["id"] == c.get("id")), None)
+        answer = {"event": "reply", "cmd": cmd, "req": req, "ok": not fault}
+        if fault:
+            answer["error"] = fault
+        elif cmd == "rooms":
+            answer["rooms"] = [{"id": "r1", "name": "Ban lap rap"}, {"id": "r2", "name": "Goc robot"}]
+        elif cmd == "rename_device":
+            device["name"] = c["name"]
+        elif cmd == "set_device_room":
+            device["room"] = {"r1": "Ban lap rap", "r2": "Goc robot"}[c["room"]]
+        elif cmd == "rename_channel":
+            next(e for e in device["channels"] if e["element"] == c["element"])["label"] = c["name"]
+        elif cmd == "delete_device":
+            here.remove(device)
+        out(answer)
     elif cmd == "list_paired":
         out({"event": "reply", "cmd": cmd, "req": req, "ok": True,
              "paired": [{"app": "ThingEdu Desktop", "id": "abcdef%06d" % state["n"], "created": 1}] if state["tokens"] else []})
@@ -251,6 +273,7 @@ fn fast() -> Timing {
         read_share: Duration::ZERO,
         location_wait: Duration::from_secs(2),
         switch_wait: Duration::from_secs(10),
+        edit_wait: Duration::from_secs(10),
     }
 }
 
