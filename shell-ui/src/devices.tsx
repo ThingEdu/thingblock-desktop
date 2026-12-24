@@ -170,9 +170,12 @@ function NoDevices({
 
 export const roomOf = (device: DeviceRow) => device.room?.trim() || null;
 
+/** The SDK says offline, or the device did not answer when asked. Unknown is neither. */
+export const isOffline = (device: DeviceRow) => device.online === false || device.reachable === false;
+
 /** What is counted: only what is confirmed. An offline device is neither on nor off. */
 export function powerOf(device: DeviceRow): Power {
-  if (device.online === false) return 'unknown';
+  if (isOffline(device)) return 'unknown';
   const channels = device.channels ?? [];
   if (!channels.some((c) => c.confirmed === false)) return device.power;
   return channels.some((c) => c.power === 'on' && c.confirmed !== false) ? 'on' : 'unknown';
@@ -327,7 +330,7 @@ function DeviceCard({
   const switchable = device.kind !== 'gateway' && (device.capabilities ?? []).includes('power');
   const many = switchable && channels.length >= 2;
   // Only what the service says: unknown is not offline.
-  const offline = device.online === false;
+  const offline = isOffline(device);
   const asking = device.pending === true && device.reported === false;
   const only = channels.length === 1 ? channels[0].element : null;
   const onlySend = sends[sendKey(device.id, only)];

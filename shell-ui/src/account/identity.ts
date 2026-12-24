@@ -64,6 +64,8 @@ export interface DeviceRow {
   brightness?: number;
   /** `false` only when the service says so; `null` when it does not know. */
   online?: boolean | null;
+  /** `false`: asked several times and heard nothing. */
+  reachable?: boolean | null;
   /** `false`: the device has not said its state since the location was opened. */
   reported?: boolean | null;
   /** The service is asking it. */
@@ -162,6 +164,8 @@ export const identity = {
     invoke<void>('identity_complete_password_change', { newPassword }),
   logout: () => invoke<void>('identity_logout'),
   cancel: () => invoke<void>('identity_cancel'),
+  /** Do not wait for the kept session any longer. */
+  restoreSkip: () => invoke<void>('identity_restore_skip'),
   devicesProgram: (id: string) => invoke<void>('devices_program', { id, element: null }),
   devicesSignIn: (password: string, email?: string) =>
     invoke<void>('devices_sign_in', { password, email: email ?? null }),

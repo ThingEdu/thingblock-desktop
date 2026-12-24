@@ -2421,3 +2421,8 @@ button.te-setting {
   border-radius: 6px;
   font-style: normal;
 }
+
+.te-restoring .te-note {
+  max-width: 340px;
+  margin-bottom: 12px;
+}

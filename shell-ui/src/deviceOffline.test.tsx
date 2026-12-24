@@ -65,3 +65,22 @@ it('a value remembered for an offline device is neither shown on its switch nor 
   await userEvent.click(screen.getByRole('button', { name: 'Trang chủ' }));
   expect(screen.getByRole('button', { name: /2 thiết bị · 1 đang bật/ })).toBeInTheDocument();
 });
+
+// The service asked three times and heard nothing (e.g. a lamp that is not powered).
+it('a device that cannot be reached is offline, and is not counted', async () => {
+  const silent = { ...lamp, online: null, reachable: false, reported: false, pending: false, power: 'unknown' };
+  await openDevices([silent, gang]);
+  const card = screen.getByRole('article', { name: 'Đèn AT20' });
+  expect(card).toHaveTextContent('Ngoại tuyến');
+  expect(card).not.toHaveTextContent(/Đang lấy|Chưa rõ/);
+  expect(within(card).getByRole('switch')).toBeDisabled();
+  const shown = await openPanel('Đèn AT20');
+  expect(shown).toHaveTextContent('Thiết bị đang ngoại tuyến');
+});
+
+it('not yet heard from is "Chưa rõ", not offline', async () => {
+  await openDevices([{ ...lamp, reachable: null, reported: false, pending: false, power: 'unknown' }, gang]);
+  const card = screen.getByRole('article', { name: 'Đèn AT20' });
+  expect(card).toHaveTextContent('Chưa rõ trạng thái');
+  expect(card).not.toHaveTextContent('Ngoại tuyến');
+});

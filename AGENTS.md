@@ -307,6 +307,9 @@ text at 200%): it must not cover a control.
   gone), forgotten at sign-out or the next sign-in, and left out of the `Debug` form.
 - `identity_*` commands are granted to the `home` window only (`capabilities/home.json`); the editor
   window cannot call them. Do not add them to `editor.json`.
+- While the kept session is read the screen waits; after a few seconds it says that macOS may be
+  asking for the Keychain password and offers "Đăng nhập lại" (`identity_restore_skip`). Nothing is
+  removed; a sign-in made then is kept for this run only if the store still does not answer.
 - A refresh whose answer may have been lost is sent again with the SAME token at 2, 8, 30, 75 s after
   the first send (`identity/refresh.rs`), never at or after first send + window - 5 s; then the session
   is dropped (`refresh_uncertain`). Only a 503 with the service's `UNAVAILABLE` envelope counts as

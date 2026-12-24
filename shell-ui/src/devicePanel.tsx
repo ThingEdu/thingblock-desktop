@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import type { DeviceRow } from './account/identity';
 import type { Ask } from './deviceEdit';
-import { KINDS, OTHER, PowerSwitch, roomOf, Status } from './devices';
+import { isOffline, KINDS, OTHER, PowerSwitch, roomOf, Status } from './devices';
 import { t, useLang } from './i18n';
 import { Icon, IconBox } from './ui';
 import { sendKey, type ClassDevices } from './useClassDevices';
@@ -76,7 +76,7 @@ export function DevicePanel({
   const switchable = !isHub && (device.capabilities ?? []).includes('power');
   const many = switchable && channels.length >= 2;
   const only = channels.length === 1 ? channels[0].element : null;
-  const offline = device.online === false;
+  const offline = isOffline(device);
   const onlySend = devices.sends[sendKey(device.id, only)];
   const level = devices.levels[device.id];
   const elements = many ? channels.map((c) => c.element) : [only];

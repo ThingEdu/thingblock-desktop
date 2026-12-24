@@ -46,6 +46,8 @@ pub struct Device {
     pub reported: Option<bool>,
     /// The service is asking it right now.
     pub pending: Option<bool>,
+    /// `Some(false)`: asked several times and heard nothing.
+    pub reachable: Option<bool>,
     /// Power per channel as the service reports it, keyed by element number. For the
     /// programming window only: its devices may report a state without listing channels.
     #[serde(skip)]
@@ -209,6 +211,10 @@ pub fn join(devices: &Value, states: &Value) -> Vec<Device> {
                 online: d.get("online").and_then(Value::as_bool),
                 reported,
                 pending,
+                reachable: states
+                    .pointer(&format!("/states/{id}/reachable"))
+                    .and_then(Value::as_bool)
+                    .or_else(|| d.get("reachable").and_then(Value::as_bool)),
                 name: d
                     .get("name")
                     .and_then(Value::as_str)
@@ -381,6 +387,20 @@ mod tests {
         let list = join(&devices, &states);
         let confirmed: Vec<_> = list[0].channels.iter().map(|c| c.confirmed).collect();
         assert_eq!(confirmed, [Some(false), Some(true), None]);
+    }
+
+    #[test]
+    fn reachable_is_read_from_the_states_or_the_devices() {
+        let devices = json!({"devices": [
+            {"id": "a", "reachable": false}, {"id": "b", "reachable": true},
+            {"id": "c", "reachable": true}, {"id": "d"}
+        ]});
+        let states = json!({"states": {"c": {"reachable": false}}});
+        let reachable: Vec<_> = join(&devices, &states)
+            .iter()
+            .map(|d| d.reachable)
+            .collect();
+        assert_eq!(reachable, [Some(false), Some(true), Some(false), None]);
     }
 
     #[test]

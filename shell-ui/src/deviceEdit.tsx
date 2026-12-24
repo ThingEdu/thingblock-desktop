@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { identity, type DeviceRow, type Room } from './account/identity';
-import { roomOf } from './devices';
+import { isOffline, roomOf } from './devices';
 import { t, useLang, type Key } from './i18n';
 import { Dialog, TextField, type DialogAction } from './ui';
 import type { ClassDevices } from './useClassDevices';
@@ -241,9 +241,9 @@ function DeleteBox(props: BoxProps & DeleteProps) {
         <>
           <p className="te-note">{t('devices.delete.leaves')}</p>
           <p className="te-note">{t('devices.delete.lesson')}</p>
-          {(device.online === false || unanswered) && (
+          {(isOffline(device) || unanswered) && (
             <div className="te-panel-warn">
-              <b>{t(device.online === false ? 'devices.offline.title' : 'devices.silent')}</b>
+              <b>{t(isOffline(device) ? 'devices.offline.title' : 'devices.silent')}</b>
               <span>{t('devices.delete.reset')}</span>
             </div>
           )}
