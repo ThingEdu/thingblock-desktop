@@ -11,16 +11,16 @@
     "commit": "052ac35518dbedfee55b59417aac482eb8aa4e28"
   },
   "deviceService": {
-    "source": "ThingEdges device service T-446 (read-back confirmation, states asked at opening, online), macOS arm64 (ThingEdges-Desktop, local branch steam/t-446-locations-and-kinds)",
-    "sourceCommit": "88fec52",
-    "filesSha256": "c2bd65fada515b63409977efb8dfc8bf57f7ea621665ed8ac14a29480551a631",
+    "source": "ThingEdges device service T-446 (device reports always shown, refresh, confirm policy), macOS arm64 (ThingEdges-Desktop, local branch steam/t-446-locations-and-kinds)",
+    "sourceCommit": "7750b52",
+    "filesSha256": "217a229b7ce0b0569ebb9e829ec3342ff030efaf3ecc37b08b6bc7aa8a52bb6f",
     "profiles": {
       "test": {
-        "zipSha256": "da2ed60c54217c39665cd65cabb8fa60666e6cf5b95a228d672700274d6789fe",
+        "zipSha256": "f9d44d21021895b3c185ae25955e93f95677c515f689889a2473e8482be3709c",
         "pair": "test"
       },
       "release": {
-        "zipSha256": "bbd5bf79d4e54e71c141ffe48de44a6defc44ebd1a26476fbf1f6a366fc2f48b",
+        "zipSha256": "3d4f748a048930d4bfc74244fa30fcf5e97b9e8799ec8855a8a6be9d85f1b041",
         "pair": "release"
       }
     }
