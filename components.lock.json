@@ -11,16 +11,16 @@
     "commit": "052ac35518dbedfee55b59417aac482eb8aa4e28"
   },
   "deviceService": {
-    "source": "ThingEdges device service T-446 (edit, delete, Mesh pairing, keys file, reachable), macOS arm64 (ThingEdges-Desktop, local branch steam/t-446-locations-and-kinds)",
-    "sourceCommit": "c864232",
-    "filesSha256": "4c23cf0b736aa9ad2b3bc31f37fbe6c7fb67cbb2b2f0c3b10a30a499502f7474",
+    "source": "ThingEdges device service T-446 (rename sends only what changes, replaced commands, pairing, keys file), macOS arm64 (ThingEdges-Desktop, local branch steam/t-446-locations-and-kinds)",
+    "sourceCommit": "c564ebb",
+    "filesSha256": "1e1e961aae41e5b1cc8e4b22a5b232649a3c82aa847bf0e5c5659ece75672613",
     "profiles": {
       "test": {
-        "zipSha256": "2070411ed39a687cc86587ba1c8bc0a547ac8deede6cf266ceefdb366bfda367",
+        "zipSha256": "fc276a135ba82f5c4e84aa6fb32b148c6659fde023fdb9a2362710101dcc4577",
         "pair": "test"
       },
       "release": {
-        "zipSha256": "c7862b0ef2927476f96c05ccc72e307dc5cab4b62ad202290e9873367ae9f84d",
+        "zipSha256": "97caa998e399f54616ed44631dd96f625b6ef5c0f685732a8509732024097cb8",
         "pair": "release"
       }
     }
