@@ -2393,3 +2393,9 @@ button.te-setting {
 .te-dev-new {
   box-shadow: 0 0 0 2px var(--te-brand);
 }
+
+.te-dev-why {
+  margin: 8px 0 0;
+  color: var(--te-muted);
+  font-size: var(--te-fs-caption);
+}

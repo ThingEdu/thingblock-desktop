@@ -60,6 +60,8 @@ export interface DeviceRow {
   capabilities?: string[];
   /** 0 to 100, when the service reports one. */
   brightness?: number;
+  /** `false` only when the service says so; `null` when it does not know. */
+  online?: boolean | null;
 }
 
 export interface DevicesList {

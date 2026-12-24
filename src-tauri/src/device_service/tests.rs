@@ -2640,7 +2640,7 @@ mod editor_window {
         );
         assert_eq!(
             value["devices"][1]["channels"],
-            json!([{"element": 1, "label": ""}, {"element": 2, "label": ""}])
+            json!([{"element": 1, "label": "Nút 1"}, {"element": 2, "label": "Nút 2"}])
         );
         assert_eq!(value["states"]["l1"], json!({"on": {"1": true}}));
         let text = value.to_string();
@@ -2774,8 +2774,11 @@ mod editor_window {
     #[tokio::test]
     async fn after_no_answer_nothing_is_sent_until_the_person_retries() {
         let w = window("control_504").await;
-        let epoch = w.snapshot().await.epoch;
+        let before = w.snapshot().await;
+        let epoch = before.epoch;
         assert_eq!(w.toggle(epoch).await, Err("no_answer"));
+        // The blocks are not told the device is what they asked for.
+        assert_eq!(w.snapshot().await.states, before.states);
         assert_eq!(w.toggle(epoch).await, Err("no_answer"));
         assert_eq!(posts(&w.f.config).len(), 1);
         assert_eq!(

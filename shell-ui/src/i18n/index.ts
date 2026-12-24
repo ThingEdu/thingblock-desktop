@@ -338,6 +338,9 @@ const vi = {
   'devices.silent': 'Thiết bị không phản hồi',
   'devices.gone': 'Thiết bị không còn ở địa điểm này.',
   'devices.location.moved': 'Đã chuyển sang {name}.',
+  'devices.state.offline': 'Ngoại tuyến',
+  'devices.offline.title': 'Thiết bị đang ngoại tuyến',
+  'devices.offline.hint': 'Kiểm tra nguồn điện của thiết bị.',
 } as const;
 
 export type Key = keyof typeof vi;
@@ -677,6 +680,9 @@ const en: Record<Key, string> = {
   'devices.silent': 'The device is not responding',
   'devices.gone': 'The device is no longer at this location.',
   'devices.location.moved': 'Moved to {name}.',
+  'devices.state.offline': 'Offline',
+  'devices.offline.title': 'The device is offline',
+  'devices.offline.hint': 'Check the device’s power.',
 };
 
 export const TABLES: Record<Lang, Record<Key, string>> = { vi, en };

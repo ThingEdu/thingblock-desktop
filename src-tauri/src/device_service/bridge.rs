@@ -37,6 +37,8 @@ pub struct Device {
     pub channels: Vec<Channel>,
     /// The service's words (`power`, `sensor`, ...): only `power` gets a switch.
     pub capabilities: Vec<String>,
+    /// As the service says it; `None` when it does not know.
+    pub online: Option<bool>,
     /// Power per channel as the service reports it, keyed by element number. For the
     /// programming window only: its devices may report a state without listing channels.
     #[serde(skip)]
@@ -122,15 +124,22 @@ pub fn place_of(body: &Value) -> Place {
     }
 }
 
-/// The channels of one `/v1/devices` entry, each with its own state from `on`
-/// (`{"<element>": bool}`).
+/// The channels of one `/v1/devices` entry in element order, each with its own state from `on`
+/// (`{"<element>": bool}`). A switch's channel nobody named is "Nút n": the service's `index`,
+/// else its place in element order (element numbers are internal ones).
 fn channels(device: &Value, on: Option<&Value>) -> Vec<Channel> {
     let Some(list) = device.get("channels").and_then(Value::as_array) else {
         return Vec::new();
     };
-    list.iter()
-        .filter_map(|c| {
-            let element = c.get("element")?.as_i64()?;
+    let mut list: Vec<(i64, &Value)> = list
+        .iter()
+        .filter_map(|c| Some((c.get("element")?.as_i64()?, c)))
+        .collect();
+    list.sort_by_key(|(element, _)| *element);
+    let many = list.len() > 1;
+    (1..)
+        .zip(list)
+        .map(|(place, (element, c))| {
             let power = match on
                 .and_then(|on| on.get(element.to_string()))
                 .and_then(Value::as_bool)
@@ -139,15 +148,19 @@ fn channels(device: &Value, on: Option<&Value>) -> Vec<Channel> {
                 Some(false) => "off",
                 None => "unknown",
             };
-            Some(Channel {
+            let label = c.get("label").and_then(Value::as_str).unwrap_or("");
+            let unnamed = label.is_empty() || label == format!("Kênh {element}");
+            let label = if many && unnamed {
+                let index = c.get("index").and_then(Value::as_i64).unwrap_or(place);
+                format!("Nút {index}")
+            } else {
+                label.to_string()
+            };
+            Channel {
                 element,
-                label: c
-                    .get("label")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
+                label,
                 power,
-            })
+            }
         })
         .collect()
 }
@@ -174,6 +187,7 @@ pub fn join(devices: &Value, states: &Value) -> Vec<Device> {
                 _ => "unknown",
             };
             Some(Device {
+                online: d.get("online").and_then(Value::as_bool),
                 name: d
                     .get("name")
                     .and_then(Value::as_str)
@@ -246,6 +260,58 @@ mod tests {
     }
 
     #[test]
+    fn online_is_only_what_the_service_says() {
+        let devices = json!({"devices": [
+            {"id": "a", "online": true}, {"id": "b", "online": false},
+            {"id": "c", "online": null}, {"id": "d"}
+        ]});
+        let online: Vec<_> = join(&devices, &json!({}))
+            .iter()
+            .map(|d| d.online)
+            .collect();
+        assert_eq!(online, [Some(true), Some(false), None, None]);
+    }
+
+    /// The service names an unnamed channel after its internal element number ("Kênh 24"); the
+    /// person knows the buttons as 1 to 4.
+    #[test]
+    fn unnamed_channels_of_a_switch_are_numbered_in_element_order() {
+        let named = |channels: Value| {
+            let list = join(
+                &json!({"devices": [{"id": "s", "channels": channels}]}),
+                &json!({}),
+            );
+            list[0]
+                .channels
+                .iter()
+                .map(|c| (c.element, c.label.clone()))
+                .collect::<Vec<_>>()
+        };
+        let pairs = |list: &[(i64, &str)]| {
+            list.iter()
+                .map(|(e, l)| (*e, l.to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            named(json!([
+                {"element": 26, "label": "Kênh 26"}, {"element": 24, "label": "Kênh 24"},
+                {"element": 25, "label": "Quạt"}, {"element": 27, "label": null}
+            ])),
+            pairs(&[(24, "Nút 1"), (25, "Quạt"), (26, "Nút 3"), (27, "Nút 4")])
+        );
+        // A newer service counts them itself.
+        assert_eq!(
+            named(json!([{"element": 24, "index": 2, "label": null}, {"element": 25, "index": 1}])),
+            pairs(&[(24, "Nút 2"), (25, "Nút 1")])
+        );
+        // One channel is the device itself: nothing to number.
+        assert_eq!(
+            named(json!([{"element": 3, "label": "Đèn AT20"}])),
+            pairs(&[(3, "Đèn AT20")])
+        );
+    }
+
+    #[test]
     fn locations_are_read_from_either_service() {
         let new = place_of(&json!({
             "location": "Test", "current_location": {"id": "h1", "name": "Test"},
@@ -291,7 +357,11 @@ mod tests {
             .collect();
         assert_eq!(
             channels,
-            [(1, "Board", "on"), (2, "Fan", "off"), (3, "", "unknown")]
+            [
+                (1, "Board", "on"),
+                (2, "Fan", "off"),
+                (3, "Nút 3", "unknown")
+            ]
         );
         assert_eq!(list[0].capabilities, ["power"]);
         assert!(list[1].channels.is_empty() && list[1].capabilities.is_empty());

@@ -176,7 +176,25 @@ export function roomsOf(rows: DeviceRow[]): string[] {
 }
 
 /** A status line under a name: how the last press went, else what the service says. */
-export function Status({ power, send, onRetry }: { power: Power; send?: Send; onRetry: (on: boolean) => void }) {
+export function Status({
+  power,
+  send,
+  offline,
+  onRetry,
+}: {
+  power: Power;
+  send?: Send;
+  offline?: boolean;
+  onRetry: (on: boolean) => void;
+}) {
+  if (offline) {
+    return (
+      <span className="te-dev-status te-dev-status-bad">
+        <i className="te-dot te-dot-bad" aria-hidden="true" />
+        {t('devices.state.offline')}
+      </span>
+    );
+  }
   if (send?.status === 'sending') {
     return (
       <span className="te-dev-status" role="status">
@@ -208,16 +226,22 @@ export function PowerSwitch({
   label,
   power,
   send,
+  offline,
   onPress,
 }: {
   label: string;
   power: Power;
   send?: Send;
+  offline: boolean;
   onPress: (on: boolean) => void;
 }) {
   const sending = send?.status === 'sending';
-  const checked = sending ? send.on : power === 'on';
-  return <Switch label={label} checked={checked} disabled={sending} onToggle={() => onPress(!checked)} />;
+  // Not confirmed: back to where it was, whatever the list says.
+  const shown = send?.status === 'failed' ? (send.before ?? power) : power;
+  const checked = sending ? send.on : shown === 'on';
+  return (
+    <Switch label={label} checked={checked} disabled={sending || offline} onToggle={() => onPress(!checked)} />
+  );
 }
 
 /** Open ThingBlock with this device already chosen in its blocks. */
@@ -264,6 +288,8 @@ function DeviceCard({
   // central controller is never switched from here.
   const switchable = device.kind !== 'gateway' && (device.capabilities ?? []).includes('power');
   const many = switchable && channels.length >= 2;
+  // Only what the service says: unknown is not offline.
+  const offline = device.online === false;
   const only = channels.length === 1 ? channels[0].element : null;
   const onlySend = sends[sendKey(device.id, only)];
   const press = (element: number | null) => (on: boolean) => void onSend(device.id, element, on);
@@ -283,10 +309,18 @@ function DeviceCard({
           >
             <b title={device.name}>{device.name}</b>
           </button>
-          {switchable && !many && <Status power={device.power} send={onlySend} onRetry={press(only)} />}
+          {(offline || (switchable && !many)) && (
+            <Status power={device.power} send={onlySend} offline={offline} onRetry={press(only)} />
+          )}
         </span>
         {switchable && !many && (
-          <PowerSwitch label={device.name} power={device.power} send={onlySend} onPress={press(only)} />
+          <PowerSwitch
+            label={device.name}
+            power={device.power}
+            send={onlySend}
+            offline={offline}
+            onPress={press(only)}
+          />
         )}
         <Menu<Act>
           icon="more"
@@ -322,12 +356,13 @@ function DeviceCard({
               <li key={channel.element}>
                 <span className="te-dev-name">
                   <span>{label}</span>
-                  <Status power={channel.power} send={send} onRetry={press(channel.element)} />
+                  {!offline && <Status power={channel.power} send={send} onRetry={press(channel.element)} />}
                 </span>
                 <PowerSwitch
                   label={`${device.name} · ${label}`}
                   power={channel.power}
                   send={send}
+                  offline={offline}
                   onPress={press(channel.element)}
                 />
               </li>
@@ -335,6 +370,7 @@ function DeviceCard({
           })}
         </ul>
       )}
+      {offline && switchable && <p className="te-dev-why">{t('devices.offline.hint')}</p>}
       <footer className="te-dev-foot">
         <span>
           {roomOf(device) ?? t('devices.room.none')}
