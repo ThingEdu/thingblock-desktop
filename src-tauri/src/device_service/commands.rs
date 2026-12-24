@@ -35,6 +35,12 @@ impl Notify for TauriNotify {
         }
         reconcile(&self.0);
     }
+
+    fn pair(&self, event: &super::pairing::PairEvent) {
+        if let Err(e) = self.0.emit_to(HOME, super::pairing::PAIR_EVENT, event) {
+            log::warn!("could not tell the home window about the new device: {e}");
+        }
+    }
 }
 
 pub struct DeviceState {
@@ -105,10 +111,14 @@ pub fn reconcile(app: &AppHandle) {
             return;
         };
         // Until start-up has looked for the kept session, "no session" may just mean "not yet".
-        if !identity.identity.is_restored() {
+        let shell = identity.identity.state().await;
+        // Until the kept session was looked for, "no session" may just mean "not yet"; a session
+        // there is (a sign-in made without waiting) is judged at once.
+        if !identity.identity.is_restored() && shell.sub.is_none() {
             return;
         }
-        let shell = identity.identity.state().await;
+        // Whoever started adding a device is no longer at the computer: it ends.
+        devices.service.cancel_pairing_unless(&shell).await;
         let shell_sub = matches!(shell.state, Phase::SignedIn | Phase::Offline)
             .then(|| shell.sub.clone())
             .flatten();
@@ -183,6 +193,8 @@ pub fn install(app: &AppHandle, data_dir: &Path, api_base: Option<&str>) {
     });
     let app = app.clone();
     let data_dir = data_dir.to_path_buf();
+    // What a killed run left, also when this run starts no service.
+    super::remove_keys_file(&data_dir.join("device-service"));
     let api_base = api_base.map(str::to_string);
     tauri::async_runtime::spawn(async move {
         let prepared = prepare(&app, &data_dir, api_base.as_deref());
@@ -302,7 +314,7 @@ pub async fn devices_control(
 /// The devices belong to the adult the service is signed in as: never a guest, a student or
 /// somebody else's leftover account. While a sign-in runs the marker already names the new person
 /// but the service may still hold the previous one, so nobody may use it then.
-fn allowed(
+pub(super) fn allowed(
     service: &DeviceService,
     shell: &crate::identity::PublicState,
 ) -> Result<(), &'static str> {
@@ -403,6 +415,8 @@ where
     if id.is_empty() || id.len() > 128 {
         return Err("not_found");
     }
+    // A device being added goes to the location that is open: it ends first.
+    service.cancel_pairing().await;
     let result = service
         .set_location(id, || {
             let shell = current();

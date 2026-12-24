@@ -8,6 +8,8 @@ export interface Capabilities {
   /** The build knows both addresses of its server pair. */
   notebook: boolean;
   pair?: 'test' | 'release' | 'local' | null;
+  /** Devices and channels can be renamed. */
+  deviceRename?: boolean;
 }
 
 export type TileId = 'thingblock' | 'notebook' | 'remote' | 'devices';

@@ -1,9 +1,9 @@
 {
   "comment": "Pinned components that are not built from this repo. Scripts refuse anything that does not match; never 'latest'.",
   "editor": {
-    "source": "https://github.com/ThingEdu/thingblock-editor, branch integration/thingedu-desktop-trial-2 (draft PR 80: PR 77 + 78 + 79 with the F74/F75/F77 fixes, plus 73 and 74; none merged yet)",
+    "source": "https://github.com/ThingEdu/thingblock-editor, branch fix/f109-upload-stale-code (draft PR 81: one commit on the trial branch integration/thingedu-desktop-trial-2; none merged yet)",
     "sibling": "thingblock-editor",
-    "commit": "6fd64eee778a896d72629a81c55408441f7f6b89"
+    "commit": "2ed702acd747a903a36d0cd601486522c0e57b74"
   },
   "link": {
     "source": "https://github.com/ThingEdu/thingblock-link, branch feat/t-325c-quit-clean (Bluetooth/macOS fixes not yet on develop)",
@@ -11,16 +11,16 @@
     "commit": "052ac35518dbedfee55b59417aac482eb8aa4e28"
   },
   "deviceService": {
-    "source": "ThingEdges device service T-446 (device reports always shown, refresh, confirm policy), macOS arm64 (ThingEdges-Desktop, local branch steam/t-446-locations-and-kinds)",
-    "sourceCommit": "7750b52",
-    "filesSha256": "217a229b7ce0b0569ebb9e829ec3342ff030efaf3ecc37b08b6bc7aa8a52bb6f",
+    "source": "ThingEdges device service T-446 (channel rename reports what else changed, record read retried), macOS arm64 (ThingEdges-Desktop, local branch steam/t-446-locations-and-kinds)",
+    "sourceCommit": "c8c89dd",
+    "filesSha256": "1d57bde6eef0f6dabf65f6066c68683f2ee4338c545ee07c5c2c8d5460d96426",
     "profiles": {
       "test": {
-        "zipSha256": "f9d44d21021895b3c185ae25955e93f95677c515f689889a2473e8482be3709c",
+        "zipSha256": "49a02d13662e2e2813de2c77f309c54d48746cfc50dca8f4ae7d1f6bf07814dd",
         "pair": "test"
       },
       "release": {
-        "zipSha256": "3d4f748a048930d4bfc74244fa30fcf5e97b9e8799ec8855a8a6be9d85f1b041",
+        "zipSha256": "19b4eccbd3c43146780cee40a899317a4bd2d8be66caa82c1de11e18e08635a6",
         "pair": "release"
       }
     }

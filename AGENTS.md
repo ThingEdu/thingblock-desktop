@@ -170,7 +170,9 @@ anything. Tests use `src/test/fakeLink.ts`; they never touch Bluetooth.
 
 `src-tauri/src/device_service/`: the shell starts the ThingEdges service with `--control stdio`, reads
 `ready.profile` (test build: `test`, release build: `release`; anything else stops it), passes the
-Rogo keys only in the child's environment (never on the command line, never logged or traced; source order:
+Rogo keys only in `local.properties` (mode 0600) in the child's working directory, its private data
+dir, deleted at `ready`, when a start fails, and at the next launch (never in its environment, which a
+process listing shows, never on the command line, never logged or traced; source order:
 the shell's environment, then a valid user file, then the bundled defaults, see "Keys" below), hands the typed password over once after an
 adult sign-in, asks for `local_token` (replace:true) after every service sign-in, reads
 `/v1/devices` + `/v1/states` + `/v1/info` (location name) with it and switches power with
@@ -248,11 +250,34 @@ the choice and answers with `home_language`; the menu words and marks follow tha
 Every screen of the home window is built from `shell-ui/src/ui/` (tokens, components, icons);
 `styles.css` only sizes the page. All texts are in `shell-ui/src/i18n` in both languages. The
 sign-in steps change the card beside the tiles; Devices and Account replace the window body and
-have `‹` (Esc). The Devices screen switches power only (no brightness, colour or pairing), reads the
-list again after a command and every 5 s while it or the home page is on screen, and shows nothing the service does not say
-(no online/offline, no hub). Automated tests never send a command to a real device: the fake service
+have `‹` (Esc). The Devices screen switches power and brightness (no colour), renames devices and
+channels, moves a device to a group, deletes it and adds a Bluetooth Mesh device (see "Changing
+devices"), reads the list again after a command and every 5 s while it or the home page is on screen,
+and shows nothing the service does not say (no online/offline). Automated tests never send a command to a real device: the fake service
 in `device_service/tests.rs`, or the package in `--demo`. Smallest window 900x600: no horizontal
 scroll, only Devices scrolls vertically.
+
+## Changing devices (`device_service/admin.rs`, `pairing.rs`)
+
+- The service only knows that a Rogo account is signed in; who is at the computer is the shell's
+  question. Every command that changes something goes through `DeviceService::request_if`, whose
+  check runs with the service's stdin already in hand: adult, same account as when the button was
+  pressed. A new command of this kind must use it, be granted to `home` only, and get the tests of
+  `device_service/tests/` (wrong account, account changing between press and send).
+- Renaming has one switch (`admin::RENAME_AVAILABLE`); the screens learn it from
+  `shell_capabilities.deviceRename`. Turn it off if a service would send more than the changed label
+  (F107). Never rename on a real account without comparing the server record before and after.
+- A `409` of `control` is a command replaced by a newer one: dropped, never shown. A `200` with
+  `confirmed:false` is not success: "Chưa xác nhận" on the screen, `no_answer` to the blocks.
+- Delete needs `confirm` from the screen and again in the line; the controller is refused. So does
+  `pair_select`, because the service writes the device to the controller as soon as it has
+  identified it.
+- A device being added is cancelled on: closing the box, a reload of the home page, sign-out,
+  another account, another location, quit. A new way out must cancel too.
+- `no_answer` means the outcome is unknown: read the list again and claim nothing.
+- The pinned package in demo mode runs the same lines: `cargo test real_package_demo -- --ignored`
+  with `THINGEDU_DEVICE_SERVICE_DIR`. Never try these commands against a real account without the
+  owner asking.
 
 ### Confirmation policy
 
@@ -287,6 +312,9 @@ text at 200%): it must not cover a control.
   gone), forgotten at sign-out or the next sign-in, and left out of the `Debug` form.
 - `identity_*` commands are granted to the `home` window only (`capabilities/home.json`); the editor
   window cannot call them. Do not add them to `editor.json`.
+- While the kept session is read the screen waits; after a few seconds it says that macOS may be
+  asking for the Keychain password and offers "Đăng nhập lại" (`identity_restore_skip`). Nothing is
+  removed; a sign-in made then is kept for this run only if the store still does not answer.
 - A refresh whose answer may have been lost is sent again with the SAME token at 2, 8, 30, 75 s after
   the first send (`identity/refresh.rs`), never at or after first send + window - 5 s; then the session
   is dropped (`refresh_uncertain`). Only a 503 with the service's `UNAVAILABLE` envelope counts as

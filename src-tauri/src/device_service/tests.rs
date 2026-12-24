@@ -8,6 +8,10 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::*;
+use crate::device_service::pairing::PairEvent;
+
+mod admin;
+mod pairing;
 use crate::device_service::editor::EditorDevices;
 
 /// The fake. Behaviour comes from `<data-dir>/mode` (written by the test, so tests do not share
@@ -24,8 +28,11 @@ mode = rd("mode", "ok")
 profile = rd("profile", "test")
 with open(os.path.join(data_dir, "starts.log"), "a") as f:
     f.write("start\n")
+keys_file = "local.properties"
 with open(os.path.join(data_dir, "seen.json"), "w") as f:
-    json.dump({"argv": args, "pid": os.getpid(),
+    json.dump({"argv": args, "pid": os.getpid(), "cwd": os.getcwd(),
+               "keys": open(keys_file).read() if os.path.exists(keys_file) else None,
+               "keys_mode": oct(os.stat(keys_file).st_mode & 0o777) if os.path.exists(keys_file) else None,
                "env": {k: v for k, v in os.environ.items() if k.startswith("THINGEDGES_")}}, f)
 def out(o):
     sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
@@ -119,7 +126,7 @@ class H(http.server.BaseHTTPRequestHandler):
             state["tokens"] = set()
         if token not in state["tokens"]:
             return self.reply(401, {"error": "invalid token"})
-        refusals = {"control_404": 404, "control_422": 422, "control_429": 429, "control_502": 502, "control_504": 504}
+        refusals = {"control_409": 409, "control_404": 404, "control_422": 422, "control_429": 429, "control_502": 502, "control_504": 504}
         if mode in refusals:
             return self.reply(refusals[mode], {"error": "no"})
         if mode == "control_slow":
@@ -129,7 +136,7 @@ class H(http.server.BaseHTTPRequestHandler):
         for key in list(on):
             if body.get("action") in ("power", "toggle") and (body.get("element") is None or str(body["element"]) == key):
                 on[key] = body.get("on", not on[key])
-        self.reply(200, {"ok": True, "message": "sent"})
+        self.reply(200, {"ok": True, "message": "sent", "confirmed": mode != "control_unconfirmed"})
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 out({"event": "ready", "port": srv.server_address[1], "pid": os.getpid(), "api": 1, "mode": "demo", "profile": profile,
@@ -199,6 +206,60 @@ for line in sys.stdin:
             with open(os.path.join(data_dir, "place"), "w") as f:
                 f.write(c.get("id"))
             out({"event": "reply", "cmd": cmd, "req": req, "ok": True, "current": named(c.get("id"))})
+    elif cmd in ("rooms", "rename_device", "set_device_room", "rename_channel", "delete_device"):
+        with open(os.path.join(data_dir, "admin.log"), "a") as f:
+            f.write(json.dumps({k: v for k, v in c.items() if k != "req"}) + "\n")
+        fault = rd("admin_error", "")
+        here = HOME.get(place(), []) if NEW else []
+        device = next((d for d in here if d["id"] == c.get("id")), None)
+        answer = {"event": "reply", "cmd": cmd, "req": req, "ok": not fault}
+        if fault:
+            answer["error"] = fault
+        elif cmd == "rooms":
+            answer["rooms"] = [{"id": "r1", "name": "Ban lap rap"}, {"id": "r2", "name": "Goc robot"}]
+        elif cmd == "rename_device":
+            device["name"] = c["name"]
+        elif cmd == "set_device_room":
+            device["room"] = {"r1": "Ban lap rap", "r2": "Goc robot"}[c["room"]]
+        elif cmd == "rename_channel":
+            next(e for e in device["channels"] if e["element"] == c["element"])["label"] = c["name"]
+        elif cmd == "delete_device":
+            here.remove(device)
+        out(answer)
+    elif cmd.startswith("pair_") and cmd != "pair_request":
+        with open(os.path.join(data_dir, "pair.log"), "a") as f:
+            f.write(json.dumps({k: v for k, v in c.items() if k != "req"}) + "\n")
+        def step(name, **more):
+            out(dict({"event": "pair", "session": state["pair"], "step": name, "percent": 0, "may_have_changed": state.get("changed", False)}, **more))
+        def answer(ok=True, **more):
+            out(dict({"event": "reply", "cmd": cmd, "req": req, "ok": ok}, **more))
+        if cmd == "pair_start":
+            time.sleep(float(rd("pair_start_delay", "0")))
+        fault = rd("pair_error", "")
+        found = [{"id": "c1", "name": "AT20 moi", "product": "p", "rssi": -50, "suffix": "9F01"}]
+        if fault:
+            answer(False, error=fault)
+        elif cmd == "pair_hubs":
+            answer(hubs=[{"id": d["id"], "name": d["name"]} for d in HOME.get(place(), []) if d["kind"] == "gateway"])
+        elif cmd == "pair_start":
+            state["n_pair"] = state.get("n_pair", 0) + 1
+            state["pair"] = "p%d" % state["n_pair"]
+            state["changed"] = False
+            answer(session=state["pair"])
+            step("loading"); step("scanning", candidates=found); step("choose", candidates=found)
+        elif c.get("session") != state.get("pair"):
+            answer(False, error="no such session")
+        elif cmd == "pair_scan":
+            answer(); step("scanning", candidates=[]); step("choose", candidates=found)
+        elif cmd == "pair_select":
+            answer(); state["changed"] = True
+            step("identifying"); step("commissioning", percent=50); step("naming")
+        elif cmd == "pair_finish":
+            answer(); step("syncing")
+            HOME[place()].append({"id": "new1", "name": c["name"], "kind": "light", "room": None, "channels": [{"element": 1}], "capabilities": ["power"]})
+            step("done", device_id="new1"); state["pair"] = None
+        elif cmd == "pair_cancel":
+            answer(); step("cancelled"); state["pair"] = None
     elif cmd == "list_paired":
         out({"event": "reply", "cmd": cmd, "req": req, "ok": True,
              "paired": [{"app": "ThingEdu Desktop", "id": "abcdef%06d" % state["n"], "created": 1}] if state["tokens"] else []})
@@ -216,11 +277,15 @@ out({"event": "shutdown", "children_stopped": 0})
 "#;
 
 #[derive(Default)]
-struct Recorder(Mutex<Vec<PublicState>>);
+struct Recorder(Mutex<Vec<PublicState>>, Mutex<Vec<PairEvent>>);
 
 impl Notify for Recorder {
     fn changed(&self, state: &PublicState) {
         self.0.lock().unwrap().push(state.clone());
+    }
+
+    fn pair(&self, event: &PairEvent) {
+        self.1.lock().unwrap().push(event.clone());
     }
 }
 
@@ -251,6 +316,8 @@ fn fast() -> Timing {
         read_share: Duration::ZERO,
         location_wait: Duration::from_secs(2),
         switch_wait: Duration::from_secs(10),
+        edit_wait: Duration::from_secs(10),
+        pair_wait: Duration::from_secs(10),
     }
 }
 
@@ -369,15 +436,7 @@ fn the_command_line_never_carries_a_key_and_only_the_test_pair_passes_a_url() {
     for arg in &args {
         assert!(!arg.contains("VALUE"), "{arg}");
     }
-    let env: Vec<_> = f.config.env().into_iter().map(|(k, _)| k).collect();
-    assert_eq!(
-        env,
-        [
-            "THINGEDGES_APP_ID",
-            "THINGEDGES_APP_SECRET",
-            "THINGEDGES_PRODUCTION"
-        ]
-    );
+    assert!(f.config.properties().is_some());
     let release = fixture("ok", "release", "release");
     assert!(!release
         .config
@@ -386,11 +445,11 @@ fn the_command_line_never_carries_a_key_and_only_the_test_pair_passes_a_url() {
     let mut demo = fixture("ok", "test", "test").config;
     demo.demo = true;
     assert!(demo.args().contains(&"--demo".to_string()));
-    assert!(demo.env().is_empty(), "no keys in a demo run");
+    assert!(demo.properties().is_none(), "no keys in a demo run");
 }
 
 #[tokio::test]
-async fn a_service_with_the_expected_profile_becomes_ready_and_the_keys_reach_it_only_through_its_environment(
+async fn a_service_with_the_expected_profile_becomes_ready_and_the_keys_reach_it_only_through_a_private_file(
 ) {
     let f = fixture("ok", "test", "test");
     f.service.start(f.config.clone()).await.unwrap();
@@ -398,8 +457,30 @@ async fn a_service_with_the_expected_profile_becomes_ready_and_the_keys_reach_it
     assert!(f.service.state().tile_visible());
     assert!(f.service.port().is_some());
     let seen = seen(&f.config);
-    assert_eq!(seen["env"]["THINGEDGES_APP_ID"], "ID-VALUE-0001");
-    assert_eq!(seen["env"]["THINGEDGES_PRODUCTION"], "true");
+    // A process listing shows another process's environment: no key goes there.
+    for name in [
+        "THINGEDGES_APP_ID",
+        "THINGEDGES_APP_SECRET",
+        "THINGEDGES_PRODUCTION",
+    ] {
+        assert!(seen["env"].get(name).is_none(), "{name}");
+    }
+    assert_eq!(
+        seen["keys"],
+        "THINGEDGES_APP_ID=ID-VALUE-0001\nTHINGEDGES_APP_SECRET=SECRET-VALUE-0002\nTHINGEDGES_PRODUCTION=true\n"
+    );
+    assert_eq!(seen["keys_mode"], "0o600");
+    let listed = process_listing(seen["pid"].as_u64().unwrap());
+    assert!(
+        listed.contains("fake-service"),
+        "the listing is of the service"
+    );
+    assert!(
+        !listed.contains("VALUE-000"),
+        "a key is visible in the process list"
+    );
+    // Read once, before `ready`: gone with it.
+    assert!(!f.config.data_dir.join(KEYS_PROPERTIES).exists());
     let argv = seen["argv"].to_string();
     assert!(
         !argv.contains("VALUE"),
@@ -925,6 +1006,16 @@ async fn real_package_with_keys_reaches_ready_and_the_profile_matches() {
     let state = service.state();
     println!("state: {state:?}");
     assert_eq!(state.state, "ready", "{state:?}");
+    // The real package took the keys from the file, which is gone, and they are in no listing.
+    assert!(!data.path().join("ds").join(KEYS_PROPERTIES).exists());
+    let pid = seen_pid(&dir);
+    assert!(!pid.is_empty(), "the service's process is found");
+    let keys = Keys::load(&|n| std::env::var(n).ok(), keys_file.as_deref()).unwrap();
+    for pid in pid {
+        let listed = process_listing(pid);
+        assert!(!listed.contains(keys.app_id.as_str()), "app id listed");
+        assert!(!listed.contains(keys.app_secret.as_str()), "secret listed");
+    }
     assert_eq!(state.profile.as_deref(), Some(expected_profile()));
     assert!(!state.signed_in, "a fresh data dir has no account");
     service.stop().await;
@@ -1451,6 +1542,9 @@ async fn each_refusal_of_a_command_has_its_own_stable_code() {
         ("control_429", "busy"),
         ("control_502", "unavailable"),
         ("control_504", "no_answer"),
+        ("control_409", "replaced"),
+        // F113: taken by the box, not reported by the device.
+        ("control_unconfirmed", "unconfirmed"),
     ] {
         let f = signed_in_fixture(mode, fast()).await;
         assert_eq!(
@@ -1589,6 +1683,12 @@ async fn a_sign_in_that_starts_while_a_command_runs_hides_its_result() {
 
 /// The service takes up to 8 s for a command (ack, then reading the device back), plus its own
 /// SDK calls: the shell waits well past that.
+#[test]
+fn a_rename_is_waited_for_longer_than_the_service_takes() {
+    // F114: one rename may take the service 30 s, after whatever edit is ahead of it.
+    assert!(Timing::default().edit_wait >= Duration::from_secs(45));
+}
+
 #[test]
 fn a_command_is_waited_for_longer_than_the_service_takes() {
     assert!(Timing::default().control_wait >= Duration::from_secs(20));
@@ -2061,21 +2161,12 @@ fn keys_stay_out_of_debug_output_the_command_line_and_the_trace() {
     };
     assert!(!format!("{config:?}").contains("SHOWN-NEVER"));
     assert!(config.args().iter().all(|a| !a.contains("SHOWN-NEVER")));
-    let env: Vec<_> = config
-        .env()
-        .into_iter()
-        .map(|(k, v)| (k, v.to_string()))
-        .collect();
+    let written = config.properties().expect("keys");
     assert_eq!(
-        env.iter()
-            .filter(|(_, v)| v.contains("SHOWN-NEVER"))
-            .count(),
+        written.matches("SHOWN-NEVER").count(),
         2,
-        "only the child's environment carries them"
+        "both, in the file only"
     );
-    assert!(env
-        .iter()
-        .any(|(k, v)| *k == "THINGEDGES_PRODUCTION" && v == "true"));
 }
 
 fn script() -> Option<PathBuf> {
@@ -2752,9 +2843,13 @@ mod editor_window {
         for (mode, expected) in [
             ("control_422", Err("refused")),
             ("control_504", Err("no_answer")),
+            // F113: the program is not told it worked.
+            ("control_unconfirmed", Err("no_answer")),
             ("control_404", Err("not_found")),
             ("control_502", Err("unavailable")),
             ("control_429", Ok("dropped")),
+            // Replaced by a newer command for the same channel: not an error of the program.
+            ("control_409", Ok("dropped")),
         ] {
             let w = window(mode).await;
             let epoch = w.snapshot().await.epoch;
@@ -3026,4 +3121,65 @@ async fn real_package_demo_says_what_it_is_still_asking_and_asks_again() {
     );
     service.stop().await;
     assert!(leftover_java(&dir).is_empty(), "{:?}", leftover_java(&dir));
+}
+
+/// `ps eww`: the command line and the environment, as anyone listing processes sees them.
+fn process_listing(pid: u64) -> String {
+    let out = std::process::Command::new("ps")
+        .args(["eww", "-p", &pid.to_string()])
+        .output()
+        .expect("ps runs");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Every way a start can end without `ready` takes the keys file away.
+#[tokio::test]
+async fn the_keys_file_does_not_outlive_a_start_that_fails() {
+    for mode in ["noready", "exit11_always"] {
+        let f = fixture(mode, "test", "test");
+        f.service.start(f.config.clone()).await.unwrap();
+        until("the start to fail", || {
+            !matches!(f.service.state().state, "starting" | "absent")
+        })
+        .await;
+        f.service.stop().await;
+        assert!(!f.config.data_dir.join(KEYS_PROPERTIES).exists(), "{mode}");
+    }
+}
+
+/// The app was killed while the service was starting: the next launch removes what was left,
+/// also when this run has no service to start.
+#[test]
+fn a_keys_file_left_by_a_killed_run_is_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let left = dir.path().join(KEYS_PROPERTIES);
+    std::fs::write(&left, "THINGEDGES_APP_SECRET=x").unwrap();
+    remove_keys_file(dir.path());
+    assert!(!left.exists());
+    remove_keys_file(dir.path());
+    assert!(include_str!("commands.rs").contains("super::remove_keys_file(&data_dir.join("));
+}
+
+#[test]
+fn a_backslash_in_a_key_is_written_as_the_properties_format_wants_it() {
+    let keys = Keys {
+        app_id: Zeroizing::new("a\\b".into()),
+        app_secret: Zeroizing::new("c=d:e".into()),
+    };
+    assert_eq!(
+        keys.properties().as_str(),
+        "THINGEDGES_APP_ID=a\\\\b\nTHINGEDGES_APP_SECRET=c=d:e\nTHINGEDGES_PRODUCTION=true\n"
+    );
+}
+
+/// The processes started from this package.
+fn seen_pid(dir: &Path) -> Vec<u64> {
+    let out = std::process::Command::new("pgrep")
+        .args(["-f", &dir.display().to_string()])
+        .output()
+        .expect("pgrep runs");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.trim().parse().ok())
+        .collect()
 }

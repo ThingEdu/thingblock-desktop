@@ -84,7 +84,11 @@ describe('an account with two locations', () => {
     ]);
     expect(card).toHaveTextContent('Chưa xếp nhóm · Bộ điều khiển');
     expect(within(card).queryByRole('switch')).toBeNull();
-    expect(within(card).queryByRole('button')).toBeNull();
+    // Its name and its menu only.
+    expect(within(card).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Chi tiết Neo One-2',
+      'Tuỳ chọn Neo One-2',
+    ]);
     // Nothing says whether it is online, so the card does not.
     expect(card).not.toHaveTextContent(/Đã kết nối|Ngoại tuyến|Chưa rõ/);
   });
@@ -152,7 +156,7 @@ describe('an account with two locations', () => {
     await show('h-tt1');
     expect(await screen.findByText('Test có 3 thiết bị')).toBeInTheDocument();
     expect(screen.queryByText('Chưa có thiết bị')).toBeNull();
-    expect(screen.queryByText('Thêm bằng app ThingEdu trên điện thoại.')).toBeNull();
+    expect(within(screen.getByRole('main')).queryByRole('button', { name: 'Thêm thiết bị' })).toBeNull();
     await userEvent.click(main().getByRole('button', { name: 'Chuyển sang Test' }));
     expect(called('devices_set_location').map((c) => c.args)).toEqual([{ id: 'h-test' }]);
     expect(await screen.findByRole('article', { name: 'Neo One-2' })).toBeInTheDocument();

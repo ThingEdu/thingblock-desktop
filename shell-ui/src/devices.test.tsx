@@ -585,7 +585,7 @@ describe('class devices in the frame', () => {
     expect(atHome()).toBeInTheDocument();
   });
 
-  it('loading says so; empty says where to add devices, with no button', async () => {
+  it('loading says so; an empty location offers to add a device', async () => {
     const { unmount } = await listed(() => new Promise(() => undefined));
     expect(await screen.findByText('Đang tải thiết bị…')).toBeInTheDocument();
     expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
@@ -593,10 +593,13 @@ describe('class devices in the frame', () => {
     unmount();
     await listed(() => ({ devices: [], location: 'Phòng STEM' }));
     expect(await screen.findByText('Chưa có thiết bị')).toBeInTheDocument();
-    expect(screen.getByText('Thêm bằng app ThingEdu trên điện thoại.')).toBeInTheDocument();
+    expect(within(screen.getByRole('main')).getByRole('button', { name: 'Thêm thiết bị' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Làm mới' })).toBeNull();
-    // The only button is the location beside the title.
-    expect(inMain().getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Địa điểm: Phòng STEM']);
+    // The location beside the title, and the way to add one.
+    expect(inMain().getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual([
+      'Địa điểm: Phòng STEM',
+      'Thêm thiết bị',
+    ]);
   });
 
   it('a list that cannot be read is one line and "Thử lại"', async () => {

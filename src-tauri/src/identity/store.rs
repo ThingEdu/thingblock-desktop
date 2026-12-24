@@ -193,6 +193,8 @@ pub mod fake {
     pub struct FakeStore {
         items: Mutex<HashMap<String, String>>,
         pub fail: Mutex<bool>,
+        /// Every call waits while this is set: a Keychain box nobody has answered.
+        hold: (Mutex<bool>, std::sync::Condvar),
     }
 
     impl FakeStore {
@@ -202,7 +204,15 @@ pub mod fake {
         pub fn len(&self) -> usize {
             self.items.lock().unwrap().len()
         }
+        pub fn hold(&self, held: bool) {
+            *self.hold.0.lock().unwrap() = held;
+            self.hold.1.notify_all();
+        }
         fn check(&self) -> Result<(), StoreError> {
+            let mut held = self.hold.0.lock().unwrap();
+            while *held {
+                held = self.hold.1.wait(held).unwrap();
+            }
             if *self.fail.lock().unwrap() {
                 Err(StoreError("denied".into()))
             } else {

@@ -442,8 +442,11 @@ impl EditorDevices {
 
 fn sent_of(error: ControlError) -> Sent {
     match error {
-        ControlError::Busy | ControlError::NotAllowed("dropped") => Sent::Dropped,
-        ControlError::NoAnswer => Sent::NoAnswer,
+        ControlError::Busy | ControlError::Replaced | ControlError::NotAllowed("dropped") => {
+            Sent::Dropped
+        }
+        // To the program the same as no answer: it is not told that it worked.
+        ControlError::NoAnswer | ControlError::Unconfirmed => Sent::NoAnswer,
         ControlError::Refused => Sent::Failed("refused"),
         ControlError::NotFound => Sent::Failed("not_found"),
         ControlError::NotAllowed("stale") => Sent::Failed("stale"),

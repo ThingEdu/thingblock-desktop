@@ -2016,6 +2016,384 @@ button.te-setting {
   font-weight: 700;
 }
 
+/* ---- changing devices: card buttons, side panel, boxes ---- */
+
+.te-dev-icon,
+.te-dev-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.te-dev-open {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.te-dev-open b {
+  display: block;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.te-pop-up {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+.te-pop hr {
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--te-outline-variant);
+}
+
+.te-pop button.te-bad,
+.te-pop button.te-bad svg {
+  color: var(--te-error);
+}
+
+.te-pop button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.te-pop-note {
+  max-width: 240px;
+  margin: 0;
+  padding: 4px 16px 8px;
+  color: var(--te-muted);
+  font-size: var(--te-fs-caption);
+}
+
+.te-main {
+  position: relative;
+}
+
+.te-panel-outside {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  background: var(--te-scrim);
+}
+
+.te-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 9;
+  width: min(380px, 100%);
+  padding: 16px 18px;
+  background: var(--te-surface);
+  box-shadow: -8px 0 28px rgba(20, 33, 61, 0.18);
+}
+
+.te-panel > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.te-panel-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.te-panel-row,
+.te-panel-level {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--te-outline-variant);
+  font-size: var(--te-fs-body-small);
+}
+
+.te-panel-level {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 8px 0;
+}
+
+.te-panel-level input {
+  width: 100%;
+  accent-color: var(--te-brand);
+}
+
+.te-panel-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.te-panel-quiet {
+  color: var(--te-muted);
+}
+
+.te-panel > footer {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.te-panel-program {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  border: 0;
+  border-radius: var(--te-r-pill);
+  background: var(--te-brand);
+  color: var(--te-surface);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.te-panel-warn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--te-error-container);
+  color: var(--te-on-error-container);
+  font-size: var(--te-fs-body-small);
+}
+
+.te-panel-warn .te-link {
+  align-self: flex-start;
+}
+
+.te-overlay .te-dialog-actions button.te-primary,
+.te-overlay .te-dialog-actions button.te-primary:hover:not(:disabled) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 18px;
+  background: var(--te-brand);
+  color: var(--te-surface);
+}
+
+.te-overlay .te-dialog-actions button.te-danger,
+.te-overlay .te-dialog-actions button.te-danger:hover:not(:disabled) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 18px;
+  background: var(--te-error);
+  color: #fff;
+}
+
+/* The first button at the left end, the others together at the right. */
+.te-overlay .te-dialog-spread > button:first-child:not(:last-child) {
+  margin-right: auto;
+}
+
+.te-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.te-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--te-outline-variant);
+  border-radius: 12px;
+  font-size: var(--te-fs-body-small);
+  font-weight: 500;
+}
+
+.te-choice:has(input:checked) {
+  border-color: var(--te-brand);
+}
+
+.te-panel-delete {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  border: 0;
+  background: none;
+  color: var(--te-error);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.te-panel-reason {
+  margin: 0;
+  color: var(--te-muted);
+  font-size: var(--te-fs-caption);
+  text-align: center;
+}
+
+/* ---- adding a device ---- */
+
+.te-dialog-wizard {
+  max-width: 560px;
+}
+
+.te-dialog-wizard h3 {
+  margin: 0 0 8px;
+  font-size: var(--te-fs-body-small);
+  font-weight: 700;
+}
+
+.te-wizard-place {
+  margin: -12px 0 14px;
+  color: var(--te-muted);
+  font-size: var(--te-fs-caption);
+}
+
+.te-wizard-types {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.te-wizard-types button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--te-surface);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.te-wizard-types small,
+.te-choice small {
+  display: block;
+  color: var(--te-muted);
+  font-size: var(--te-fs-caption);
+  font-weight: 400;
+}
+
+.te-wizard-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  margin-bottom: 24px;
+  border-radius: 13px;
+  background: var(--te-soft-blue);
+  color: var(--te-brand);
+}
+
+.te-wizard-icon-hub {
+  background: var(--te-soft-purple);
+  color: var(--te-violet);
+}
+
+.te-wizard-busy p {
+  margin: 0 0 10px;
+  font-size: var(--te-fs-body-small);
+}
+
+.te-wizard-busy b {
+  color: var(--te-brand);
+  font-size: 21px;
+}
+
+.te-progress {
+  width: 100%;
+  height: 4px;
+  accent-color: var(--te-brand);
+}
+
+.te-wizard-guide {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.te-wizard-guide ol {
+  margin: 0;
+  font-size: var(--te-fs-body-small);
+  line-height: 2;
+}
+
+.te-wizard-links {
+  display: flex;
+  gap: 16px;
+}
+
+.te-chip-radio {
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.te-chip-radio input {
+  position: absolute;
+  opacity: 0;
+}
+
+.te-chip-radio:has(input:checked) {
+  border-color: var(--te-brand);
+  background: var(--te-brand);
+  color: var(--te-surface);
+}
+
+.te-chip-radio:has(input:focus-visible) {
+  outline: 2px solid var(--te-brand);
+  outline-offset: 2px;
+}
+
+.te-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--te-r-pill);
+  background: var(--te-brand);
+  color: var(--te-surface);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.te-dev-new {
+  box-shadow: 0 0 0 2px var(--te-brand);
+}
+
 .te-dev-why {
   margin: 8px 0 0;
   color: var(--te-muted);
@@ -2042,4 +2420,9 @@ button.te-setting {
   border: 1px dashed var(--te-outline);
   border-radius: 6px;
   font-style: normal;
+}
+
+.te-restoring .te-note {
+  max-width: 340px;
+  margin-bottom: 12px;
 }

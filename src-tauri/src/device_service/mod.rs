@@ -5,18 +5,21 @@
 //! process that only exchanges data with the shell, never linked into it. Rules kept here:
 //! - the profile in `ready` must be the one this build expects (`test` build: `test`, `release`
 //!   build: `release`); anything else stops the service and the Devices tile stays hidden;
-//! - Rogo keys travel only in the child's environment, never on the command line, never logged;
+//! - Rogo keys travel only in a private file in the child's working directory (`KEYS_PROPERTIES`),
+//!   never in its environment or on its command line, never logged;
 //! - a password is written to the service only at the moment the person types it and is wiped
 //!   after the write; it is never stored;
 //! - nothing outlives the app: stdin is closed, the exit awaited for `stop_wait` (10 s), then
 //!   SIGTERM, 3 s, then SIGKILL; if the shell dies the service sees EOF on its stdin and stops by itself;
 //! - no raw stdin or stdout line is ever logged.
 
+pub mod admin;
 pub mod bridge;
 pub mod commands;
 pub mod editor;
 pub mod manifest;
 pub mod pacer;
+pub mod pairing;
 pub mod protocol;
 pub mod trace;
 
@@ -66,6 +69,10 @@ pub struct Timing {
     pub location_wait: Duration,
     /// How long opening another location may take.
     pub switch_wait: Duration,
+    /// How long a rename, a move or a delete may take.
+    pub edit_wait: Duration,
+    /// How long a step of adding a device may take to be answered.
+    pub pair_wait: Duration,
 }
 
 impl Default for Timing {
@@ -81,6 +88,8 @@ impl Default for Timing {
             read_share: Duration::from_secs(1),
             location_wait: Duration::from_secs(2),
             switch_wait: Duration::from_secs(30),
+            edit_wait: admin::EDIT_WAIT,
+            pair_wait: pairing::STEP_WAIT,
         }
     }
 }
@@ -99,6 +108,16 @@ impl std::fmt::Debug for Keys {
 }
 
 impl Keys {
+    /// Java properties text: a backslash is written twice. Production Rogo, as before.
+    pub fn properties(&self) -> Zeroizing<String> {
+        let escaped = |value: &str| Zeroizing::new(value.replace('\\', "\\\\"));
+        Zeroizing::new(format!(
+            "THINGEDGES_APP_ID={}\nTHINGEDGES_APP_SECRET={}\nTHINGEDGES_PRODUCTION=true\n",
+            escaped(&self.app_id).as_str(),
+            escaped(&self.app_secret).as_str(),
+        ))
+    }
+
     /// The key set from KEY=VALUE text (`#` comments; the names `THINGEDGES_APP_ID` / `APP_ID` /
     /// `APP_KEY` and `THINGEDGES_APP_SECRET` / `APP_SECRET`). Both halves are needed.
     pub fn parse(text: &str) -> Option<Self> {
@@ -239,6 +258,35 @@ fn confirm_policy(data_dir: &Path) -> &'static str {
     }
 }
 
+/// The file the service reads the keys from, once, before `ready`. It lies in the service's own
+/// working directory (its private data dir) only that long: an environment variable would show in
+/// every process listing.
+pub const KEYS_PROPERTIES: &str = "local.properties";
+
+/// Take the keys file away: after `ready`, after a start that failed, and at launch for what a
+/// killed run left.
+pub fn remove_keys_file(data_dir: &Path) {
+    match std::fs::remove_file(data_dir.join(KEYS_PROPERTIES)) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => log::warn!("could not remove the keys file of the device service: {e}"),
+    }
+}
+
+/// A new file that only this user can read.
+fn write_keys_file(data_dir: &Path, text: &str) -> std::io::Result<()> {
+    remove_keys_file(data_dir);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(data_dir.join(KEYS_PROPERTIES))?;
+    std::io::Write::write_all(&mut file, text.as_bytes())
+}
+
 /// The defaults file written into the package at build time.
 pub const BUNDLED_KEYS: &str = "default.env";
 
@@ -278,15 +326,12 @@ impl Config {
         args
     }
 
-    /// The child's environment additions: the key set, and the production Rogo server.
-    pub fn env(&self) -> Vec<(&'static str, Zeroizing<String>)> {
-        let mut env = Vec::new();
-        if let (false, Some(keys)) = (self.demo, &self.keys) {
-            env.push(("THINGEDGES_APP_ID", keys.app_id.clone()));
-            env.push(("THINGEDGES_APP_SECRET", keys.app_secret.clone()));
-            env.push(("THINGEDGES_PRODUCTION", Zeroizing::new("true".into())));
+    /// The keys as the service reads them from `local.properties` in its working directory.
+    pub fn properties(&self) -> Option<Zeroizing<String>> {
+        match (self.demo, &self.keys) {
+            (false, Some(keys)) => Some(keys.properties()),
+            _ => None,
         }
-        env
     }
 }
 
@@ -330,6 +375,9 @@ impl PublicState {
 
 pub trait Notify: Send + Sync {
     fn changed(&self, state: &PublicState);
+
+    /// A step of the addition that is under way.
+    fn pair(&self, _event: &pairing::PairEvent) {}
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -373,6 +421,10 @@ pub enum ControlError {
     NoAnswer,
     /// 404: no such device.
     NotFound,
+    /// 409: a newer command for the same channel took its place. Nothing went wrong.
+    Replaced,
+    /// 200 with `confirmed:false`: the box took it, the device has not said it did it.
+    Unconfirmed,
     /// Anything else, the local port not answering included.
     Unavailable,
     /// The person who pressed may no longer use these devices; carries the screen's code.
@@ -388,6 +440,8 @@ impl ControlError {
             ControlError::Busy => "busy",
             ControlError::NoAnswer => "no_answer",
             ControlError::NotFound => "not_found",
+            ControlError::Replaced => "replaced",
+            ControlError::Unconfirmed => "unconfirmed",
             ControlError::Unavailable => "unavailable",
             ControlError::NotAllowed(code) => code,
         }
@@ -422,6 +476,8 @@ struct Shared {
 }
 
 struct Inner {
+    /// The addition of a device under way (see `pairing`).
+    pairing: Mutex<pairing::Track>,
     /// The last read, shared (see `read`).
     shared_read: AsyncMutex<Option<Shared>>,
     /// Bumped by everything that makes a read somebody else's: a sign-in, a sign-out, a restart.
@@ -468,6 +524,7 @@ impl DeviceService {
         let (exited, _) = watch::channel(true);
         Self {
             inner: Arc::new(Inner {
+                pairing: Mutex::default(),
                 shared_read: AsyncMutex::new(None),
                 changes: AtomicU64::new(0),
                 bridge: Mutex::new(Bridge::default()),
@@ -499,6 +556,14 @@ impl DeviceService {
                 timing,
             }),
         }
+    }
+
+    fn pair_track(&self) -> std::sync::MutexGuard<'_, pairing::Track> {
+        self.inner.pairing.lock().unwrap()
+    }
+
+    fn notify_pair(&self, event: &pairing::PairEvent) {
+        self.inner.notify.pair(event);
     }
 
     pub fn state(&self) -> PublicState {
@@ -548,16 +613,20 @@ impl DeviceService {
         ] {
             command.env_remove(name);
         }
-        for (name, value) in config.env() {
-            command.env(name, value.as_str());
-        }
         // Always set, so nothing in the shell's own environment chooses it. As a variable: an
         // older service exits on an argument it does not know.
         let policy = confirm_policy(&config.data_dir);
         trace::note("confirm policy", &[("policy", policy)]);
         command.env("THINGEDGES_CONFIRM_POLICY", policy);
         ensure_private_dir(&config.data_dir)?;
-        let mut child: Child = command.spawn()?;
+        command.current_dir(&config.data_dir);
+        match config.properties() {
+            Some(text) => write_keys_file(&config.data_dir, &text)?,
+            None => remove_keys_file(&config.data_dir),
+        }
+        let mut child: Child = command
+            .spawn()
+            .inspect_err(|_| remove_keys_file(&config.data_dir))?;
         *self.inner.pid.lock().unwrap() = child.id();
         if let Some(pid) = child.id() {
             self.inner.children.lock().unwrap().insert(pid);
@@ -662,6 +731,7 @@ impl DeviceService {
                 thingedu_state,
                 ..
             }) => {
+                self.drop_keys_file();
                 if profile != expected {
                     // A production shell must treat "test" as fatal, and the reverse: the pairs
                     // never mix (a hand-off code of one API means nothing to the other Notebook).
@@ -696,8 +766,12 @@ impl DeviceService {
             Event::Reply {
                 req: Some(req),
                 body,
+                cmd,
                 ..
             } => {
+                if cmd == "pair_start" {
+                    self.on_pair_started(&body);
+                }
                 if let Some(sender) = self.inner.pending.lock().unwrap().remove(&req) {
                     let _ = sender.send(body.clone());
                 }
@@ -725,6 +799,7 @@ impl DeviceService {
                 }
             }
             Event::Error { code } if self.state().state == "starting" => {
+                self.drop_keys_file();
                 let code = code.unwrap_or_else(|| "error".into());
                 self.set(|s| {
                     s.state = "failed";
@@ -732,6 +807,7 @@ impl DeviceService {
                 });
             }
             Event::AlreadyRunning { pid } => self.on_already_running(pid),
+            Event::Pair(body) => self.on_pair(&body),
             _ => {}
         }
     }
@@ -1042,12 +1118,19 @@ impl DeviceService {
                 .await
                 .map_err(|_| ControlError::Unavailable)?;
             return match reply.status().as_u16() {
-                200 => Ok(()),
+                // Absent (an older service) means confirmed.
+                200 => match reply.json::<Value>().await {
+                    Ok(body) if body.get("confirmed") == Some(&Value::Bool(false)) => {
+                        Err(ControlError::Unconfirmed)
+                    }
+                    _ => Ok(()),
+                },
                 401 if attempt == 0 => {
                     self.forget_token(token.as_str());
                     continue;
                 }
                 404 => Err(ControlError::NotFound),
+                409 => Err(ControlError::Replaced),
                 422 => Err(ControlError::Refused),
                 429 => Err(ControlError::Busy),
                 504 => Err(ControlError::NoAnswer),
@@ -1195,9 +1278,24 @@ impl DeviceService {
         });
     }
 
+    fn drop_keys_file(&self) {
+        let data_dir = self
+            .inner
+            .config
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|c| c.data_dir.clone());
+        if let Some(data_dir) = data_dir {
+            remove_keys_file(&data_dir);
+        }
+    }
+
     /// The process is gone or its stdout ended: whatever was waiting is released.
     fn ended(&self) {
+        self.drop_keys_file();
         self.inner.pending.lock().unwrap().clear();
+        self.pair_lost();
         self.outdate_reads();
         *self.inner.port.lock().unwrap() = None;
         *self.inner.bridge.lock().unwrap() = Bridge::default();
@@ -1247,6 +1345,50 @@ impl DeviceService {
             Err(_) => {
                 self.inner.pending.lock().unwrap().remove(&req);
                 Err(CallError::Timeout)
+            }
+        }
+    }
+
+    pub(crate) fn timing(&self) -> &Timing {
+        &self.inner.timing
+    }
+
+    /// [`Self::request`] for a command that changes something: `may_send` is asked with the stdin
+    /// already in hand, so nothing can happen between the answer and the write.
+    pub(crate) async fn request_if<F, Fut>(
+        &self,
+        may_send: F,
+        cmd: &str,
+        fields: Value,
+        timeout: Duration,
+    ) -> Result<Value, &'static str>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<(), &'static str>>,
+    {
+        if self.state().state != "ready" {
+            return Err("not_ready");
+        }
+        let req = self.inner.next_req.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut stdin = self.inner.stdin.lock().await;
+            let stdin = stdin.as_mut().ok_or("unavailable")?;
+            may_send().await?;
+            self.inner.pending.lock().unwrap().insert(req, tx);
+            let line = protocol::command_line(cmd, req, fields);
+            trace::sent(&line);
+            if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+                self.inner.pending.lock().unwrap().remove(&req);
+                return Err("unavailable");
+            }
+        }
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(reply)) => Ok(reply),
+            Ok(Err(_)) => Err("unavailable"),
+            Err(_) => {
+                self.inner.pending.lock().unwrap().remove(&req);
+                Err("no_answer")
             }
         }
     }
@@ -1347,6 +1489,7 @@ impl DeviceService {
             // No process (never started, no package): nothing is signed in anywhere.
             "absent" => {}
             "ready" => {
+                self.cancel_pairing().await;
                 // This app's own pairings end with the person's session.
                 self.revoke_entries(true).await;
                 // Done only when the service says `ok:true` (`pending` included: the service
@@ -1466,6 +1609,8 @@ impl DeviceService {
     /// Close the service's stdin and wait for it to exit; SIGKILL after `stop_wait`. Safe to call
     /// at any time, any number of times.
     pub async fn stop(&self) {
+        // While the stdin is still open: an addition under way is ended, not left to the exit.
+        self.cancel_pairing().await;
         self.inner.stopping.store(true, Ordering::SeqCst);
         if let Some(pid) = *self.inner.pid.lock().unwrap() {
             self.inner.told_to_stop.lock().unwrap().insert(pid);

@@ -265,6 +265,13 @@ pub async fn identity_logout(
     Ok(())
 }
 
+/// The Keychain has not answered: offer the sign-in now.
+#[tauri::command]
+pub async fn identity_restore_skip(state: State<'_, IdentityState>) -> Result<(), ()> {
+    state.identity.give_up_restore().await;
+    Ok(())
+}
+
 #[tauri::command]
 pub fn identity_cancel(state: State<'_, IdentityState>) {
     state.identity.cancel();
@@ -388,6 +395,9 @@ pub struct Capabilities {
     pub notebook: bool,
     /// `test`, `release`, `local`, or none for a guest-only build.
     pub pair: Option<&'static str>,
+    /// Devices and channels can be renamed (see `device_service::admin::RENAME_AVAILABLE`).
+    #[serde(rename = "deviceRename")]
+    pub device_rename: bool,
 }
 
 /// What this build can do, for the home screen: which tiles may exist.
@@ -401,5 +411,6 @@ pub fn shell_capabilities(
         devices_bundled: devices.service.state().state != "absent",
         notebook: state.web.is_some() && state.identity.client().is_some(),
         pair: option_env!("THINGEDU_PAIR"),
+        device_rename: crate::device_service::admin::RENAME_AVAILABLE,
     }
 }

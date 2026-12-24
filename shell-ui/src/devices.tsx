@@ -1,12 +1,14 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { AddDevice } from './addDevice';
+import { DevicePanel } from './devicePanel';
+import { EditBox, type Ask } from './deviceEdit';
 import { identity, type DeviceRow, type LocationRow, type Power } from './account/identity';
 import { t, useLang, type Key } from './i18n';
 import {
   Button,
   ChipGroup,
   Dialog,
-  EmptyState,
   Icon,
   IconBox,
   Menu,
@@ -21,7 +23,7 @@ import {
 import { sendKey, shownPower, type ClassDevices, type Places, type Send } from './useClassDevices';
 
 /** Icon, tint and name of a kind; a kind this build does not know is "other". */
-const KINDS: Record<string, { icon: IconName; tone: Tone; name: Key }> = {
+export const KINDS: Record<string, { icon: IconName; tone: Tone; name: Key }> = {
   light: { icon: 'bulb', tone: 'orange', name: 'devices.kind.light' },
   switch: { icon: 'plug', tone: 'teal', name: 'devices.kind.switch' },
   plug: { icon: 'plug', tone: 'teal', name: 'devices.kind.plug' },
@@ -30,7 +32,7 @@ const KINDS: Record<string, { icon: IconName; tone: Tone; name: Key }> = {
   sensor: { icon: 'hub', tone: 'blue', name: 'devices.kind.sensor' },
   gateway: { icon: 'hub', tone: 'purple', name: 'devices.kind.gateway' },
 };
-const OTHER = { icon: 'hub' as IconName, tone: 'blue' as Tone, name: 'devices.kind.other' as Key };
+export const OTHER = { icon: 'hub' as IconName, tone: 'blue' as Tone, name: 'devices.kind.other' as Key };
 
 const GROUPS: { title: Key; has: (kind: string) => boolean }[] = [
   { title: 'devices.group.switches', has: (kind) => kind === 'switch' || kind === 'plug' },
@@ -94,6 +96,15 @@ function LocationPicker({ places, onChoose }: { places: Places; onChoose: (to: L
   );
 }
 
+export function AddButton({ onPress }: { onPress: () => void }) {
+  return (
+    <button type="button" className="te-add" onClick={onPress}>
+      <Icon name="add" size={18} />
+      {t('add.button')}
+    </button>
+  );
+}
+
 /**
  * Nothing to show in this list: not opened, empty here with devices (or an unknown number of them)
  * elsewhere, or really empty.
@@ -102,8 +113,10 @@ function NoDevices({
   places,
   onRetry,
   onChoose,
+  onAdd,
 }: {
   places: Places;
+  onAdd: () => void;
   onRetry: () => void;
   onChoose: (to: LocationRow) => void;
 }) {
@@ -124,7 +137,17 @@ function NoDevices({
   const other = places.locations
     .filter((l) => l.id !== places.locationId && l.deviceCount !== 0)
     .sort((a, b) => count(b) - count(a))[0];
-  if (!other) return <EmptyState icon="devices" title={t('devices.empty.title')} hint={t('devices.empty.hint')} />;
+  if (!other) {
+    return (
+      <div className="te-empty">
+        <span className="te-empty-icon">
+          <Icon name="devices" size={30} />
+        </span>
+        <h2>{t('devices.empty.title')}</h2>
+        <AddButton onPress={onAdd} />
+      </div>
+    );
+  }
   const known = count(other) > 0;
   const heading = known
     ? t(count(other) === 1 ? 'devices.location.elsewhereOne' : 'devices.location.elsewhere', {
@@ -145,11 +168,14 @@ function NoDevices({
   );
 }
 
-const roomOf = (device: DeviceRow) => device.room?.trim() || null;
+export const roomOf = (device: DeviceRow) => device.room?.trim() || null;
+
+/** The SDK says offline, or the device did not answer when asked. Unknown is neither. */
+export const isOffline = (device: DeviceRow) => device.online === false || device.reachable === false;
 
 /** What is counted: only what is confirmed. An offline device is neither on nor off. */
 export function powerOf(device: DeviceRow): Power {
-  if (device.online === false) return 'unknown';
+  if (isOffline(device)) return 'unknown';
   const channels = device.channels ?? [];
   if (!channels.some((c) => c.confirmed === false)) return device.power;
   return channels.some((c) => c.power === 'on' && c.confirmed !== false) ? 'on' : 'unknown';
@@ -161,7 +187,7 @@ export function roomsOf(rows: DeviceRow[]): string[] {
 }
 
 /** A status line under a name: how the last press went, else what the service says. */
-function Status({
+export function Status({
   power,
   send,
   offline,
@@ -276,12 +302,27 @@ function ProgramLink({ name, onPress }: { name: string; onPress: () => Promise<v
   );
 }
 
+/** What a card can be asked to do besides switching. */
+interface CardActions {
+  canRename: boolean;
+  onOpen: (id: string) => void;
+  onAsk: (ask: Ask) => void;
+  onProgram?: (id: string) => Promise<void>;
+}
+
+type Act = 'rename' | 'room' | 'program' | 'delete';
+
 function DeviceCard({
   device,
   sends,
   onSend,
+  onOpen,
+  onAsk,
   onProgram,
-}: { device: DeviceRow; onProgram?: (id: string) => Promise<void> } & Pick<ClassDevices, 'sends'> & {
+  fresh,
+  canRename,
+}: { device: DeviceRow; fresh: boolean } & CardActions &
+  Pick<ClassDevices, 'sends'> & {
     onSend: ClassDevices['send'];
   }) {
   const kind = KINDS[device.kind] ?? OTHER;
@@ -291,17 +332,27 @@ function DeviceCard({
   const switchable = device.kind !== 'gateway' && (device.capabilities ?? []).includes('power');
   const many = switchable && channels.length >= 2;
   // Only what the service says: unknown is not offline.
-  const offline = device.online === false;
+  const offline = isOffline(device);
   const asking = device.pending === true && device.reported === false;
   const only = channels.length === 1 ? channels[0].element : null;
   const onlySend = sends[sendKey(device.id, only)];
   const press = (element: number | null) => (on: boolean) => void onSend(device.id, element, on);
   return (
-    <article className={`te-card te-dev${many ? ' te-dev-multi' : ''}`} aria-label={device.name}>
+    <article className={`te-card te-dev${many ? ' te-dev-multi' : ''}${fresh ? ' te-dev-new' : ''}`} aria-label={device.name}>
       <div className="te-dev-head">
-        <IconBox icon={kind.icon} tone={kind.tone} />
+        {/* For the mouse; the keyboard and the screen reader have the name. */}
+        <button type="button" className="te-dev-icon" tabIndex={-1} aria-hidden="true" onClick={() => onOpen(device.id)}>
+          <IconBox icon={kind.icon} tone={kind.tone} />
+        </button>
         <span className="te-dev-name">
-          <b title={device.name}>{device.name}</b>
+          <button
+            type="button"
+            className="te-dev-open"
+            aria-label={t('devices.detail', { name: device.name })}
+            onClick={() => onOpen(device.id)}
+          >
+            <b title={device.name}>{device.name}</b>
+          </button>
           {(offline || (switchable && !many)) && (
             <Status
               power={device.power}
@@ -323,6 +374,30 @@ function DeviceCard({
             onPress={press(only)}
           />
         )}
+        <Menu<Act>
+          icon="more"
+          label={t('devices.options', { name: device.name })}
+          options={[
+            ...(canRename ? [{ value: 'rename' as const, icon: 'edit' as const, label: t('devices.rename') }] : []),
+            { value: 'room', icon: 'devices', label: t('devices.room.change') },
+            ...(switchable && onProgram
+              ? [{ value: 'program' as const, icon: 'blocks' as const, label: t('devices.program') }]
+              : []),
+            {
+              value: 'delete',
+              icon: 'trash',
+              label: t('devices.delete'),
+              bad: true,
+              divided: true,
+              disabled: device.kind === 'gateway',
+              note: device.kind === 'gateway' ? t('devices.delete.hub') : undefined,
+            },
+          ]}
+          onSelect={(act) => {
+            if (act === 'program') void onProgram?.(device.id);
+            else onAsk({ kind: act, id: device.id });
+          }}
+        />
       </div>
       {many && (
         <ul className="te-dev-channels">
@@ -373,12 +448,9 @@ function DeviceCard({
 function DeviceGrid({
   rows,
   devices,
-  onProgram,
-}: {
-  rows: DeviceRow[];
-  devices: ClassDevices;
-  onProgram?: (id: string) => Promise<void>;
-}) {
+  fresh,
+  ...actions
+}: { rows: DeviceRow[]; devices: ClassDevices; fresh: string | null } & CardActions) {
   const [chosen, setChosen] = useState('');
   const rooms = roomsOf(rows);
   const options = [
@@ -411,7 +483,8 @@ function DeviceGrid({
                   device={device}
                   sends={devices.sends}
                   onSend={devices.send}
-                  onProgram={onProgram}
+                  fresh={device.id === fresh}
+                  {...actions}
                 />
               ))}
             </div>
@@ -519,15 +592,43 @@ export function DevicesScreen({
   onBack,
   onProgram,
   onChoose,
+  onToast,
+  adding,
+  onAdding,
+  canRename,
 }: {
+  canRename: boolean;
+  adding: boolean;
+  onAdding: (open: boolean) => void;
   devices: ClassDevices;
   onBack: () => void;
   onProgram?: (id: string) => Promise<void>;
   onChoose: (to: LocationRow) => void;
+  onToast: (text: string) => void;
 }) {
   useLang();
-  useEscape(onBack);
   const { state, listing } = devices;
+  const rows = listing.kind === 'rows' ? listing.rows : null;
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [asked, setAsked] = useState<Ask | null>(null);
+  // The panel and the boxes keep the device they were opened for while a read no longer has it.
+  const seen = useRef(new Map<string, DeviceRow>());
+  rows?.forEach((d) => seen.current.set(d.id, d));
+  const open = openId === null || !rows ? undefined : seen.current.get(openId);
+  /** The device just added, framed in the list. */
+  const [fresh, setFresh] = useState<string | null>(null);
+  // Nothing of one session is left on screen for the next.
+  useEffect(() => {
+    if (rows) return;
+    seen.current.clear();
+    setOpenId(null);
+    setAsked(null);
+  }, [rows]);
+  // The location the box was opened in; a switch by the service is said inside it, not by closing.
+  const place = useRef('');
+  if (!adding) place.current = devices.places.location ?? '';
+  const closeAdd = useCallback(() => onAdding(false), [onAdding]);
+  useEscape(open ? () => setOpenId(null) : onBack);
   // While the shell signs the service in there is nothing to ask and nothing to list yet. A box
   // the person already sent stays: it is the one that says how that attempt went.
   const [sent, setSent] = useState(false);
@@ -556,13 +657,29 @@ export function DevicesScreen({
       </p>
     );
   } else if (listing.rows.length === 0) {
-    body = <NoDevices places={devices.places} onRetry={devices.refresh} onChoose={onChoose} />;
+    body = <NoDevices places={devices.places} onRetry={devices.refresh} onChoose={onChoose} onAdd={() => onAdding(true)} />;
   } else {
-    body = <DeviceGrid rows={listing.rows} devices={devices} onProgram={onProgram} />;
+    body = (
+      <DeviceGrid
+        canRename={canRename}
+        rows={listing.rows}
+        devices={devices}
+        onProgram={onProgram}
+        onOpen={setOpenId}
+        onAsk={setAsked}
+        fresh={fresh}
+      />
+    );
   }
 
   return (
-    <div className="te-content te-devices" aria-busy={(listing.kind === 'loading' && !needsPassword) || undefined}>
+    <>
+    <div
+      className="te-content te-devices"
+      aria-busy={(listing.kind === 'loading' && !needsPassword) || undefined}
+      // While the panel is open the list is seen, not pressed.
+      {...(open ? { inert: '' } : {})}
+    >
       <div className="te-devices-head">
         <h1>{t('band.title')}</h1>
         <LocationPicker places={devices.places} onChoose={onChoose} />
@@ -577,6 +694,42 @@ export function DevicesScreen({
         />
       )}
     </div>
+    {/* Not tied to the list: a read that fails while a device is being written must not end it.
+        Signing out or leaving the screen takes the box, and so the addition, away. */}
+    {adding && (
+      <AddDevice location={place.current} devices={devices} onClose={closeAdd} onAdded={setFresh} />
+    )}
+    {open && (
+      <DevicePanel
+        canRename={canRename}
+        device={open}
+        gone={!rows?.some((d) => d.id === open.id)}
+        devices={devices}
+        onClose={() => setOpenId(null)}
+        onAsk={setAsked}
+        onProgram={onProgram}
+      />
+    )}
+    {asked && rows && seen.current.has(asked.id) && (
+      <EditBox
+        key={`${asked.kind}:${asked.id}:${asked.kind === 'channel' ? asked.element : ''}`}
+        ask={asked}
+        device={seen.current.get(asked.id)!}
+        devices={devices}
+        onClose={() => setAsked(null)}
+        onToast={onToast}
+        unanswered={Object.entries(devices.sends).some(
+          ([key, send]) =>
+            (send.status === 'failed' || send.gaveUp !== undefined) && (JSON.parse(key) as [string])[0] === asked.id,
+        ) || (devices.levels[asked.id] !== undefined && devices.levels[asked.id].status !== 'sending')}
+        onDeleted={() => {
+          seen.current.delete(asked.id);
+          setOpenId((now) => (now === asked.id ? null : now));
+          onToast(t('devices.delete.done'));
+        }}
+      />
+    )}
+    </>
   );
 }
 

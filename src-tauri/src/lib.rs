@@ -20,6 +20,7 @@ mod notebook;
 mod pair;
 mod project_file;
 mod projects;
+mod quiet_plugin;
 mod remote_stop;
 #[cfg(target_os = "macos")]
 mod terminate_guard;
@@ -85,6 +86,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
             identity::commands::identity_reset,
             identity::commands::identity_complete_password_change,
             identity::commands::identity_logout,
+            identity::commands::identity_restore_skip,
             identity::commands::identity_cancel,
             identity::commands::identity_open_web,
             notebook::notebook_open,
@@ -96,6 +98,18 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
             device_service::commands::devices_set_location,
             device_service::commands::devices_refresh,
             device_service::commands::devices_sign_in,
+            device_service::pairing::devices_pair_cancel,
+            device_service::pairing::devices_pair_finish,
+            device_service::pairing::devices_pair_hubs,
+            device_service::pairing::devices_pair_scan,
+            device_service::pairing::devices_pair_select,
+            device_service::pairing::devices_pair_start,
+            device_service::admin::devices_delete,
+            device_service::admin::devices_rename,
+            device_service::admin::devices_rename_channel,
+            device_service::admin::devices_rooms,
+            device_service::admin::devices_set_brightness,
+            device_service::admin::devices_set_room,
             remote_stop::remote_stopped,
             device_service::commands::devices_program,
             device_service::commands::editor_devices_snapshot,
@@ -135,7 +149,8 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         )
-        .plugin(tauri_plugin_shell::init())
+        // Used from Rust for the link sidecar only; its page script is left out (`quiet_plugin`).
+        .plugin(quiet_plugin::Quiet(tauri_plugin_shell::init()))
         .plugin(tauri_plugin_dialog::init())
         .manage(LinkSidecarState::default())
         .manage(project_file::ProjectFileState::default())
@@ -145,6 +160,18 @@ pub fn run() {
         .manage(windows::EditorOwner::default())
         .manage(device_service::editor::EditorDevices::default())
         .invoke_handler(invoke_handler())
+        // A home page that loads anew has no screen for an addition it had started.
+        .on_page_load(|webview, payload| {
+            if webview.label() == windows::HOME
+                && payload.event() == tauri::webview::PageLoadEvent::Started
+            {
+                if let Some(devices) = webview.try_state::<device_service::commands::DeviceState>()
+                {
+                    let service = devices.service.clone();
+                    tauri::async_runtime::spawn(async move { service.cancel_pairing().await });
+                }
+            }
+        })
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(

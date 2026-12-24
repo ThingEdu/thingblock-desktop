@@ -244,6 +244,20 @@ pub fn format_event(event: &Event) -> String {
         }
         Event::PairRequest(_) => "< pair_request (ignored)".to_string(),
         Event::Shutdown => "< shutdown".to_string(),
+        Event::Pair(body) => {
+            let mut out = "< pair".to_string();
+            field(
+                &mut out,
+                "step",
+                code(body.get("step").and_then(Value::as_str)),
+            );
+            field(
+                &mut out,
+                "error",
+                code(body.pointer("/error/code").and_then(Value::as_str)),
+            );
+            out
+        }
         Event::Error { code: c } => {
             format!("< error code={}", code(c.as_deref()).unwrap_or_default())
         }
@@ -259,8 +273,9 @@ pub fn format_event(event: &Event) -> String {
 /// (`control ack status=N detail=N`; 2 = handed over, 3 = the device confirmed). Two numbers,
 /// nothing else of the line.
 pub fn format_ack(line: &str) -> Option<String> {
+    // The words may be followed by what the service does instead ("..., degraded: ...").
     for words in ["control confirmed by read-back", "read-back not possible"] {
-        if line.ends_with(words) {
+        if line.contains(words) {
             return Some(format!("< {words}"));
         }
     }
@@ -319,6 +334,11 @@ mod tests {
             ),
             (
                 "[probe 1] read-back not possible",
+                "< read-back not possible",
+            ),
+            // F112: the words are no longer at the end of the line.
+            (
+                "[probe 1] WARNING: read-back not possible, degraded: an online device counts as done, not confirmed",
                 "< read-back not possible",
             ),
             (
