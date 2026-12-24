@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "ThingEdu",
-  "version": "0.9.0-preview-20261224.8",
+  "version": "0.9.0-preview-20261224.9",
   "identifier": "com.thingblock.desktop",
   "build": {
     "frontendDist": "../frontend",

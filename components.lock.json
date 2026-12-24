@@ -1,9 +1,9 @@
 {
   "comment": "Pinned components that are not built from this repo. Scripts refuse anything that does not match; never 'latest'.",
   "editor": {
-    "source": "https://github.com/ThingEdu/thingblock-editor, branch integration/thingedu-desktop-trial-2 (draft PR 80: PR 77 + 78 + 79 with the F74/F75/F77 fixes, plus 73 and 74; none merged yet)",
+    "source": "https://github.com/ThingEdu/thingblock-editor, branch fix/f109-upload-stale-code (draft PR 81: one commit on the trial branch integration/thingedu-desktop-trial-2; none merged yet)",
     "sibling": "thingblock-editor",
-    "commit": "e66fabb4ff3c350350b5bebf822e94c434b17e70"
+    "commit": "2ed702acd747a903a36d0cd601486522c0e57b74"
   },
   "link": {
     "source": "https://github.com/ThingEdu/thingblock-link, branch feat/t-325c-quit-clean (Bluetooth/macOS fixes not yet on develop)",
@@ -11,16 +11,16 @@
     "commit": "052ac35518dbedfee55b59417aac482eb8aa4e28"
   },
   "deviceService": {
-    "source": "ThingEdges device service T-446 (rename sends only what changes, replaced commands, pairing, keys file), macOS arm64 (ThingEdges-Desktop, local branch steam/t-446-locations-and-kinds)",
-    "sourceCommit": "c564ebb",
-    "filesSha256": "1e1e961aae41e5b1cc8e4b22a5b232649a3c82aa847bf0e5c5659ece75672613",
+    "source": "ThingEdges device service T-446 (channel rename reports what else changed, record read retried), macOS arm64 (ThingEdges-Desktop, local branch steam/t-446-locations-and-kinds)",
+    "sourceCommit": "c8c89dd",
+    "filesSha256": "1d57bde6eef0f6dabf65f6066c68683f2ee4338c545ee07c5c2c8d5460d96426",
     "profiles": {
       "test": {
-        "zipSha256": "fc276a135ba82f5c4e84aa6fb32b148c6659fde023fdb9a2362710101dcc4577",
+        "zipSha256": "49a02d13662e2e2813de2c77f309c54d48746cfc50dca8f4ae7d1f6bf07814dd",
         "pair": "test"
       },
       "release": {
-        "zipSha256": "97caa998e399f54616ed44631dd96f625b6ef5c0f685732a8509732024097cb8",
+        "zipSha256": "19b4eccbd3c43146780cee40a899317a4bd2d8be66caa82c1de11e18e08635a6",
         "pair": "release"
       }
     }

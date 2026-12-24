@@ -20,7 +20,8 @@ yet). macOS arm64.
   tried on real hardware.
 - "Bài của tôi" says when there is no cloud saving instead of loading for ever; "Tìm hiểu thêm" in
   the block editor opens the browser.
-- Needs the device service of `components.lock.json` (ThingEdges, commit `c564ebb`).
+- "Nạp code" never uploads the code of an earlier state of a project (editor).
+- Needs the device service of `components.lock.json` (ThingEdges, commit `c8c89dd`).
 
 Smart devices for an account with several locations (T-447, draft PR, not merged, no bundle built
 yet). macOS arm64.
