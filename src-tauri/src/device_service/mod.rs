@@ -593,6 +593,7 @@ impl DeviceService {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 log::debug!("device service: {line}");
+                trace::stderr_line(&line);
             }
         });
 
