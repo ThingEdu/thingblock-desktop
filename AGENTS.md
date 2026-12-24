@@ -268,7 +268,7 @@ text at 200%): it must not cover a control.
   release = `id.thing.ai.vn` + `notebook.thing.ai.vn`. Never mix them. `capabilities.pair` reports it.
 - Addresses are fixed at build time: `THINGEDU_API_BASE` (the service's **public door**, https) and
   `THINGEDU_WEB_BASE` (Thing Notebook, for "Tạo tài khoản" and "Vào lớp bằng mã lớp"). Unset means
-  the app runs as a guest. A release build accepts https addresses only. Debug builds also read both
+  nobody can sign in, so no product opens. A release build accepts https addresses only. Debug builds also read both
   from the environment and accept http for this computer. In development with a
   local service, `THINGEDU_DEV_CLIENT_IP_HEADER="CF-Connecting-IP: 127.0.0.1"` makes the app send the
   header that the real proxy would add; it exists in debug builds only (compiled out with

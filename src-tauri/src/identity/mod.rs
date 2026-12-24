@@ -368,7 +368,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 }
 
 impl Identity {
-    /// `api` is `None` when the build has no account server address: the app then runs as a guest.
+    /// `api` is `None` when the build has no account server address: nobody can then sign in.
     pub fn new(
         api: Option<ApiClient>,
         store: Arc<dyn SecretStore>,

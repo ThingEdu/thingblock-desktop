@@ -101,7 +101,8 @@ describe('B5 sign out', () => {
     await openAccount();
     await userEvent.click(within(await askSignOut()).getByRole('button', { name: 'Đăng xuất' }));
     await waitFor(() => expect(called('identity_logout')).toHaveLength(1));
-    expect(called('close_editor_for_sign_out')).toHaveLength(0);
+    // The shell is asked all the same: the screen's idea of the window may be behind (F50).
+    expect(called('close_editor_for_sign_out')).toHaveLength(1);
     await act(async () => emit('identity://changed', { state: 'guest', remembered: false }));
     expect(screen.queryByText('Cô Lan')).toBeNull();
     expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveValue('');

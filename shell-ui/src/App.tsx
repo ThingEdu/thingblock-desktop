@@ -159,7 +159,7 @@ export function App() {
   } else if (shown === 'remote') {
     body = <RemoteScreen onBack={home} />;
   } else if (shown === 'account') {
-    body = <AccountScreen state={identityState} editorOpen={editorOpen} onBack={home} onSignedOut={home} />;
+    body = <AccountScreen state={identityState} onBack={home} onSignedOut={home} />;
   } else {
     body = (
       <HomeScreen
