@@ -136,6 +136,7 @@ export function App() {
   const devices = useClassDevices(
     hasDevices && (!offline || shown === 'devices'),
     (shown === 'devices' || shown === 'home') && homeVisible,
+    shown === 'devices' && homeVisible,
   );
   useEffect(() => {
     if (shown !== 'devices') setAdding(false);

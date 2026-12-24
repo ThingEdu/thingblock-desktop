@@ -19,7 +19,7 @@ yet). macOS arm64.
   tried on real hardware.
 - "Bài của tôi" says when there is no cloud saving instead of loading for ever; "Tìm hiểu thêm" in
   the block editor opens the browser.
-- Needs the device service of `components.lock.json` (ThingEdges, commit `f0d8b9e`).
+- Needs the device service of `components.lock.json` (ThingEdges, commit `5f0c8c4`).
 
 Smart devices for an account with several locations (T-447, draft PR, not merged, no bundle built
 yet). macOS arm64.
@@ -38,7 +38,18 @@ yet). macOS arm64.
   phản hồi" and the switch goes back, also when the list already shows what was asked. A device the
   service reports offline says "Ngoại tuyến" and cannot be switched.
 - A switch's unnamed channels read "Nút 1" to "Nút 4", not their internal numbers.
-- Needs the device service of `components.lock.json` (ThingEdges, commit `f84d704`).
+- A device that has not said its state since the location was opened reads "Đang lấy trạng thái…",
+  then "Chưa rõ trạng thái": its switch is in the middle and it is counted neither as on nor off.
+  "Làm mới" has the devices asked again.
+- "Bài của tôi" says when there is no cloud saving instead of loading for ever; "Tìm hiểu thêm" in
+  the block editor opens the browser.
+- Pressing a switch never locks anything: it moves at once, the next press replaces the one before,
+  and each channel waits on its own. After 3 s without an answer it says "Chưa xác nhận"; the next
+  real read puts it where the device is.
+- A press on the switch itself shows on the computer: the Devices screen reads every 1.5 s and has
+  the devices asked again each time it is entered. A value the device has not confirmed is marked
+  "chưa xác nhận".
+- Needs the device service of `components.lock.json` (ThingEdges, commit `7750b52`).
 
 Second trial features (T-444, draft PR, not merged, no bundle built yet). macOS arm64.
 

@@ -301,6 +301,7 @@ const vi = {
   'add.stop.go': 'Tiếp tục',
   'add.stop.written': 'Thiết bị đã ghi vào bộ điều khiển trung tâm, không huỷ được nữa. Đóng thì thiết bị vẫn ở đó, có thể chưa có tên.',
   'add.stopping': 'Đang dừng lượt thêm trước',
+  'add.stop.writing': 'Đang ghi vào bộ điều khiển trung tâm, không huỷ được nữa. Đóng màn này thì việc ghi vẫn chạy nốt.',
   'add.stopping.hint': 'Chờ một chút rồi thử lại.',
   'add.stop.end': 'Dừng và đóng',
   'devices.delete': 'Xoá',
@@ -343,6 +344,9 @@ const vi = {
   'devices.location.moved': 'Đã chuyển sang {name}.',
   'devices.state.offline': 'Ngoại tuyến',
   'devices.offline.title': 'Thiết bị đang ngoại tuyến',
+  'devices.state.asking': 'Đang lấy trạng thái…',
+  'devices.state.unconfirmed': 'chưa xác nhận',
+  'devices.state.notConfirmed': 'Chưa xác nhận',
   'devices.offline.hint': 'Kiểm tra nguồn điện của thiết bị.',
 } as const;
 
@@ -646,6 +650,7 @@ const en: Record<Key, string> = {
   'add.stop.go': 'Continue',
   'add.stop.written': 'The controller already has the device, so this cannot be cancelled. Closing leaves it there, maybe without a name.',
   'add.stopping': 'Still stopping the last one',
+  'add.stop.writing': 'The controller is being written to, so this cannot be cancelled. Closing lets the writing finish.',
   'add.stopping.hint': 'Wait a moment, then try again.',
   'add.stop.end': 'Stop and close',
   'devices.delete': 'Delete',
@@ -688,6 +693,9 @@ const en: Record<Key, string> = {
   'devices.location.moved': 'Moved to {name}.',
   'devices.state.offline': 'Offline',
   'devices.offline.title': 'The device is offline',
+  'devices.state.asking': 'Getting the state…',
+  'devices.state.unconfirmed': 'not confirmed',
+  'devices.state.notConfirmed': 'Not confirmed',
   'devices.offline.hint': 'Check the device’s power.',
 };
 

@@ -34,7 +34,7 @@ describe('an offline device', () => {
   });
 });
 
-it('a brightness that is not confirmed goes back to the value of the list', async () => {
+it('a brightness that is not confirmed goes back to the value of the list, and says so quietly', async () => {
   handlers.set('devices_set_brightness', () => {
     throw 'no_answer';
   });
@@ -45,10 +45,10 @@ it('a brightness that is not confirmed goes back to the value of the list', asyn
   await act(async () => {
     slider.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  expect(shown).toHaveTextContent('Thiết bị không phản hồi');
+  expect(shown).toHaveTextContent('Chưa xác nhận');
+  expect(shown).not.toHaveTextContent('Thiết bị không phản hồi');
   expect(slider).toHaveValue('60');
-  await userEvent.click(within(shown).getByRole('button', { name: 'Thử lại' }));
-  expect(screen.getByRole('dialog')).toHaveTextContent('Thiết bị không phản hồi');
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
 });
 
 it('a value remembered for an offline device is neither shown on its switch nor counted', async () => {

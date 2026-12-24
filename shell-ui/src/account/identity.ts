@@ -45,6 +45,8 @@ export interface DeviceChannel {
   element: number;
   label: string;
   power: Power;
+  /** `false`: taken as done without the device saying so. */
+  confirmed?: boolean | null;
 }
 
 /** One device of the list. No token ever. */
@@ -62,6 +64,10 @@ export interface DeviceRow {
   brightness?: number;
   /** `false` only when the service says so; `null` when it does not know. */
   online?: boolean | null;
+  /** `false`: the device has not said its state since the location was opened. */
+  reported?: boolean | null;
+  /** The service is asking it. */
+  pending?: boolean | null;
 }
 
 export interface DevicesList {
@@ -114,6 +120,8 @@ export interface Candidate {
   id: string;
   name: string;
   rssi: number;
+  /** The last four characters of its address, when the service gives them. */
+  suffix?: string | null;
 }
 
 /** A step of the addition under way. */
@@ -178,6 +186,8 @@ export const identity = {
   devicesPairFinish: (session: string, name: string, room: string | null) =>
     invoke<void>('devices_pair_finish', { session, name, room }),
   devicesPairCancel: () => invoke<void>('devices_pair_cancel'),
+  /** Have every device asked for its state again. */
+  devicesRefresh: () => invoke<void>('devices_refresh'),
   devicesState: () => invoke<DevicesState>('devices_state'),
   capabilities: () => invoke<Capabilities>('shell_capabilities'),
   serverReachable: () => invoke<boolean>('identity_server_reachable'),

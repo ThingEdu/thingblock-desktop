@@ -216,7 +216,8 @@ sent (`> sign_in req=7`), the replies and events reduced to `ok`, `error`, `rogo
 `same_account`, the ThingEdu state/code, back-off seconds (`< reply cmd=sign_in req=7 ok=yes
 signed_in=yes thingedu_state=opening`), every `sign_out` the shell sends with its reason
 (`shell_logout`, `reconcile`, `owed`, `other_account`), and the reconcile decisions in fixed words. It also holds how long each step of getting the kept session back
-took (`restore: …`, `refresh: …`, milliseconds) and the service's `control ack status=` numbers.
+took (`restore: …`, `refresh: …`, milliseconds) the service's `control ack status=` numbers, and whether a command was confirmed by reading the
+device back.
 Never a password, token, code, e-mail (not even the local part), name or account id: the fields are
 whitelisted in `device_service/trace.rs` and tested. Turn it off by deleting the flag file.
 
@@ -270,6 +271,12 @@ scroll, only Devices scrolls vertically.
 - The pinned package in demo mode runs the same lines: `cargo test real_package_demo -- --ignored`
   with `THINGEDU_DEVICE_SERVICE_DIR`. Never try these commands against a real account without the
   owner asking.
+
+### Confirmation policy
+
+The service takes `THINGEDGES_CONFIRM_POLICY`. The shell sends `readback`, or `delivered_if_online`
+when `device-service-delivered-if-online.flag` exists in the app data dir (read at each start of the
+service). Change it for a real account only when the owner asks.
 
 ## Way back from the editor
 

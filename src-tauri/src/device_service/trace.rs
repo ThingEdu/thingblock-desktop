@@ -273,6 +273,15 @@ pub fn format_event(event: &Event) -> String {
 /// (`control ack status=N detail=N`; 2 = handed over, 3 = the device confirmed). Two numbers,
 /// nothing else of the line.
 pub fn format_ack(line: &str) -> Option<String> {
+    for words in ["control confirmed by read-back", "read-back not possible"] {
+        if line.ends_with(words) {
+            return Some(format!("< {words}"));
+        }
+    }
+    if let Some((_, rest)) = line.split_once("state request: status=") {
+        let status: i64 = rest.trim().parse().ok()?;
+        return Some(format!("< state request status={status}"));
+    }
     let rest = line.split_once("control ack status=")?.1;
     let mut words = rest.split_whitespace();
     let number = |word: &str| word.parse::<i64>().ok();
@@ -313,6 +322,28 @@ mod tests {
         for secret in SECRETS {
             assert!(!text.contains(secret), "{secret} leaked: {text}");
         }
+    }
+
+    #[test]
+    fn how_a_command_was_confirmed_is_kept_in_fixed_words() {
+        for (line, kept) in [
+            (
+                "[probe 1] control confirmed by read-back",
+                "< control confirmed by read-back",
+            ),
+            (
+                "[probe 1] read-back not possible",
+                "< read-back not possible",
+            ),
+            (
+                "[probe 1] state request: status=12",
+                "< state request status=12",
+            ),
+        ] {
+            assert_eq!(format_ack(line).as_deref(), Some(kept), "{line}");
+        }
+        assert_eq!(format_ack("state request failed: id=secret"), None);
+        assert_eq!(format_ack("state request: status=x"), None);
     }
 
     #[test]

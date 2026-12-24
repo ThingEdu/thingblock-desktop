@@ -32,7 +32,8 @@ type Own =
 /** Signal at least this strong reads as near. */
 const NEAR = -65;
 /** Several devices of a kind share a name: the end of the address tells them apart. */
-const labelOf = ({ id, name }: Candidate) => `${name} · ${id.replace(/[^0-9a-z]/gi, '').slice(-4).toUpperCase()}`;
+const labelOf = ({ id, name, suffix }: Candidate) =>
+  `${name} · ${suffix || id.replace(/[^0-9a-z]/gi, '').slice(-4).toUpperCase()}`;
 const fold = (name: string) => name.trim().toLocaleLowerCase('vi');
 
 function Busy({ text, percent }: { text: Key; percent?: number }) {
@@ -200,8 +201,9 @@ export function AddDevice({
   // by then, so the box stays and the name can be sent again.
   const refused = problem !== null && step !== 'naming';
 
-  // Once the controller has the device there is nothing left to cancel, only to leave.
-  const done = step === 'naming' || step === 'syncing';
+  // While it writes, and once it has written, there is nothing to cancel, only to leave.
+  const writing = step === 'commissioning' || step === 'syncing';
+  const done = writing || step === 'naming';
   const close = () => {
     // Stopping now cannot take back what may be written already: asked first.
     if (own.at === 'session' && written && !over && !refused) return setLeaving(true);
@@ -445,7 +447,7 @@ export function AddDevice({
             { label: t(done ? 'devices.close' : 'add.stop.end'), onPress: onClose, tone: 'bad' },
           ]}
         >
-          <p className="te-note">{t(done ? 'add.stop.written' : 'add.stop.hint')}</p>
+          <p className="te-note">{t(writing ? 'add.stop.writing' : done ? 'add.stop.written' : 'add.stop.hint')}</p>
         </Dialog>
       )}
     </>

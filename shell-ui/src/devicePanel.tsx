@@ -10,12 +10,12 @@ import { sendKey, type ClassDevices } from './useClassDevices';
 /** One command when the slider is let go (the browser's `change`), not one per step on the way. */
 function Brightness({
   value,
-  sending,
+  unconfirmed,
   offline,
   onSet,
 }: {
   value: number | undefined;
-  sending: boolean;
+  unconfirmed: boolean;
   offline: boolean;
   onSet: (value: number) => void;
 }) {
@@ -36,6 +36,7 @@ function Brightness({
   return (
     <div className="te-panel-level">
       <span>{t('devices.brightness')}</span>
+      {unconfirmed && <span className="te-panel-quiet">{t('devices.state.notConfirmed')}</span>}
       <b>{shown === undefined ? '—' : `${Math.round(shown)}%`}</b>
       <input
         ref={input}
@@ -44,7 +45,7 @@ function Brightness({
         max={100}
         aria-label={t('devices.brightness')}
         value={shown ?? 0}
-        disabled={sending || offline}
+        disabled={offline}
         onChange={(e) => setDraft(Number(e.target.value))}
       />
     </div>
@@ -166,6 +167,7 @@ export function DevicePanel({
                     </button>
                     <PowerSwitch
                       label={`${device.name} · ${label}`}
+                      confirmed={channel.confirmed}
                       power={channel.power}
                       send={send}
                       offline={offline}
@@ -178,6 +180,7 @@ export function DevicePanel({
               <div className="te-panel-row">
                 <span className="te-panel-label">{t('devices.power')}</span>
                 <PowerSwitch
+                  confirmed={channels[0]?.confirmed}
                   label={device.name}
                   power={device.power}
                   send={onlySend}
@@ -190,7 +193,7 @@ export function DevicePanel({
               <Brightness
                 // Only while it is on its way: not confirmed, it is back to what the list says.
                 value={offline ? undefined : level?.status === 'sending' ? level.value : device.brightness}
-                sending={level?.status === 'sending'}
+                unconfirmed={level?.status === 'unconfirmed'}
                 offline={offline}
                 onSet={(value) => void devices.brightness(device.id, value)}
               />

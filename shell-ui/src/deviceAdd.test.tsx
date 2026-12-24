@@ -197,7 +197,7 @@ describe('add a device', () => {
   it('AC19: once it may be written, closing asks first', async () => {
     await open();
     await toPairing();
-    await step('commissioning', { percent: 40, mayHaveChanged: true });
+    await step('identifying', { mayHaveChanged: true });
     await press('Huỷ');
     const ask = screen.getByRole('alertdialog', { name: 'Dừng thêm thiết bị?' });
     expect(ask).toHaveTextContent('Dừng lúc này không hoàn tác được.');
@@ -242,13 +242,18 @@ describe('add a device', () => {
     },
   );
 
-  it.each(['naming', 'syncing'])('once written to the controller ("%s") it says it cannot be undone', async (at) => {
+  // The contract of the pairing service: while it writes, a cancel is refused and it ends by itself.
+  it.each([
+    ['commissioning', 'Đang ghi vào bộ điều khiển trung tâm, không huỷ được nữa. Đóng màn này thì việc ghi vẫn chạy nốt.'],
+    ['syncing', 'Đang ghi vào bộ điều khiển trung tâm, không huỷ được nữa. Đóng màn này thì việc ghi vẫn chạy nốt.'],
+    ['naming', 'Thiết bị đã ghi vào bộ điều khiển trung tâm, không huỷ được nữa.'],
+  ])('closing at "%s" says it cannot be undone', async (at, message) => {
     await open();
     await toPairing();
     await step(at, { mayHaveChanged: true });
     await userEvent.keyboard('{Escape}');
     const ask = screen.getByRole('alertdialog', { name: 'Dừng thêm thiết bị?' });
-    expect(ask).toHaveTextContent('Thiết bị đã ghi vào bộ điều khiển trung tâm, không huỷ được nữa.');
+    expect(ask).toHaveTextContent(message);
     await userEvent.click(within(ask).getByRole('button', { name: 'Đóng' }));
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });
@@ -277,8 +282,8 @@ describe('add a device', () => {
     await press('Tìm thiết bị');
     await step('choose', {
       candidates: [
-        { id: 'AA:BB:CC:DD:12:9F', name: 'Đèn mới', rssi: -48 },
-        { id: 'AA:BB:CC:DD:7C:01', name: 'Đèn mới', rssi: -50 },
+        { id: 'AA:BB:CC:DD:12:9F', name: 'Đèn mới', rssi: -48, suffix: '129F' },
+        { id: 'a-random-uuid', name: 'Đèn mới', rssi: -50, suffix: '7C01' },
       ],
     });
     expect(within(box()).getAllByRole('radio').map((r) => r.closest('label')?.textContent)).toEqual([

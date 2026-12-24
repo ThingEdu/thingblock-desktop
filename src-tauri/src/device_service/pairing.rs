@@ -39,6 +39,8 @@ pub struct Candidate {
     pub id: String,
     pub name: String,
     pub rssi: i64,
+    /// The last four characters of its address, to tell alike devices apart.
+    pub suffix: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -83,6 +85,7 @@ impl PairEvent {
                                 id: text(c, "id")?,
                                 name: text(c, "name")?,
                                 rssi: c.get("rssi").and_then(Value::as_i64).unwrap_or(-127),
+                                suffix: text(c, "suffix"),
                             })
                         })
                         .collect()

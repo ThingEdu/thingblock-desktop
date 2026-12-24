@@ -80,6 +80,7 @@ async fn an_adult_adds_a_device_and_sees_each_step() {
     let seen = f.recorder.1.lock().unwrap().last().cloned().unwrap();
     assert_eq!(seen.session, session);
     assert_eq!(seen.candidates[0].name, "AT20 moi");
+    assert_eq!(seen.candidates[0].suffix.as_deref(), Some("9F01"));
     let select = Step::Select {
         session: session.clone(),
         candidate: "c1".into(),

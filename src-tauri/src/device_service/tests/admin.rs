@@ -215,6 +215,8 @@ async fn each_answer_of_the_service_has_a_stable_code() {
     for (error, code) in [
         ("not_allowed", "not_allowed"),
         ("sdk_error", "failed"),
+        // A delete the SDK accepted and did not carry out in 30 s.
+        ("not_deleted", "failed"),
         ("timeout", "no_answer"),
         ("pairing_running", "pairing_busy"),
         ("no such device", "not_found"),

@@ -23,6 +23,7 @@
     "allow-devices-pair-select",
     "allow-devices-pair-start",
     "allow-devices-program",
+    "allow-devices-refresh",
     "allow-devices-set-location",
     "allow-devices-sign-in",
     "allow-devices-state",

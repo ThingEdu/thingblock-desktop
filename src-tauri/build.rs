@@ -24,6 +24,7 @@ const COMMANDS: &[&str] = &[
     "devices_pair_select",
     "devices_pair_start",
     "devices_program",
+    "devices_refresh",
     "devices_set_location",
     "devices_sign_in",
     "devices_state",

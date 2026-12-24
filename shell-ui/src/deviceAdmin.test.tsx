@@ -59,9 +59,9 @@ describe('the detail panel', () => {
     expect(called('devices_set_brightness').map((c) => c.args)).toEqual([{ id: 'at20', value: 80 }]);
   });
 
-  it('AC7: a command with no answer says so in the panel and can be tried again', async () => {
+  it('AC7: a command the service cannot give says so in the panel and can be tried again', async () => {
     handlers.set('devices_control', () => {
-      throw 'no_answer';
+      throw 'unavailable';
     });
     await openDevices();
     const shown = await openPanel('Đèn AT20');
@@ -69,8 +69,44 @@ describe('the detail panel', () => {
     expect(shown).toHaveTextContent('Thiết bị không phản hồi');
     expect(within(shown).getAllByRole('button', { name: 'Thử lại' })).toHaveLength(1);
     expect(within(shown).getByRole('switch', { name: 'Đèn AT20' })).toBeChecked();
-    await userEvent.click(within(shown).getAllByRole('button', { name: 'Thử lại' })[0]);
+    await userEvent.click(within(shown).getByRole('button', { name: 'Thử lại' }));
     expect(called('devices_control')).toHaveLength(2);
+  });
+
+  it('a press in the panel locks nothing: the switch moves at once and takes the next press', async () => {
+    handlers.set('devices_control', never);
+    await openDevices();
+    const shown = await openPanel('Đèn AT20');
+    const toggle = within(shown).getByRole('switch', { name: 'Đèn AT20' });
+    await userEvent.click(toggle);
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toBeEnabled();
+    await userEvent.click(toggle);
+    expect(toggle).toBeChecked();
+    expect(called('devices_control').map((c) => c.args.on)).toEqual([false, true]);
+  });
+
+  it('a brightness on its way locks nothing and the latest one wins', async () => {
+    let fail: (code: string) => void = () => undefined;
+    handlers.set('devices_set_brightness', () =>
+      called('devices_set_brightness').length === 1 ? new Promise<void>((_, reject) => (fail = reject)) : never(),
+    );
+    await openDevices();
+    const shown = await openPanel('Đèn AT20');
+    const slider = within(shown).getByRole('slider', { name: 'Độ sáng' });
+    const release = async (value: string) => {
+      fireEvent.input(slider, { target: { value } });
+      await act(async () => {
+        slider.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    };
+    await release('80');
+    expect(slider).toBeEnabled();
+    await release('30');
+    expect(called('devices_set_brightness').map((c) => c.args.value)).toEqual([80, 30]);
+    await act(async () => fail('unavailable'));
+    expect(slider).toHaveValue('30');
+    expect(shown).not.toHaveTextContent('không phản hồi');
   });
 
   it('the controller shows information only, with no way to delete it', async () => {

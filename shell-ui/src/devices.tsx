@@ -20,7 +20,7 @@ import {
   type IconName,
   type Tone,
 } from './ui';
-import { sendKey, type ClassDevices, type Places, type Send } from './useClassDevices';
+import { sendKey, shownPower, type ClassDevices, type Places, type Send } from './useClassDevices';
 
 /** Icon, tint and name of a kind; a kind this build does not know is "other". */
 export const KINDS: Record<string, { icon: IconName; tone: Tone; name: Key }> = {
@@ -168,10 +168,15 @@ function NoDevices({
   );
 }
 
-/** What is counted: an offline device is neither on nor off. */
-export const powerOf = (device: DeviceRow): Power => (device.online === false ? 'unknown' : device.power);
-
 export const roomOf = (device: DeviceRow) => device.room?.trim() || null;
+
+/** What is counted: only what is confirmed. An offline device is neither on nor off. */
+export function powerOf(device: DeviceRow): Power {
+  if (device.online === false) return 'unknown';
+  const channels = device.channels ?? [];
+  if (!channels.some((c) => c.confirmed === false)) return device.power;
+  return channels.some((c) => c.power === 'on' && c.confirmed !== false) ? 'on' : 'unknown';
+}
 
 /** The groups of the devices, in the order they first appear. */
 export function roomsOf(rows: DeviceRow[]): string[] {
@@ -183,11 +188,17 @@ export function Status({
   power,
   send,
   offline,
+  asking,
+  unconfirmed,
   onRetry,
 }: {
+  /** Taken as done without the device saying so. */
+  unconfirmed?: boolean;
   power: Power;
   send?: Send;
   offline?: boolean;
+  /** The service is still asking the device. */
+  asking?: boolean;
   onRetry: (on: boolean) => void;
 }) {
   if (offline) {
@@ -206,6 +217,14 @@ export function Status({
       </span>
     );
   }
+  if (send?.status === 'unconfirmed') {
+    return (
+      <span className="te-dev-status" role="status">
+        <i className="te-dot te-dot-off" aria-hidden="true" />
+        {t('devices.state.notConfirmed')}
+      </span>
+    );
+  }
   if (send?.status === 'failed') {
     return (
       <span className="te-dev-status te-dev-status-bad" role="status">
@@ -216,35 +235,50 @@ export function Status({
       </span>
     );
   }
+  if (asking && power === 'unknown') {
+    return (
+      <span className="te-dev-status" role="status">
+        <span className="te-spin" aria-hidden="true" />
+        {t('devices.state.asking')}
+      </span>
+    );
+  }
   return (
     <span className="te-dev-status">
       <i className={`te-dot te-dot-${power === 'on' ? 'ok' : 'off'}`} aria-hidden="true" />
       {t(power === 'on' ? 'devices.state.on' : power === 'off' ? 'devices.state.off' : 'devices.state.unknown')}
+      {unconfirmed && power !== 'unknown' && <em className="te-dev-unconfirmed">{t('devices.state.unconfirmed')}</em>}
     </span>
   );
 }
 
-/** While it is being sent the switch already shows what was asked, locked; an unknown state is off. */
+/** Never locked by a press: it moves at once, and the next press replaces the one before. */
 export function PowerSwitch({
   label,
   power,
+  confirmed,
   send,
   offline,
   onPress,
 }: {
   label: string;
   power: Power;
+  confirmed?: boolean | null;
   send?: Send;
   offline: boolean;
   onPress: (on: boolean) => void;
 }) {
-  const sending = send?.status === 'sending';
-  // Not confirmed: back to where it was, whatever the list says.
-  const shown = send?.status === 'failed' ? (send.before ?? power) : power;
+  const shown = shownPower(power, confirmed, send);
   // Offline: whatever was last heard of it is not shown as its state.
-  const checked = !offline && (sending ? send.on : shown === 'on');
+  const checked = !offline && shown === 'on';
   return (
-    <Switch label={label} checked={checked} disabled={sending || offline} onToggle={() => onPress(!checked)} />
+    <Switch
+      label={label}
+      checked={checked}
+      unknown={!offline && shown === 'unknown'}
+      disabled={offline}
+      onToggle={() => onPress(!checked)}
+    />
   );
 }
 
@@ -294,6 +328,7 @@ function DeviceCard({
   const many = switchable && channels.length >= 2;
   // Only what the service says: unknown is not offline.
   const offline = device.online === false;
+  const asking = device.pending === true && device.reported === false;
   const only = channels.length === 1 ? channels[0].element : null;
   const onlySend = sends[sendKey(device.id, only)];
   const press = (element: number | null) => (on: boolean) => void onSend(device.id, element, on);
@@ -314,13 +349,21 @@ function DeviceCard({
             <b title={device.name}>{device.name}</b>
           </button>
           {(offline || (switchable && !many)) && (
-            <Status power={device.power} send={onlySend} offline={offline} onRetry={press(only)} />
+            <Status
+              power={device.power}
+              send={onlySend}
+              offline={offline}
+              asking={asking}
+              unconfirmed={channels[0]?.confirmed === false}
+              onRetry={press(only)}
+            />
           )}
         </span>
         {switchable && !many && (
           <PowerSwitch
             label={device.name}
             power={device.power}
+            confirmed={channels[0]?.confirmed}
             send={onlySend}
             offline={offline}
             onPress={press(only)}
@@ -360,11 +403,20 @@ function DeviceCard({
               <li key={channel.element}>
                 <span className="te-dev-name">
                   <span>{label}</span>
-                  {!offline && <Status power={channel.power} send={send} onRetry={press(channel.element)} />}
+                  {!offline && (
+                    <Status
+                      power={channel.power}
+                      send={send}
+                      asking={asking}
+                      unconfirmed={channel.confirmed === false}
+                      onRetry={press(channel.element)}
+                    />
+                  )}
                 </span>
                 <PowerSwitch
                   label={`${device.name} · ${label}`}
                   power={channel.power}
+                  confirmed={channel.confirmed}
                   send={send}
                   offline={offline}
                   onPress={press(channel.element)}
@@ -658,8 +710,9 @@ export function DevicesScreen({
         onClose={() => setAsked(null)}
         onToast={onToast}
         unanswered={Object.entries(devices.sends).some(
-          ([key, send]) => send.status === 'failed' && (JSON.parse(key) as [string])[0] === asked.id,
-        ) || devices.levels[asked.id]?.status === 'failed'}
+          ([key, send]) =>
+            (send.status === 'failed' || send.gaveUp !== undefined) && (JSON.parse(key) as [string])[0] === asked.id,
+        ) || (devices.levels[asked.id] !== undefined && devices.levels[asked.id].status !== 'sending')}
         onDeleted={() => {
           seen.current.delete(asked.id);
           setOpenId((now) => (now === asked.id ? null : now));
