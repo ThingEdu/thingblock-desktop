@@ -2,7 +2,9 @@
 # Static checks of the finished macOS app. Tauri answers a missing frontend file with the home page
 # instead of an error, so a missing piece breaks silently on the user's computer: look for it here.
 #   scripts/check-bundle.sh <ThingEdu.app | .dmg> [<.dmg>] [--profile release|test]
-#                           [--keys-file <file>] [--baseline <older ThingEdu.app>]
+#                           [--keys-file <file>] [--baseline <older ThingEdu.app>] [--notarized]
+# --notarized expects the output of sign-and-notarize-macos.sh (Developer ID, hardened runtime,
+# stapled ticket) instead of the ad-hoc signature of a team build.
 # With an app and a dmg, the app inside the dmg must be the one checked. --baseline only reports what
 # the older app had and this one has not; it does not change the result.
 # The expected values come from this checkout (the version, the staged frontend and link, the lock
@@ -11,13 +13,14 @@
 set -uo pipefail
 
 usage() {
-    echo "usage: $0 <ThingEdu.app|.dmg> [<.dmg>] [--profile release|test] [--keys-file <file>] [--baseline <app>]" >&2
+    echo "usage: $0 <ThingEdu.app|.dmg> [<.dmg>] [--profile release|test] [--keys-file <file>] [--baseline <app>] [--notarized]" >&2
     exit 2
 }
 
 PROFILE=release
 KEYS_FILE=""
 BASELINE=""
+NOTARIZED=""
 TARGET=""
 DMG=""
 while [ $# -gt 0 ]; do
@@ -25,6 +28,7 @@ while [ $# -gt 0 ]; do
         --profile) PROFILE="${2:-}"; shift 2 || usage ;;
         --keys-file) KEYS_FILE="${2:-}"; shift 2 || usage ;;
         --baseline) BASELINE="${2:-}"; shift 2 || usage ;;
+        --notarized) NOTARIZED=1; shift ;;
         -*) usage ;;
         *) if [ -z "$TARGET" ]; then TARGET="$1"; elif [ -z "$DMG" ]; then DMG="$1"; else usage; fi; shift ;;
     esac
@@ -266,11 +270,76 @@ c_signature() {
         codesign --verify --strict "$f" 2>/dev/null || bad "invalid signature: ${f#"$APP"/}"
         # Read the whole answer first: grep -q stopping early would fail the pipe.
         output="$(codesign -dv "$f" 2>&1)"
-        grep -qx 'Signature=adhoc' <<< "$output" || bad "not signed ad-hoc: ${f#"$APP"/}"
+        [ -n "$NOTARIZED" ] || grep -qx 'Signature=adhoc' <<< "$output" || bad "not signed ad-hoc: ${f#"$APP"/}"
     done
     for f in "$RES/bin/arduino-cli" "$RES/device-service/runtime/bin/java"; do
         codesign --verify --strict "$f" 2>/dev/null || bad "invalid or no signature: ${f#"$APP"/}"
     done
+}
+
+# Every Mach-O, also inside jars: what the notary service looks at.
+c_notarized() {
+    local line
+    while IFS= read -r line; do
+        [ -z "$line" ] || bad "$line"
+    done < <(python3 -I - "$APP" "$SCRIPTS" <<'PY'
+import os, subprocess, sys, tempfile, zipfile
+
+app = sys.argv[1]
+sys.path.insert(0, sys.argv[2])
+sys.dont_write_bytecode = True
+from macos_sign import is_macho
+
+problems = []
+def check(path, short):
+    out = subprocess.run(['codesign', '-dvv', path], capture_output=True, text=True, errors='replace').stderr
+    if subprocess.run(['codesign', '--verify', '--strict', path], capture_output=True).returncode:
+        problems.append('invalid signature: ' + short)
+    elif 'Authority=Developer ID Application:' not in out:
+        problems.append('not signed with a Developer ID: ' + short)
+    elif 'runtime' not in out.split('flags=')[1].split()[0]:
+        problems.append('no hardened runtime: ' + short)
+    elif '\nTimestamp=' not in out:
+        problems.append('no secure timestamp: ' + short)
+
+with tempfile.TemporaryDirectory() as tmp:
+    for top, _, files in os.walk(app):
+        for name in files:
+            path = os.path.join(top, name)
+            if os.path.islink(path):
+                continue
+            with open(path, 'rb') as f:
+                head = f.read(8)
+            short = os.path.relpath(path, app)
+            if is_macho(head):
+                check(path, short)
+            elif head[:4] == b'PK\x03\x04':
+                with zipfile.ZipFile(path) as jar:
+                    for info in jar.infolist():
+                        with jar.open(info) as f:
+                            if not is_macho(f.read(8)):
+                                continue
+                        check(jar.extract(info, tmp), short + ' ! ' + info.filename)
+print('\n'.join(problems[:15]))
+if len(problems) > 15:
+    print('and %d more' % (len(problems) - 15))
+PY
+    )
+}
+
+# Gatekeeper's own answer, and the tickets that let it answer without a network.
+c_gatekeeper() {
+    local output
+    output="$(codesign --verify --deep --strict "$APP" 2>&1)" || bad "codesign --verify --deep --strict: $output"
+    output="$(spctl --assess --type execute -vv "$APP" 2>&1)" || bad "spctl app: $output"
+    grep -q 'source=Notarized Developer ID' <<< "$output" || bad "spctl does not call the app notarized"
+    output="$(xcrun stapler validate "$APP" 2>&1)" || bad "no stapled ticket on the app: $output"
+    if [ -z "$DMG" ]; then
+        bad "no dmg given"
+        return
+    fi
+    output="$(spctl --assess --type open --context context:primary-signature -vv "$DMG" 2>&1)" || bad "spctl dmg: $output"
+    output="$(xcrun stapler validate "$DMG" 2>&1)" || bad "no stapled ticket on the dmg: $output"
 }
 
 c_links() {
@@ -361,6 +430,10 @@ check 9 "signatures" c_signature
 check 10 "libraries and links stay inside the app or the system" c_links
 check 11 "notices, and the sources are public" c_licences
 check 12 "dmg holds this app" c_dmg
+if [ -n "$NOTARIZED" ]; then
+    check 13 "Developer ID, hardened runtime, timestamp on every binary" c_notarized
+    check 14 "Gatekeeper accepts, tickets stapled" c_gatekeeper
+fi
 
 if [ -n "$BASELINE" ]; then
     echo
