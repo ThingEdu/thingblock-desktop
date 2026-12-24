@@ -1,17 +1,23 @@
 //! Wiring of the device service into the app: where its package is, when it starts, what the
-//! home window may ask. Allowed in the `home` window only.
+//! windows may ask. The `devices_*` commands are allowed in the `home` window only, the
+//! `editor_devices_*` ones in the programming window only (ADR-12 D2).
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use tauri::{AppHandle, Emitter, Manager, State};
+use serde::Serialize;
+use serde_json::Value;
+use tauri::ipc::{Invoke, InvokeBody, InvokeError};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 use super::bridge::DeviceList;
+use super::editor::{EditorDevices, Snapshot};
 use super::{Config, DeviceService, Keys, Notify, PublicState, Timing};
+use crate::editor_intent::{DeviceIntent, Intent, IntentSlot};
 use crate::identity::commands::IdentityState;
 use crate::identity::Phase;
-use crate::windows::HOME;
+use crate::windows::{self, EDITOR, HOME};
 
 /// Event the home window listens to; carries a `PublicState`.
 pub const CHANGED_EVENT: &str = "devices://changed";
@@ -316,10 +322,12 @@ pub async fn list_for_shell(
     shell: &crate::identity::PublicState,
 ) -> Result<DeviceList, &'static str> {
     allowed(service, shell)?;
-    let devices = service.list_devices().await.map_err(|e| e.code())?;
-    let location = service.location_name().await;
+    let reading = service.read().await.map_err(|e| e.code())?;
     allowed(service, shell)?;
-    Ok(DeviceList { devices, location })
+    Ok(DeviceList {
+        devices: reading.devices,
+        location: reading.location,
+    })
 }
 
 /// The command, under the same checks as the list: before, after, and again right before each
@@ -373,6 +381,146 @@ pub async fn control_for_shell(
         on,
     )
     .await
+}
+
+// ---- the programming window (ADR-12) ------------------------------------------------------
+
+/// The command answered by [`control_from_editor`] instead of `generate_handler!`.
+pub const EDITOR_CONTROL: &str = "editor_devices_control";
+
+fn editor_only(window: &WebviewWindow) -> Result<(), &'static str> {
+    (window.label() == EDITOR)
+        .then_some(())
+        .ok_or("not_allowed")
+}
+
+#[tauri::command]
+pub async fn editor_devices_snapshot(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, DeviceState>,
+    editor: State<'_, EditorDevices>,
+) -> Result<Snapshot, &'static str> {
+    editor_only(&window)?;
+    Ok(editor
+        .snapshot(&state.service, || windows::caller(&app))
+        .await)
+}
+
+/// The stop button: nothing that waits is sent. Not `async`: it takes effect as it arrives.
+#[tauri::command]
+pub fn editor_devices_stop(
+    window: WebviewWindow,
+    editor: State<'_, EditorDevices>,
+) -> Result<(), &'static str> {
+    editor_only(&window)?;
+    editor.pacer.stop();
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct DeviceTarget {
+    kind: &'static str,
+    id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    element: Option<i64>,
+}
+
+impl From<DeviceIntent> for DeviceTarget {
+    fn from(intent: DeviceIntent) -> Self {
+        Self {
+            kind: "device",
+            id: intent.id,
+            element: intent.element,
+        }
+    }
+}
+
+/// The device the person chose to program on the home screen, once.
+#[tauri::command]
+pub async fn editor_devices_take_intent(
+    app: AppHandle,
+    window: WebviewWindow,
+    intents: State<'_, IntentSlot>,
+) -> Result<Option<DeviceTarget>, &'static str> {
+    editor_only(&window)?;
+    let caller = windows::caller(&app).await;
+    if caller.foreign {
+        return Ok(None);
+    }
+    Ok(intents
+        .take_device(windows::signed_in_sub(&caller.shell))
+        .map(DeviceTarget::from))
+}
+
+/// The arguments of `editor_devices_control`; `command` is judged later, after `epoch`.
+fn control_arguments(body: &InvokeBody) -> Option<(u64, String, Value, bool)> {
+    let InvokeBody::Json(body) = body else {
+        return None;
+    };
+    Some((
+        body.get("epoch")?.as_u64()?,
+        body.get("id")?.as_str()?.to_string(),
+        body.get("command")?.clone(),
+        body.get("retry").and_then(Value::as_bool).unwrap_or(false),
+    ))
+}
+
+/// `editor_devices_control`, taken from the invoke handler itself: the count of stops has to be
+/// read the moment the command arrives, in the order the page sent them (an `async` command only
+/// starts later, possibly after a stop that followed it). The capability files are applied before
+/// the invoke handler is reached.
+pub fn control_from_editor(invoke: Invoke) -> bool {
+    let Invoke {
+        message, resolver, ..
+    } = invoke;
+    let webview = message.webview_ref();
+    let app = webview.app_handle().clone();
+    if webview.label() != EDITOR {
+        resolver.reject("not_allowed");
+        return true;
+    }
+    let editor = app.state::<EditorDevices>().inner().clone();
+    let stops = editor.pacer.stops();
+    let arguments = control_arguments(message.payload());
+    resolver.respond_async(async move {
+        let Some((epoch, id, command, retry)) = arguments else {
+            return Err(InvokeError::from("refused"));
+        };
+        let service = app.state::<DeviceState>().service.clone();
+        let caller = {
+            let app = app.clone();
+            move || {
+                let app = app.clone();
+                async move { windows::caller(&app).await }
+            }
+        };
+        editor
+            .control(&service, caller, stops, epoch, &id, &command, retry)
+            .await
+            .map_err(InvokeError::from)
+    });
+    true
+}
+
+/// "Lập trình" on a device card: open the programming window with that device chosen.
+#[tauri::command]
+pub async fn devices_program(
+    app: AppHandle,
+    state: State<'_, DeviceState>,
+    identity: State<'_, IdentityState>,
+    id: String,
+    element: Option<i64>,
+) -> Result<(), &'static str> {
+    let shell = identity.identity.state().await;
+    allowed(&state.service, &shell)?;
+    if id.is_empty() || id.len() > 128 || id.contains('#') {
+        return Err("not_found");
+    }
+    let intent = Intent::Device(DeviceIntent { id, element });
+    windows::open_editor_for(&app, Some(intent))
+        .await
+        .map_err(|_| "unavailable")
 }
 
 /// The service's answer to `sign_in` as the Devices screen needs it: `Ok`, or a stable code.

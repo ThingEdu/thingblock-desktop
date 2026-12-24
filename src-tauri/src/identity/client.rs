@@ -264,6 +264,11 @@ impl ApiClient {
         }
     }
 
+    /// Where the account service is, for the other modules that call it with their own limits.
+    pub fn base(&self) -> &Url {
+        &self.base
+    }
+
     fn url(&self, path: &str) -> Url {
         let mut url = self.base.clone();
         let joined = format!("{}{}", url.path().trim_end_matches('/'), path);
