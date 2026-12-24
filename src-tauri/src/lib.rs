@@ -20,6 +20,7 @@ mod notebook;
 mod pair;
 mod project_file;
 mod projects;
+mod quiet_plugin;
 mod remote_stop;
 #[cfg(target_os = "macos")]
 mod terminate_guard;
@@ -148,7 +149,8 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         )
-        .plugin(tauri_plugin_shell::init())
+        // Used from Rust for the link sidecar only; its page script is left out (`quiet_plugin`).
+        .plugin(quiet_plugin::Quiet(tauri_plugin_shell::init()))
         .plugin(tauri_plugin_dialog::init())
         .manage(LinkSidecarState::default())
         .manage(project_file::ProjectFileState::default())

@@ -55,6 +55,10 @@ mod tests {
         assert!(!app.contains("tauri_plugin_opener::init()"));
         assert!(include_str!("windows.rs").contains(".on_new_window("));
         assert!(!include_str!("../capabilities/editor.json").contains("opener:"));
+        // The shell plugin does the same with a handler of its own.
+        assert!(app.contains(".plugin(quiet_plugin::Quiet(tauri_plugin_shell::init()))"));
+        // The editor's "Giới thiệu" asks for the app's version.
+        assert!(include_str!("../capabilities/editor.json").contains("\"core:default\""));
     }
 
     use super::*;
