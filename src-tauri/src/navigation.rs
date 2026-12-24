@@ -46,6 +46,17 @@ pub fn decide(url: &Url, dev: bool) -> Decision {
 
 #[cfg(test)]
 mod tests {
+    /// "Tìm hiểu thêm" of the editor's library did nothing: the opener plugin caught the click and
+    /// asked for a command no window is allowed to call.
+    #[test]
+    fn a_link_of_the_editor_reaches_the_browser_through_the_new_window_handler() {
+        let app = include_str!("lib.rs");
+        assert!(app.contains(".open_js_links_on_click(false)"));
+        assert!(!app.contains("tauri_plugin_opener::init()"));
+        assert!(include_str!("windows.rs").contains(".on_new_window("));
+        assert!(!include_str!("../capabilities/editor.json").contains("opener:"));
+    }
+
     use super::*;
 
     fn d(url: &str, dev: bool) -> Decision {

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
 import { t, useLang } from '../i18n';
-import { Button, Dialog, EmptyState, Icon, IconBox, Menu, TextField, useEscape, usePress } from '../ui';
+import { BackButton, Button, Dialog, EmptyState, Icon, IconBox, Menu, TextField, useEscape, usePress } from '../ui';
 import { problemCode, projects, type ProjectRow } from './api';
 import type { ProjectListing } from './useProjects';
 import { when } from './when';
@@ -164,6 +164,9 @@ export function ProjectsScreen({
     );
   } else if (listing.kind === 'error') {
     body = <EmptyState icon="cloud" title={t('projects.error')} error actionLabel={t('devices.retry')} onAction={onReload} />;
+  } else if (listing.kind === 'off') {
+    // Reached from the programming window's menu also while there is no cloud saving.
+    body = <EmptyState icon="cloud" title={t('projects.empty.locked')} />;
   } else if (listing.kind !== 'rows') {
     body = (
       <p className="te-devices-wait" role="status">
@@ -192,9 +195,12 @@ export function ProjectsScreen({
 
   return (
     <div className="te-content">
-      <div>
-        <h1>{t('projects.title')}</h1>
-        <p className="te-devices-sub">{t('projects.sub')}</p>
+      <div className="te-projects-head">
+        <BackButton label={t('add.back')} onPress={onBack} />
+        <div>
+          <h1>{t('projects.title')}</h1>
+          <p className="te-devices-sub">{t('projects.sub')}</p>
+        </div>
       </div>
       {body}
       {asked?.kind === 'rename' && (

@@ -1,10 +1,11 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../App';
 import { setLang } from '../i18n';
 import { called, emit, handlers, shellAnswered } from '../test/tauriMock';
+import { LIST_WAIT_MS } from './useProjects';
 import { when } from './when';
 
 const adult = { state: 'signed_in', sub: 'tu_a', kind: 'adult', displayName: 'Cô Lan', remembered: true };
@@ -250,5 +251,42 @@ describe('when a project was saved', () => {
     expect(when(new Date(2026, 11, 23, 9, 35).toISOString(), 'vi', now)).toBe('Hôm qua');
     expect(when(new Date(2026, 11, 20).toISOString(), 'vi', now)).toBe('20/12');
     expect(when('not a date', 'vi', now)).toBe('');
+  });
+});
+
+// The programming window's "Mở bài của tôi…" sends the person here also when there is no cloud.
+describe('the list screen that cannot be filled', () => {
+  const openFromEditor = async () => {
+    await act(async () => emit('shell://home-target', 'projects'));
+    return screen.findByRole('heading', { level: 1, name: 'Bài của tôi' });
+  };
+  const back = async () => {
+    await userEvent.click(main().getByRole('button', { name: 'Quay lại' }));
+    expect(screen.getByRole('heading', { name: 'Sản phẩm' })).toBeInTheDocument();
+  };
+
+  it('says when there is no cloud saving, instead of loading for ever', async () => {
+    await home(refuse('off'));
+    await openFromEditor();
+    expect(await screen.findByText('Lưu đám mây chưa dùng được với tài khoản này.')).toBeInTheDocument();
+    expect(screen.queryByText('Đang tải danh sách…')).toBeNull();
+    await back();
+  });
+
+  it('gives up on an answer that does not come, and offers another try', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await home(() => new Promise(() => undefined));
+      await openFromEditor();
+      expect(screen.getByText('Đang tải danh sách…')).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(LIST_WAIT_MS));
+      expect(screen.getByRole('alert')).toHaveTextContent('Chưa tải được danh sách');
+      const asked = called('projects_list').length;
+      await userEvent.click(main().getByRole('button', { name: 'Thử lại' }));
+      expect(called('projects_list').length).toBe(asked + 1);
+      await back();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

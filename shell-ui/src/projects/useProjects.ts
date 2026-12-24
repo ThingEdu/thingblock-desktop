@@ -13,6 +13,9 @@ export type ProjectListing =
   | { kind: 'error' }
   | { kind: 'rows'; rows: ProjectRow[]; canSave: boolean };
 
+/** An answer later than this is not waited for: the screen offers another try. */
+export const LIST_WAIT_MS = 30_000;
+
 /**
  * The list of the signed-in person. It is read whenever `place` changes to a screen that shows it
  * (also when the home window comes back to the front) and on `reload`; nothing of one account
@@ -33,8 +36,10 @@ export function useProjects(account: string | null, place: 'home' | 'projects' |
     const put = (listing: ProjectListing) => {
       if (mine === latest.current) setHeld({ account, listing });
     };
+    const gaveUp = setTimeout(() => put({ kind: 'error' }), LIST_WAIT_MS);
     projects
       .list()
+      .finally(() => clearTimeout(gaveUp))
       .then((list) =>
         put(
           Array.isArray(list?.projects)
