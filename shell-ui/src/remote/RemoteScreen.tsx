@@ -279,6 +279,10 @@ function body(session: RemoteSession, view: Snapshot, editorOpen: boolean, onOpe
       return (
         <State icon="bt" tone="warn" title="remote.btoff.title" hint="remote.btoff.hint" actions={<Button onPress={find}>{t('devices.retry')}</Button>} />
       );
+    case 'denied':
+      return (
+        <State icon="bt" tone="warn" title="remote.denied.title" hint="remote.denied.hint" actions={<Button onPress={find}>{t('devices.retry')}</Button>} />
+      );
     case 'none':
       return (
         <>

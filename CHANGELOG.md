@@ -9,6 +9,16 @@ preview installer can contain work that no `main`/`master` has yet.
 
 ## Unreleased
 
+## 0.9.0-preview-20261224
+
+Desktop only, macOS arm64 trial build for the team, not published and not yet checked by QA. Editor
+and link are the commits pinned in `components.lock.json` (no device blocks, no cloud save yet).
+
+- The account service is asked for before a refresh token is sent: an outage or a quit while
+  connecting no longer costs the kept sign-in. No sign-in box before the shell has answered.
+- Devices: called "smart devices"; the list keeps reading with the programming window open and waits
+  for a switch to follow; the account is checked again before every command send.
+
 Desktop only (T-439, draft PR, not merged).
 
 - Thing Remote drives a ThingBot over Bluetooth (through the bundled thingblock-link): find,

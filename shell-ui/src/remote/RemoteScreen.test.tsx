@@ -85,6 +85,12 @@ describe('screens', () => {
   it.each([
     ['no robot', { robots: [] }, 'Chưa thấy robot'],
     ['no adapter', { scanError: 'no BLE adapter available' }, 'Bluetooth đang tắt'],
+    // The words of the pinned link (052ac35) when macOS was told "Don't Allow".
+    [
+      'permission refused',
+      { scanError: 'ble error: Bluetooth permission was denied: allow ThingBlock under System Settings > Privacy & Security > Bluetooth' },
+      'Chưa được dùng Bluetooth',
+    ],
     ['no link', { open: false }, 'Bộ nạp robot chưa chạy'],
   ])('%s', async (_, setup, title) => {
     Object.assign(FakeLink.setup, setup);

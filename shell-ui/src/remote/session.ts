@@ -30,7 +30,7 @@ export const FLUSH_MS = 800;
 const FLUSH_ROUNDS = 3;
 const NEAR_RSSI = -65;
 
-export type Phase = 'idle' | 'scanning' | 'list' | 'linking' | 'ready' | 'lost' | 'none' | 'btoff' | 'nofw' | 'nolink';
+export type Phase = 'idle' | 'scanning' | 'list' | 'linking' | 'ready' | 'lost' | 'none' | 'btoff' | 'denied' | 'nofw' | 'nolink';
 
 export interface Robot {
   id: string;
@@ -167,8 +167,9 @@ export class RemoteSession {
       // A scan replaced or cancelled ends with an error nobody waits for.
       if (turn !== this.turn || this.scanId !== id) return;
       this.stopScan();
-      // The link has no state for "Bluetooth is off"; only its own words can tell.
-      this.set({ phase: /adapter|powered|turned off/i.test(error.message) ? 'btoff' : 'none' });
+      // The link has no code for "off" or "not allowed"; only its own words can tell.
+      const text = error.message;
+      this.set({ phase: /permission/i.test(text) ? 'denied' : /adapter|powered|turned off/i.test(text) ? 'btoff' : 'none' });
     });
   }
 
