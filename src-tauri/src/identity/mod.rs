@@ -745,7 +745,9 @@ impl Identity {
         };
         let store = self.shared.store.clone();
         let account = profile.sub.clone();
+        let asked = std::time::Instant::now();
         let loaded = blocking(move || store.load(&account)).await;
+        timed("restore: keychain", asked, "done");
         let raw = match loaded {
             Ok(Some(raw)) => zeroize::Zeroizing::new(raw),
             Ok(None) => {
@@ -860,7 +862,14 @@ impl Identity {
         // Before the token is marked as sent: is the service there at all? A front door answering
         // for a service that is down, or a quit while still connecting, must not leave a mark that
         // costs the session. A refresh already marked is a re-send and follows the schedule.
-        let outcome = if resume_first.is_none() && !api.reachable().await {
+        let asked = std::time::Instant::now();
+        let answers = resume_first.is_some() || api.reachable().await;
+        timed(
+            "refresh: service asked",
+            asked,
+            if answers { "yes" } else { "no" },
+        );
+        let outcome = if !answers {
             refresh::Outcome::NotRotated(ApiFailure::Network)
         } else {
             let mark = resume_first.unwrap_or_else(now_ms);
@@ -883,7 +892,14 @@ impl Identity {
                 }
             }
             let schedule = refresh::Schedule { unit, window_sec };
-            refresh::run(schedule, resume, superseded, || api.refresh(token.expose())).await
+            refresh::run(schedule, resume, superseded, || async {
+                let sent = std::time::Instant::now();
+                let answer = api.refresh(token.expose()).await;
+                let word = if answer.is_ok() { "ok" } else { "failed" };
+                timed("refresh: sent", sent, word);
+                answer
+            })
+            .await
         };
 
         let mut session = self.shared.session.lock().await;
@@ -1075,7 +1091,9 @@ impl Identity {
     /// Look for the kept session and say that it was done, found or not: the screen waits for
     /// this before it offers to sign in.
     pub async fn restore_and_announce(&self) {
+        let started = std::time::Instant::now();
         self.restore().await;
+        timed("restore: finished", started, "done");
         self.shared.restored.store(true, Ordering::SeqCst);
         self.shared.events.restored();
         let state = self.state().await;
@@ -1090,6 +1108,14 @@ impl Identity {
             self.tick().await;
         }
     }
+}
+
+/// How long a step of getting the session back took, in the opt-in trace (see
+/// `device_service::trace`): a word and milliseconds, nothing of the account. A slow "checking the
+/// sign-in" can be the Keychain, the service or a lost answer being sent again.
+fn timed(step: &'static str, since: std::time::Instant, result: &'static str) {
+    let ms = since.elapsed().as_millis().to_string();
+    crate::device_service::trace::note(step, &[("ms", &ms), ("result", result)]);
 }
 
 #[cfg(test)]
