@@ -46,7 +46,7 @@ DEVICES = {"devices": [
     {"id": "t3", "name": "Cam bien", "kind": "sensor", "room": "Lab", "channels": [], "capabilities": ["sensor"]}]}
 STATES = {"states": {"l1": {"on": {"1": True}}, "s2": {"on": {"1": False, "2": False}}, "t3": {"temperature": 27.5}}}
 POSTS = {"n": 0}
-if mode in ("qa_account", "restored"):
+if mode in ("qa_account", "restored", "slow_info"):
     DEVICES = {"devices": []}
     STATES = {"states": {}}
 # Two locations: "Test" (a controller, a light, a four-button switch) and "Tt1" (nothing).
@@ -89,6 +89,8 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path == "/v1/states":
             return self.reply(200, STATES)
         if self.path == "/v1/info":
+            if mode == "slow_info":
+                time.sleep(1)
             info = {"name": "ThingEdges Desktop", "api": 1, "signed_in": True}
             if NEW:
                 if place():
@@ -1835,6 +1837,22 @@ async fn a_location_that_is_not_open_is_listed_as_none_with_the_others_to_choose
     assert!(list.devices.is_empty() && list.locations.is_empty());
     assert_eq!(list.location, None);
     old.service.stop().await;
+}
+
+#[tokio::test]
+async fn an_empty_list_whose_location_could_not_be_read_is_still_loading() {
+    let timing = Timing {
+        location_wait: Duration::from_millis(200),
+        ..fast()
+    };
+    let f = signed_in_fixture("slow_info", timing).await;
+    assert_eq!(
+        commands::list_for_shell(&f.service, &adult("tu_a"))
+            .await
+            .err(),
+        Some("not_ready")
+    );
+    f.service.stop().await;
 }
 
 // ---- the key set shipped inside the app (build-time defaults) -----------------------------------

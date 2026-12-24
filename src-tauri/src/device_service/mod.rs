@@ -836,12 +836,17 @@ impl DeviceService {
 
     /// The open location and the others (`GET /v1/info`, with the shell's token), empty when the
     /// service does not say. The list does not depend on it.
+    #[cfg(test)]
     pub async fn place(&self) -> Place {
+        self.try_place().await.unwrap_or_default()
+    }
+
+    /// `None` when the service could not be asked in time, which is not "no location is open".
+    async fn try_place(&self) -> Option<Place> {
         tokio::time::timeout(self.inner.timing.location_wait, self.read_place())
             .await
             .ok()
             .flatten()
-            .unwrap_or_default()
     }
 
     async fn read_place(&self) -> Option<Place> {
@@ -1021,12 +1026,19 @@ impl DeviceService {
         // The location is read beside the list, with its own short limit (F64).
         let result = match self.ensure_token_if_ready().await {
             Ok(()) => {
-                let (devices, place) = tokio::join!(self.list_devices(), self.place());
-                devices.map(|devices| Reading {
-                    devices,
-                    location: place.name,
-                    location_id: place.id,
-                    locations: place.locations,
+                let (devices, place) = tokio::join!(self.list_devices(), self.try_place());
+                devices.and_then(|devices| {
+                    // Nothing listed and nothing known about the location: ask again later.
+                    if devices.is_empty() && place.is_none() {
+                        return Err(BridgeError::NotReady);
+                    }
+                    let place = place.unwrap_or_default();
+                    Ok(Reading {
+                        devices,
+                        location: place.name,
+                        location_id: place.id,
+                        locations: place.locations,
+                    })
                 })
             }
             Err(e) => Err(e),
