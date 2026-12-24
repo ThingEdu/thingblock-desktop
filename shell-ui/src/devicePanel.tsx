@@ -11,10 +11,12 @@ import { sendKey, type ClassDevices } from './useClassDevices';
 function Brightness({
   value,
   sending,
+  offline,
   onSet,
 }: {
   value: number | undefined;
   sending: boolean;
+  offline: boolean;
   onSet: (value: number) => void;
 }) {
   const [draft, setDraft] = useState<number | null>(null);
@@ -42,7 +44,7 @@ function Brightness({
         max={100}
         aria-label={t('devices.brightness')}
         value={shown ?? 0}
-        disabled={sending}
+        disabled={sending || offline}
         onChange={(e) => setDraft(Number(e.target.value))}
       />
     </div>
@@ -73,13 +75,14 @@ export function DevicePanel({
   const switchable = !isHub && (device.capabilities ?? []).includes('power');
   const many = switchable && channels.length >= 2;
   const only = channels.length === 1 ? channels[0].element : null;
+  const offline = device.online === false;
   const onlySend = devices.sends[sendKey(device.id, only)];
   const level = devices.levels[device.id];
   const elements = many ? channels.map((c) => c.element) : [only];
   const failed = elements
     .map((element) => ({ element, send: devices.sends[sendKey(device.id, element)] }))
     .filter(({ send }) => send?.status === 'failed');
-  const silent = switchable && (failed.length > 0 || level?.status === 'failed');
+  const silent = !offline && switchable && (failed.length > 0 || level?.status === 'failed');
   const retry = () => {
     for (const { element, send } of failed) void devices.send(device.id, element, send!.on);
     if (level?.status === 'failed') void devices.brightness(device.id, level.value);
@@ -100,11 +103,12 @@ export function DevicePanel({
           <IconBox icon={kind.icon} tone={kind.tone} />
           <span className="te-dev-name">
             <b title={device.name}>{device.name}</b>
-            {switchable && !many && !gone && silent && (
+            {!gone && offline && <Status power={device.power} offline onRetry={retry} />}
+            {switchable && !many && !gone && !offline && silent && (
               // The one "Thử lại" is in the box below.
               <span className="te-dev-status te-dev-status-bad">{t('devices.state.noAnswer')}</span>
             )}
-            {switchable && !many && !gone && !silent && (
+            {switchable && !many && !gone && !offline && !silent && (
               <Status power={device.power} send={onlySend} onRetry={retry} />
             )}
           </span>
@@ -129,6 +133,12 @@ export function DevicePanel({
           </p>
         ) : (
           <div className="te-panel-body">
+            {offline && switchable && (
+              <div className="te-panel-warn" role="status">
+                <b>{t('devices.offline.title')}</b>
+                <span>{t('devices.offline.hint')}</span>
+              </div>
+            )}
             {silent && (
               <div className="te-panel-warn" role="status">
                 <b>{t('devices.silent')}</b>
@@ -158,6 +168,7 @@ export function DevicePanel({
                       label={`${device.name} · ${label}`}
                       power={channel.power}
                       send={send}
+                      offline={offline}
                       onPress={(on) => void devices.send(device.id, channel.element, on)}
                     />
                   </div>
@@ -170,14 +181,17 @@ export function DevicePanel({
                   label={device.name}
                   power={device.power}
                   send={onlySend}
+                  offline={offline}
                   onPress={(on) => void devices.send(device.id, only, on)}
                 />
               </div>
             )}
             {!isHub && (device.capabilities ?? []).includes('brightness') && (
               <Brightness
-                value={level?.value ?? device.brightness}
+                // Only while it is on its way: not confirmed, it is back to what the list says.
+                value={offline ? undefined : level?.status === 'sending' ? level.value : device.brightness}
                 sending={level?.status === 'sending'}
+                offline={offline}
                 onSet={(value) => void devices.brightness(device.id, value)}
               />
             )}

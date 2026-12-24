@@ -231,9 +231,9 @@ function DeleteBox(props: BoxProps & DeleteProps) {
         <>
           <p className="te-note">{t('devices.delete.leaves')}</p>
           <p className="te-note">{t('devices.delete.lesson')}</p>
-          {unanswered && (
+          {(device.online === false || unanswered) && (
             <div className="te-panel-warn">
-              <b>{t('devices.silent')}</b>
+              <b>{t(device.online === false ? 'devices.offline.title' : 'devices.silent')}</b>
               <span>{t('devices.delete.reset')}</span>
             </div>
           )}

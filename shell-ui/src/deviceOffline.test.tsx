@@ -1,0 +1,52 @@
+import { act, fireEvent, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+
+import { box, gang, lamp, openDevices, openMenu, openPanel } from './test/devicesApp';
+import { handlers } from './test/tauriMock';
+
+describe('an offline device', () => {
+  it('mockup 08: the panel says why and locks the switches and the brightness', async () => {
+    await openDevices([{ ...lamp, online: false }, gang]);
+    const shown = await openPanel('Đèn AT20');
+    expect(shown).toHaveTextContent('Ngoại tuyến');
+    expect(shown).toHaveTextContent('Thiết bị đang ngoại tuyến');
+    expect(shown).toHaveTextContent('Kiểm tra nguồn điện của thiết bị.');
+    expect(within(shown).getByRole('switch')).toBeDisabled();
+    expect(within(shown).getByRole('slider', { name: 'Độ sáng' })).toBeDisabled();
+    expect(shown).toHaveTextContent('—');
+    // It can still be renamed or deleted.
+    expect(within(shown).getByRole('button', { name: 'Xoá thiết bị' })).toBeEnabled();
+  });
+
+  it('mockup 22: deleting it warns that it may not have been reset', async () => {
+    await openDevices([{ ...lamp, online: false }, gang]);
+    await openMenu('Đèn AT20', 'Xoá');
+    expect(box()).toHaveTextContent('Thiết bị đang ngoại tuyến');
+    expect(box()).toHaveTextContent('Có thể nó chưa được đặt lại để thêm lại ngay.');
+  });
+
+  it('a device whose state is not known says nothing about it', async () => {
+    await openDevices([{ ...lamp, online: null }, gang]);
+    const shown = await openPanel('Đèn AT20');
+    expect(shown).not.toHaveTextContent(/ngoại tuyến/i);
+    expect(within(shown).getByRole('switch')).toBeEnabled();
+  });
+});
+
+it('a brightness that is not confirmed goes back to the value of the list', async () => {
+  handlers.set('devices_set_brightness', () => {
+    throw 'no_answer';
+  });
+  await openDevices();
+  const shown = await openPanel('Đèn AT20');
+  const slider = within(shown).getByRole('slider', { name: 'Độ sáng' });
+  fireEvent.input(slider, { target: { value: '80' } });
+  await act(async () => {
+    slider.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(shown).toHaveTextContent('Thiết bị không phản hồi');
+  expect(slider).toHaveValue('60');
+  await userEvent.click(within(shown).getByRole('button', { name: 'Thử lại' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent('Thiết bị không phản hồi');
+});
