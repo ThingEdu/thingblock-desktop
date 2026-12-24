@@ -1,4 +1,5 @@
-(async () => {
+// Asked by unsaved_question.rs, which calls this function with the number of its question.
+(async (question) => {
   let dirty = true;
   try {
     let objected = false;
@@ -21,5 +22,6 @@
   } catch (_) {
     dirty = true;
   }
-  await window.__TAURI_INTERNALS__.invoke('editor_close_answer', { dirty });
-})();
+  const answer = dirty ? 'dirty' : 'clean';
+  await window.__TAURI_INTERNALS__.invoke('editor_close_answer', { question, answer });
+})
