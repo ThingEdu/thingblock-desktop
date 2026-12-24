@@ -1825,3 +1825,41 @@ button.te-setting {
 .te-session-ended p {
   margin: 0;
 }
+
+/* A long device name takes a second line, as in the mock-up. */
+.te-dev-head .te-dev-name b {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.te-root .te-dev-retry {
+  min-height: 0;
+  padding: 0 2px;
+  line-height: inherit;
+}
+
+.te-metric dd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.te-metric dd::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--te-brand);
+}
+
+.te-metric-purple dd::before {
+  background: var(--te-violet);
+}
+
+.te-metric-teal dd::before {
+  background: var(--te-teal);
+}
+
+.te-metric-orange dd::before {
+  background: var(--te-amber);
+}
