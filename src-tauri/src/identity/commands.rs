@@ -368,7 +368,6 @@ mod tests {
     }
 }
 
-/// What this build can do, for the home screen: which tiles may exist.
 /// Whether the account service answers. A build without one has nothing to reach.
 #[tauri::command]
 pub async fn identity_server_reachable(state: State<'_, IdentityState>) -> Result<bool, ()> {
@@ -391,6 +390,7 @@ pub struct Capabilities {
     pub pair: Option<&'static str>,
 }
 
+/// What this build can do, for the home screen: which tiles may exist.
 #[tauri::command]
 pub fn shell_capabilities(
     state: State<'_, IdentityState>,
