@@ -28,7 +28,7 @@ Other bundled components keep their own licences (see their folders under `Resou
 ## Material Icons (the icons of the desktop screens)
 
 Owner: Google LLC. Licence: Apache License 2.0 (text below). The path data of the "filled" set is
-copied unchanged from the `@material-design-icons/svg` package into
+copied unchanged from the `@material-design-icons/svg` package (version 0.14.15) into
 `shell-ui/src/ui/icons.tsx`, and is compiled into the app's screens.
 
 ## Apache License 2.0

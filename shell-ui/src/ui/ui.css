@@ -1802,3 +1802,26 @@ button.te-setting {
   cursor: default;
   opacity: 1;
 }
+
+/* Where the sign-in will be, while the kept session is looked for. */
+.te-restoring {
+  margin: auto 0;
+  color: var(--te-muted);
+  text-align: center;
+}
+
+/* A session ran out: stays on screen, with the way back to an open programming window. */
+.te-session-ended {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--te-r-field);
+  background: var(--te-error-container);
+  color: var(--te-on-error-container);
+}
+
+.te-session-ended p {
+  margin: 0;
+}

@@ -52,6 +52,8 @@ pub struct PublicState {
     pub remembered: bool,
     /// Why the session ended when it was not the person's doing: `disabled`.
     pub reason: Option<String>,
+    /// The kept session is still being looked for: `guest` does not mean signed out yet.
+    pub restoring: bool,
 }
 
 /// The e-mail is left out: it must not reach a log.
@@ -64,6 +66,7 @@ impl std::fmt::Debug for PublicState {
             .field("display_name", &self.display_name)
             .field("remembered", &self.remembered)
             .field("reason", &self.reason)
+            .field("restoring", &self.restoring)
             .finish_non_exhaustive()
     }
 }
@@ -305,6 +308,7 @@ impl Session {
             email: self.email(),
             remembered: self.remembered,
             reason: self.reason.map(str::to_string),
+            restoring: false,
         }
     }
 }
@@ -364,7 +368,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 }
 
 impl Identity {
-    /// `api` is `None` when the build has no account server address: the app then runs as a guest.
+    /// `api` is `None` when the build has no account server address: nobody can then sign in.
     pub fn new(
         api: Option<ApiClient>,
         store: Arc<dyn SecretStore>,
@@ -392,7 +396,9 @@ impl Identity {
     }
 
     pub async fn state(&self) -> PublicState {
-        self.shared.session.lock().await.public()
+        let mut state = self.shared.session.lock().await.public();
+        state.restoring = !self.is_restored();
+        state
     }
 
     pub fn client(&self) -> Option<&ApiClient> {
@@ -417,7 +423,9 @@ impl Identity {
     }
 
     fn emit(&self, state: &PublicState) {
-        self.shared.events.changed(state);
+        let mut state = state.clone();
+        state.restoring = !self.is_restored();
+        self.shared.events.changed(&state);
     }
 
     // ---- sign-in calls -------------------------------------------------------------------
@@ -1035,11 +1043,19 @@ impl Identity {
         }
     }
 
-    /// Restore, then keep the session fresh for as long as the app runs.
-    pub async fn run(self) {
+    /// Look for the kept session and say that it was done, found or not: the screen waits for
+    /// this before it offers to sign in.
+    pub async fn restore_and_announce(&self) {
         self.restore().await;
         self.shared.restored.store(true, Ordering::SeqCst);
         self.shared.events.restored();
+        let state = self.state().await;
+        self.emit(&state);
+    }
+
+    /// Restore, then keep the session fresh for as long as the app runs.
+    pub async fn run(self) {
+        self.restore_and_announce().await;
         loop {
             tokio::time::sleep(self.shared.timing.tick).await;
             self.tick().await;

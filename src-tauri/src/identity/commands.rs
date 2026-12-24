@@ -142,9 +142,7 @@ pub fn install(app: &AppHandle, data_dir: &Path) {
         ApiClient::with_headers(base, env!("CARGO_PKG_VERSION"), CALL_TIMEOUT, headers)
     });
     if api.is_none() {
-        log::info!(
-            "no account server address in this build: sign-in is off, the app runs as a guest"
-        );
+        log::info!("no account server address in this build: sign-in is off, so no product opens");
     }
     let identity = Identity::new(
         api,

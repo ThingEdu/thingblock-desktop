@@ -2,6 +2,7 @@ import { t, useLang } from './i18n';
 import { PRODUCTS, type ProductId } from './products';
 import type { TileId } from './tiles';
 import { DeviceBand, ProductCard, Products } from './ui';
+import { UnsavedWork } from './UnsavedWork';
 
 /** Signed in: the products side by side, the class devices apart underneath. */
 export function HomeScreen({
@@ -10,6 +11,7 @@ export function HomeScreen({
   count,
   onProduct,
   onDevices,
+  onBackToEditor,
 }: {
   tiles: TileId[];
   offline: boolean;
@@ -17,11 +19,18 @@ export function HomeScreen({
   count: { n: number; on: number } | null;
   onProduct: (id: ProductId) => void | Promise<unknown>;
   onDevices: () => void;
+  /** Given while a programming window from before the session ran out is still open. */
+  onBackToEditor?: () => Promise<void>;
 }) {
   useLang();
   const devices = tiles.includes('devices');
   return (
     <div className="te-content">
+      {onBackToEditor && (
+        <div className="te-session-ended" role="status">
+          <UnsavedWork onBack={onBackToEditor} />
+        </div>
+      )}
       <h2 className="te-content-title">{t('products.title')}</h2>
       <Products>
         {PRODUCTS.filter((p) => tiles.includes(p.id)).map((p) => (

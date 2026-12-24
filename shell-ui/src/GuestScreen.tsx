@@ -4,6 +4,7 @@ import { SignInPanel, type CardView } from './account/SignInPanel';
 import { setLang, t, useLang } from './i18n';
 import { LANGUAGES } from './languages';
 import { PRODUCTS } from './products';
+import { UnsavedWork } from './UnsavedWork';
 import { Brand, DeviceBand, Icon, Menu, NetworkBanner, ProductCard, Products, Split } from './ui';
 
 function watchNetwork(changed: () => void) {
@@ -18,18 +19,29 @@ function watchNetwork(changed: () => void) {
 /** Nobody is signed in: the three products and the devices are introduced, nothing of them opens. */
 export function GuestScreen({
   devices,
+  restoring,
   card,
   onCard,
   expiredEmail,
   disabled,
+  ended,
+  editorOpen,
+  onBackToEditor,
   toast,
 }: {
   /** The build can show class devices. */
   devices: boolean;
+  /** The kept session is still being looked for: no sign-in is offered yet. */
+  restoring: boolean;
   card: CardView;
   onCard: (view: CardView) => void;
   expiredEmail: string;
   disabled: boolean;
+  /** A session ran out; the sentence stays until the next sign-in. */
+  ended: boolean;
+  /** The programming window of that session is still open. */
+  editorOpen: boolean;
+  onBackToEditor: () => Promise<void>;
   toast: (text: string) => void;
 }) {
   const lang = useLang();
@@ -68,14 +80,27 @@ export function GuestScreen({
         </>
       }
     >
-      <SignInPanel
-        view={card}
-        onView={onCard}
-        expiredEmail={expiredEmail}
-        disabled={disabled}
-        offline={!online}
-        toast={toast}
-      />
+      {/* A switched-off account has its own sentence in the sign-in column. */}
+      {ended && (!disabled || editorOpen) && (
+        <div className="te-session-ended" role="status">
+          {!disabled && <p>{t('session.ended')}</p>}
+          {editorOpen && <UnsavedWork onBack={onBackToEditor} />}
+        </div>
+      )}
+      {restoring ? (
+        <p className="te-restoring" role="status">
+          {t('session.restoring')}
+        </p>
+      ) : (
+        <SignInPanel
+          view={card}
+          onView={onCard}
+          expiredEmail={expiredEmail}
+          disabled={disabled}
+          offline={!online}
+          toast={toast}
+        />
+      )}
     </Split>
   );
 }

@@ -12,14 +12,13 @@ export function displayName(state: IdentityState): string {
 
 interface Props {
   state: IdentityState;
-  editorOpen: boolean;
   /** Esc; the sidebar is the other way out. */
   onBack: () => void;
   onSignedOut: () => void;
 }
 
 /** Who is signed in, the language, the version, and the one place to sign out. */
-export function AccountScreen({ state, editorOpen, onBack, onSignedOut }: Props) {
+export function AccountScreen({ state, onBack, onSignedOut }: Props) {
   const lang = useLang();
   const [confirming, setConfirming] = useState(false);
   const [version, setVersion] = useState('');
@@ -38,7 +37,8 @@ export function AccountScreen({ state, editorOpen, onBack, onSignedOut }: Props)
   // keeps the person signed in.
   const signOut = async () => {
     try {
-      if (editorOpen && !(await identity.closeEditorForSignOut())) return;
+      // Always asked: the shell answers at once when there is no programming window.
+      if (!(await identity.closeEditorForSignOut())) return;
       await identity.logout();
       onSignedOut();
     } finally {
