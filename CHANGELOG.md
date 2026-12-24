@@ -26,7 +26,12 @@ yet). macOS arm64.
   phản hồi" and the switch goes back, also when the list already shows what was asked. A device the
   service reports offline says "Ngoại tuyến" and cannot be switched.
 - A switch's unnamed channels read "Nút 1" to "Nút 4", not their internal numbers.
-- Needs the device service of `components.lock.json` (ThingEdges, commit `f84d704`).
+- A device that has not said its state since the location was opened reads "Đang lấy trạng thái…",
+  then "Chưa rõ trạng thái": its switch is in the middle and it is counted neither as on nor off.
+  "Làm mới" has the devices asked again.
+- "Bài của tôi" says when there is no cloud saving instead of loading for ever; "Tìm hiểu thêm" in
+  the block editor opens the browser.
+- Needs the device service of `components.lock.json` (ThingEdges, commit `88fec52`).
 
 Second trial features (T-444, draft PR, not merged, no bundle built yet). macOS arm64.
 
