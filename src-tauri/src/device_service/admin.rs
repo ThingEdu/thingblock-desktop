@@ -19,6 +19,11 @@ use super::{protocol, ControlError, DeviceService};
 use crate::identity::commands::IdentityState;
 use crate::identity::PublicState;
 
+/// Renaming a device or a channel is off (F107): the SDK's label update the service uses also
+/// overwrites `fav`, `cdev` and `firmCode` on Rogo's server, and renaming back does not restore
+/// them (an infrared device changes type). Turn on with a service that sends the label alone.
+pub const RENAME_AVAILABLE: bool = false;
+
 /// The longest name the service takes.
 const MAX_NAME: usize = 64;
 
@@ -177,6 +182,23 @@ where
     F: Fn() -> Fut,
     Fut: Future<Output = PublicState>,
 {
+    edit_for_with(service, current, edit, RENAME_AVAILABLE).await
+}
+
+/// [`edit_for`] with the rename switch given (the tests keep the renaming itself covered).
+pub(super) async fn edit_for_with<F, Fut>(
+    service: &DeviceService,
+    current: F,
+    edit: Edit,
+    rename: bool,
+) -> Result<(), &'static str>
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = PublicState>,
+{
+    if !rename && matches!(edit, Edit::Rename { .. } | Edit::RenameChannel { .. }) {
+        return Err("not_available");
+    }
     let pressed = current().await;
     allowed(service, &pressed)?;
     let (Edit::Rename { id, .. }

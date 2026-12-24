@@ -264,6 +264,9 @@ scroll, only Devices scrolls vertically.
   check runs with the service's stdin already in hand: adult, same account as when the button was
   pressed. A new command of this kind must use it, be granted to `home` only, and get the tests of
   `device_service/tests/` (wrong account, account changing between press and send).
+- Renaming a device or a channel is off (`admin::RENAME_AVAILABLE`, F107): the service's label
+  update overwrites other fields of the device on Rogo's server. The screens learn it from
+  `shell_capabilities.deviceRename`.
 - Delete needs `confirm` from the screen and again in the line; the controller is refused. So does
   `pair_select`, because the service writes the device to the controller as soon as it has
   identified it.

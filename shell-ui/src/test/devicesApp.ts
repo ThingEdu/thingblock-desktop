@@ -38,9 +38,9 @@ export interface Home {
   locations: unknown[];
 }
 
-export async function openDevices(devices: unknown[] = [gang, lamp, hub]) {
+export async function openDevices(devices: unknown[] = [gang, lamp, hub], deviceRename = true) {
   const home: Home = { devices, location: 'Test', locationId: 'h1', locations: places };
-  handlers.set('shell_capabilities', () => ({ devices: true, notebook: true, pair: 'test' }));
+  handlers.set('shell_capabilities', () => ({ devices: true, notebook: true, pair: 'test', deviceRename }));
   handlers.set('identity_state', () => adult);
   handlers.set('devices_state', () => ready);
   handlers.set('devices_list', () => ({ ...home }));

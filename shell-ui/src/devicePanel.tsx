@@ -60,7 +60,9 @@ export function DevicePanel({
   onClose,
   onAsk,
   onProgram,
+  canRename,
 }: {
+  canRename: boolean;
   device: DeviceRow;
   /** No longer in the list that was last read: nothing can be done with it. */
   gone: boolean;
@@ -113,7 +115,7 @@ export function DevicePanel({
               <Status power={device.power} send={onlySend} onRetry={retry} />
             )}
           </span>
-          {!gone && (
+          {!gone && canRename && (
             <button
               type="button"
               className="te-icon-btn"
@@ -157,14 +159,16 @@ export function DevicePanel({
                     <span className="te-panel-label" title={label}>
                       {label}
                     </span>
-                    <button
-                      type="button"
-                      className="te-icon-btn"
-                      aria-label={t('devices.rename.of', { name: label })}
-                      onClick={() => onAsk({ kind: 'channel', id: device.id, element: channel.element })}
-                    >
-                      <Icon name="edit" size={16} />
-                    </button>
+                    {canRename && (
+                      <button
+                        type="button"
+                        className="te-icon-btn"
+                        aria-label={t('devices.rename.of', { name: label })}
+                        onClick={() => onAsk({ kind: 'channel', id: device.id, element: channel.element })}
+                      >
+                        <Icon name="edit" size={16} />
+                      </button>
+                    )}
                     <PowerSwitch
                       label={`${device.name} · ${label}`}
                       confirmed={channel.confirmed}

@@ -304,6 +304,7 @@ function ProgramLink({ name, onPress }: { name: string; onPress: () => Promise<v
 
 /** What a card can be asked to do besides switching. */
 interface CardActions {
+  canRename: boolean;
   onOpen: (id: string) => void;
   onAsk: (ask: Ask) => void;
   onProgram?: (id: string) => Promise<void>;
@@ -319,6 +320,7 @@ function DeviceCard({
   onAsk,
   onProgram,
   fresh,
+  canRename,
 }: { device: DeviceRow; fresh: boolean } & CardActions &
   Pick<ClassDevices, 'sends'> & {
     onSend: ClassDevices['send'];
@@ -376,7 +378,7 @@ function DeviceCard({
           icon="more"
           label={t('devices.options', { name: device.name })}
           options={[
-            { value: 'rename', icon: 'edit', label: t('devices.rename') },
+            ...(canRename ? [{ value: 'rename' as const, icon: 'edit' as const, label: t('devices.rename') }] : []),
             { value: 'room', icon: 'devices', label: t('devices.room.change') },
             ...(switchable && onProgram
               ? [{ value: 'program' as const, icon: 'blocks' as const, label: t('devices.program') }]
@@ -593,7 +595,9 @@ export function DevicesScreen({
   onToast,
   adding,
   onAdding,
+  canRename,
 }: {
+  canRename: boolean;
   adding: boolean;
   onAdding: (open: boolean) => void;
   devices: ClassDevices;
@@ -657,6 +661,7 @@ export function DevicesScreen({
   } else {
     body = (
       <DeviceGrid
+        canRename={canRename}
         rows={listing.rows}
         devices={devices}
         onProgram={onProgram}
@@ -696,6 +701,7 @@ export function DevicesScreen({
     )}
     {open && (
       <DevicePanel
+        canRename={canRename}
         device={open}
         gone={!rows?.some((d) => d.id === open.id)}
         devices={devices}

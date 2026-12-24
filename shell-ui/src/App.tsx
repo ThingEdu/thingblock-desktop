@@ -282,7 +282,7 @@ export function App() {
   const home = () => setScreen('home');
   let body;
   if (shown === 'devices') {
-    body = <DevicesScreen devices={devices} onBack={home} onProgram={program} onChoose={chooseLocation} onToast={showToast} adding={adding} onAdding={setAdding} />;
+    body = <DevicesScreen devices={devices} onBack={home} onProgram={program} onChoose={chooseLocation} onToast={showToast} adding={adding} onAdding={setAdding} canRename={caps.deviceRename === true} />;
   } else if (shown === 'projects') {
     body = (
       <ProjectsScreen

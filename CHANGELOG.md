@@ -13,8 +13,9 @@ Full device management on the computer (T-448, draft PR on top of T-447, not mer
 yet). macOS arm64.
 
 - A side panel per device: switches, brightness of lamps that have it, group and type.
-- Rename a device or a channel, move a device to another group, delete it (asked first; the central
-  controller cannot be deleted).
+- Move a device to another group, delete it (asked first; the central controller cannot be
+  deleted). Renaming devices and channels is built and switched off: the service's update also
+  overwrites other fields of the device on Rogo's server.
 - Add a Bluetooth Mesh device through the central controller, confirmed before it is written. Not yet
   tried on real hardware.
 - "Bài của tôi" says when there is no cloud saving instead of loading for ever; "Tìm hiểu thêm" in

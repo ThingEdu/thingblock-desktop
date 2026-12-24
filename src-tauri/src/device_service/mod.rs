@@ -5,7 +5,8 @@
 //! process that only exchanges data with the shell, never linked into it. Rules kept here:
 //! - the profile in `ready` must be the one this build expects (`test` build: `test`, `release`
 //!   build: `release`); anything else stops the service and the Devices tile stays hidden;
-//! - Rogo keys travel only in the child's environment, never on the command line, never logged;
+//! - Rogo keys travel only in a private file in the child's working directory (`KEYS_PROPERTIES`),
+//!   never in its environment or on its command line, never logged;
 //! - a password is written to the service only at the moment the person types it and is wiped
 //!   after the write; it is never stored;
 //! - nothing outlives the app: stdin is closed, the exit awaited for `stop_wait` (10 s), then

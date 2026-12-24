@@ -28,7 +28,7 @@ async fn home() -> Fixture {
 }
 
 async fn run(f: &Fixture, shell: &Shell, edit: Edit) -> Result<(), &'static str> {
-    admin::edit_for(&f.service, || std::future::ready(shell.clone()), edit).await
+    admin::edit_for_with(&f.service, || std::future::ready(shell.clone()), edit, true).await
 }
 
 fn rename(id: &str, name: &str) -> Edit {
@@ -189,7 +189,7 @@ async fn an_account_that_changes_between_the_press_and_the_send_sends_nothing() 
     student.kind = Some(Kind::Student);
     for then in [adult("tu_b"), signed_out, student] {
         for edit in every_edit() {
-            let result = admin::edit_for(&f.service, changing(then.clone()), edit).await;
+            let result = admin::edit_for_with(&f.service, changing(then.clone()), edit, true).await;
             assert_eq!(result, Err("not_signed_in"));
         }
         assert_eq!(
@@ -254,6 +254,41 @@ async fn brightness_is_one_command_from_0_to_100() {
     f.service.stop().await;
 }
 
+/// F107: the SDK's label update also overwrites `fav`, `cdev` and `firmCode` on Rogo's server, and
+/// renaming back does not bring them back. Off until the service sends the label alone.
+#[tokio::test]
+async fn a_rename_is_not_available_and_nothing_is_sent() {
+    let f = home().await;
+    let shell = adult("tu_a");
+    for edit in [rename("at20", "Den moi"), channel(2, "Quat")] {
+        let current = || std::future::ready(shell.clone());
+        assert_eq!(
+            admin::edit_for(&f.service, current, edit).await,
+            Err("not_available")
+        );
+    }
+    assert!(written(&f.config).is_empty());
+    assert!(!sent_commands(&f.config)
+        .iter()
+        .any(|c| c.starts_with("rename")));
+    const { assert!(!admin::RENAME_AVAILABLE) };
+    f.service.stop().await;
+}
+
+/// The two command words are written in one place, so the switch there closes every way.
+#[test]
+fn only_one_place_of_the_shell_writes_a_rename() {
+    for (file, text) in [
+        ("mod.rs", include_str!("../mod.rs")),
+        ("commands.rs", include_str!("../commands.rs")),
+        ("editor.rs", include_str!("../editor.rs")),
+        ("pairing.rs", include_str!("../pairing.rs")),
+        ("lib.rs", include_str!("../../lib.rs")),
+    ] {
+        assert!(!text.contains("\"rename_"), "{file}");
+    }
+}
+
 #[test]
 fn only_the_home_window_has_the_commands_that_change_devices() {
     for command in [
@@ -296,7 +331,7 @@ async fn real_package_demo_renames_moves_and_deletes_its_fake_devices() {
         .unwrap();
     let shell = adult("tu_a");
     let current = || std::future::ready(shell.clone());
-    let run = |edit: Edit| admin::edit_for(&service, current, edit);
+    let run = |edit: Edit| admin::edit_for_with(&service, current, edit, true);
     let rooms = admin::rooms_for(&service, current).await.unwrap();
     println!("rooms: {rooms:?}");
     let kitchen = rooms.iter().find(|r| r.name == "Kitchen").unwrap();
