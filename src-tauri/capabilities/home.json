@@ -27,6 +27,7 @@
     "allow-identity-verify-email",
     "allow-notebook-open",
     "allow-open-editor",
+    "allow-projects-cancel-open",
     "allow-projects-delete",
     "allow-projects-download",
     "allow-projects-list",

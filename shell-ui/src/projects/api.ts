@@ -23,6 +23,7 @@ export function problemCode(error: unknown): string {
 
 export const projects = {
   list: () => invoke<ProjectList>('projects_list'),
+  cancelOpen: () => invoke<void>('projects_cancel_open'),
   open: (id: string, title: string) => invoke<void>('projects_open', { id, title }),
   rename: (id: string, title: string) => invoke<unknown>('projects_rename', { id, title }),
   remove: (id: string) => invoke<void>('projects_delete', { id }),

@@ -89,6 +89,7 @@ export function ProjectsScreen({
   onOpen,
   onStartEditor,
   opening,
+  onCancelOpen,
   toast,
 }: {
   listing: ProjectListing;
@@ -98,6 +99,7 @@ export function ProjectsScreen({
   onStartEditor: () => Promise<void>;
   /** The title of the project being fetched. */
   opening: string | null;
+  onCancelOpen: () => Promise<void>;
   toast: (text: string) => void;
 }) {
   useLang();
@@ -141,9 +143,14 @@ export function ProjectsScreen({
   let body;
   if (opening !== null) {
     body = (
-      <p className="te-devices-wait" role="status">
-        {t('projects.opening', { title: opening })}
-      </p>
+      <>
+        <p className="te-devices-wait" role="status">
+          {t('projects.opening', { title: opening })}
+        </p>
+        <Button variant="secondary" onPress={onCancelOpen}>
+          {t('login.cancel')}
+        </Button>
+      </>
     );
   } else if (listing.kind === 'offline') {
     body = (

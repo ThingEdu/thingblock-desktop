@@ -105,6 +105,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
             projects::commands::projects_rename,
             projects::commands::projects_delete,
             projects::commands::projects_download,
+            projects::commands::projects_cancel_open,
             projects::commands::projects_open
         ]);
     move |invoke| {

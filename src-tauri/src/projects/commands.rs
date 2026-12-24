@@ -216,6 +216,17 @@ pub async fn projects_download(
     Ok("saved")
 }
 
+/// "Huỷ" while a project is being fetched.
+#[tauri::command]
+pub fn projects_cancel_open(
+    window: WebviewWindow,
+    projects: State<'_, Projects>,
+) -> Result<(), Problem> {
+    only(&window, HOME)?;
+    projects.cancel_open();
+    Ok(())
+}
+
 /// Open a saved project in the programming window.
 #[tauri::command]
 pub async fn projects_open(
