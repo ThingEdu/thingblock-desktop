@@ -271,6 +271,20 @@ impl ApiClient {
         url
     }
 
+    /// Is the service itself answering? Asked with no token at all, before a refresh token is
+    /// put on the wire. `GET /v1/me` is a public route: without a token the service refuses it.
+    /// A refusal (4xx) means the request gets through; no answer, a 5xx (the edge in front of a
+    /// service that is down answers 530) or a page that is not the service's (a captive portal)
+    /// means it does not.
+    pub async fn reachable(&self) -> bool {
+        match self.send(self.http.get(self.url("/v1/me"))).await {
+            Ok(body) => body.get("ok").and_then(Value::as_bool).is_some(),
+            Err(ApiFailure::Refused(e)) => e.status < 500,
+            Err(ApiFailure::Server { status }) => (400..500).contains(&status),
+            Err(ApiFailure::Network | ApiFailure::Timeout | ApiFailure::Lost) => false,
+        }
+    }
+
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<Value, ApiFailure> {
         let response = request.send().await.map_err(|e| {
             if e.is_connect() {
