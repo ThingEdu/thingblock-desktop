@@ -3,6 +3,8 @@ import type { IdentityState } from './account/identity';
 export interface Capabilities {
   /** The device service is bundled and wired in this build. */
   devices: boolean;
+  /** The build has the device service, running or not. */
+  devicesBundled?: boolean;
   /** The build knows both addresses of its server pair. */
   notebook: boolean;
   pair?: 'test' | 'release' | 'local' | null;

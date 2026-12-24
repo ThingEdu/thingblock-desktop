@@ -34,6 +34,7 @@
     "allow-projects-open",
     "allow-projects-rename",
     "allow-remote-stopped",
-    "allow-shell-capabilities"
+    "allow-shell-capabilities",
+    "allow-identity-server-reachable"
   ]
 }

@@ -652,6 +652,27 @@ async fn an_unreachable_service_is_offline_not_a_crash() {
     );
 }
 
+/// What the front page asks: the service refusing an unsigned call is a service that answers, a
+/// gateway that cannot reach it is not.
+#[tokio::test]
+async fn the_front_page_reachability_tells_the_service_from_a_dead_gateway() {
+    for (answer, reachable) in [
+        (
+            ResponseTemplate::new(401)
+                .set_body_json(json!({"ok": false, "error": {"code": "AUTH_REQUIRED"}})),
+            true,
+        ),
+        (ResponseTemplate::new(530), false),
+    ] {
+        let f = fixture().await;
+        Mock::given(wiremock::matchers::method("GET"))
+            .respond_with(answer)
+            .mount(&f.server)
+            .await;
+        assert_eq!(f.identity.client().unwrap().reachable().await, reachable);
+    }
+}
+
 #[tokio::test]
 async fn a_call_that_takes_too_long_reports_a_timeout() {
     let f = fixture().await;

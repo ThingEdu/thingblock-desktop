@@ -53,15 +53,12 @@ export function HomeScreen({
       </Products>
       {recent}
       {devices && (
-        <>
-          <h2 className="te-content-title">{t('home.tile.devices')}</h2>
-          <DeviceBand
-            title={t('band.title')}
-            line={count ? t(count.n === 1 ? 'band.countOne' : 'band.count', { n: count.n, on: count.on }) : undefined}
-            disabled={offline}
-            onPress={onDevices}
-          />
-        </>
+        <DeviceBand
+          title={t('band.title')}
+          line={count ? t(count.n === 1 ? 'band.countOne' : 'band.count', { n: count.n, on: count.on }) : undefined}
+          disabled={offline}
+          onPress={onDevices}
+        />
       )}
     </div>
   );

@@ -119,6 +119,7 @@ export const identity = {
     invoke<void>('devices_control', { id, element, on }),
   devicesState: () => invoke<DevicesState>('devices_state'),
   capabilities: () => invoke<Capabilities>('shell_capabilities'),
+  serverReachable: () => invoke<boolean>('identity_server_reachable'),
   openNotebook: () => invoke<NotebookResult>('notebook_open'),
   openWeb: (page: 'register' | 'join') => invoke<OpenedWeb>('identity_open_web', { page }),
   editorIsOpen: () => invoke<boolean>('editor_is_open'),

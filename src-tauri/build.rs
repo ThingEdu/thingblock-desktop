@@ -45,6 +45,7 @@ const COMMANDS: &[&str] = &[
     "remote_stopped",
     "set_window_title",
     "shell_capabilities",
+    "identity_server_reachable",
     "show_home_window",
     "write_project_file",
 ];

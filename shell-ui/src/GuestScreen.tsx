@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
 import { SignInPanel, type CardView } from './account/SignInPanel';
+import { useServerReachable } from './account/useServerReachable';
 import { setLang, t, useLang } from './i18n';
 import { LANGUAGES } from './languages';
 import { PRODUCTS } from './products';
@@ -29,7 +30,7 @@ export function GuestScreen({
   onBackToEditor,
   toast,
 }: {
-  /** The build can show class devices. */
+  /** The build has class devices. */
   devices: boolean;
   /** The kept session is still being looked for: no sign-in is offered yet. */
   restoring: boolean;
@@ -45,7 +46,9 @@ export function GuestScreen({
   toast: (text: string) => void;
 }) {
   const lang = useLang();
-  const online = useSyncExternalStore(watchNetwork, () => navigator.onLine);
+  const network = useSyncExternalStore(watchNetwork, () => navigator.onLine);
+  const reachable = useServerReachable(network);
+  const online = network && reachable;
   return (
     <Split
       hero={

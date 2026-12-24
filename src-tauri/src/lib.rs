@@ -89,6 +89,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
             identity::commands::identity_open_web,
             notebook::notebook_open,
             identity::commands::shell_capabilities,
+            identity::commands::identity_server_reachable,
             device_service::commands::devices_state,
             device_service::commands::devices_list,
             device_service::commands::devices_control,

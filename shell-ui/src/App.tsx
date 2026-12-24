@@ -249,7 +249,7 @@ export function App() {
     return (
       <div className="te-root">
         <GuestScreen
-          devices={caps.devices}
+          devices={caps.devices || caps.devicesBundled === true}
           restoring={identityState.restoring === true && state === 'guest'}
           card={card}
           onCard={setCard}

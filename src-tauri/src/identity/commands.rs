@@ -369,10 +369,22 @@ mod tests {
 }
 
 /// What this build can do, for the home screen: which tiles may exist.
+/// Whether the account service answers. A build without one has nothing to reach.
+#[tauri::command]
+pub async fn identity_server_reachable(state: State<'_, IdentityState>) -> Result<bool, ()> {
+    Ok(match state.identity.client() {
+        Some(client) => client.reachable().await,
+        None => true,
+    })
+}
+
 #[derive(Debug, Serialize)]
 pub struct Capabilities {
     /// The device service is bundled and wired (not yet in this build).
     pub devices: bool,
+    /// The build has the device service, running or not: the front page introduces it.
+    #[serde(rename = "devicesBundled")]
+    pub devices_bundled: bool,
     /// Notebook needs both addresses of the build's server pair.
     pub notebook: bool,
     /// `test`, `release`, `local`, or none for a guest-only build.
@@ -386,6 +398,7 @@ pub fn shell_capabilities(
 ) -> Capabilities {
     Capabilities {
         devices: devices.service.state().tile_visible(),
+        devices_bundled: devices.service.state().state != "absent",
         notebook: state.web.is_some() && state.identity.client().is_some(),
         pair: option_env!("THINGEDU_PAIR"),
     }

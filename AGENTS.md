@@ -295,6 +295,10 @@ text at 200%): it must not cover a control.
   header that the real proxy would add; it exists in debug builds only (compiled out with
   `#[cfg(debug_assertions)]`) and only applies to a service on this computer. A release build
   never sends it.
+- The front page also asks whether the service answers (`identity_server_reachable`, a GET with no
+  account: any answer counts except a gateway status): while it does not, it says there is no
+  network and locks the sign-in, asking again every 10 s. The devices strip there follows
+  `devicesBundled`, not whether the device service is running.
 - The home page carries a strict Content-Security-Policy as a `<meta>` tag (`shell-ui/index.html`);
   keep inline scripts and inline styles out of `shell-ui`.
 - Tests: `cargo test` (mock HTTP server, fake secret store). Against a real local service:

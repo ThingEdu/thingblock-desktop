@@ -90,6 +90,23 @@ describe('front page, signed out (AC3)', () => {
     expect(screen.queryByRole('complementary')).toBeNull();
   });
 
+  it('keeps the devices strip while the device service of the build is not running', async () => {
+    handlers.set('shell_capabilities', () => ({ ...release, devices: false, devicesBundled: true }));
+    render(<App />);
+    await shellAnswered();
+    expect(await screen.findByText('Thiết bị thông minh')).toBeInTheDocument();
+  });
+
+  it('says there is no network and locks the sign-in when the service cannot be reached', async () => {
+    handlers.set('shell_capabilities', () => release);
+    handlers.set('identity_server_reachable', () => false);
+    render(<App />);
+    await shellAnswered();
+    expect(await screen.findByText('Chưa có mạng')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Đăng nhập' })).toBeDisabled();
+    expect(screen.getByText('Thiết bị thông minh')).toBeInTheDocument();
+  });
+
   it('does not introduce devices in a build without the device service', async () => {
     render(<App />);
     await shellAnswered();
@@ -154,8 +171,7 @@ describe('the frame after sign-in (AC5)', () => {
       'Thing Notebook',
       'Thing Remote',
     ]);
-    // F84: the section of the home screen and of the sidebar carries the screen's name.
-    expect(screen.getByRole('heading', { level: 2, name: 'Thiết bị thông minh' })).toBeInTheDocument();
+    // F84: the group of the sidebar carries the screen's name; the home strip names itself.
     const devices = within(side().getByRole('navigation', { name: 'Thiết bị thông minh' }));
     expect(devices.getByRole('button', { name: 'Thiết bị thông minh' })).toBeEnabled();
     const bar = within(screen.getByRole('banner'));
@@ -194,6 +210,8 @@ describe('home screen (AC6)', () => {
     handlers.set('devices_list', () => new Promise((resolve) => (answer = resolve)));
     await signedIn();
     expect(main().getByRole('button', { name: /^Thiết bị thông minh/ })).toHaveTextContent(/^Thiết bị thông minh$/);
+    // The strip names itself: no section title saying the same above it.
+    expect(main().queryByRole('heading', { name: 'Thiết bị thông minh' })).toBeNull();
     await waitFor(() => expect(called('devices_list')).toHaveLength(1));
     await act(async () =>
       answer({ devices: [{ id: '1', power: 'on' }, { id: '2', power: 'off' }] }),
