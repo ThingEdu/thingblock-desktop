@@ -8,17 +8,18 @@ export interface Capabilities {
   pair?: 'test' | 'release' | 'local' | null;
 }
 
-export type TileId = 'thingblock' | 'devices' | 'notebook';
+export type TileId = 'thingblock' | 'notebook' | 'remote' | 'devices';
 
 /**
- * Which tiles exist. A tile that does not really work is not shown: no "coming soon", no gap.
- * ThingBlock always. Devices only when the build carries the device service and the person is
- * not a student (the service needs a Rogo adult account); a guest sees it, locked. Notebook only
- * when the build has a server pair; a student sees it (it opens the Notebook login page).
+ * What a signed-in person is offered, on the home screen and in the sidebar. The products first:
+ * ThingBlock and Thing Remote always, Thing Notebook when the build has a server pair. The class
+ * devices are not a product: only when the build carries the device service, and not for a student
+ * (the service needs a Rogo adult account).
  */
 export function visibleTiles(caps: Capabilities, identity: Pick<IdentityState, 'kind'>): TileId[] {
   const tiles: TileId[] = ['thingblock'];
-  if (caps.devices && identity.kind !== 'student') tiles.push('devices');
   if (caps.notebook) tiles.push('notebook');
+  tiles.push('remote');
+  if (caps.devices && identity.kind !== 'student') tiles.push('devices');
   return tiles;
 }

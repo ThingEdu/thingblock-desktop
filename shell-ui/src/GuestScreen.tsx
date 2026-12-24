@@ -1,0 +1,81 @@
+import { useSyncExternalStore } from 'react';
+
+import { SignInPanel, type CardView } from './account/SignInPanel';
+import { setLang, t, useLang } from './i18n';
+import { LANGUAGES } from './languages';
+import { PRODUCTS } from './products';
+import { Brand, DeviceBand, Icon, Menu, NetworkBanner, ProductCard, Products, Split } from './ui';
+
+function watchNetwork(changed: () => void) {
+  window.addEventListener('online', changed);
+  window.addEventListener('offline', changed);
+  return () => {
+    window.removeEventListener('online', changed);
+    window.removeEventListener('offline', changed);
+  };
+}
+
+/** Nobody is signed in: the three products and the devices are introduced, nothing of them opens. */
+export function GuestScreen({
+  devices,
+  card,
+  onCard,
+  expiredEmail,
+  disabled,
+  toast,
+}: {
+  /** The build can show class devices. */
+  devices: boolean;
+  card: CardView;
+  onCard: (view: CardView) => void;
+  expiredEmail: string;
+  disabled: boolean;
+  toast: (text: string) => void;
+}) {
+  const lang = useLang();
+  const online = useSyncExternalStore(watchNetwork, () => navigator.onLine);
+  return (
+    <Split
+      hero={
+        <>
+          <Brand />
+          <div>
+            <p className="te-hero-eyebrow">{t('home.hero.eyebrow')}</p>
+            <h2>{t('home.hero.title')}</h2>
+          </div>
+          <Products>
+            {PRODUCTS.map((p) => (
+              <ProductCard key={p.id} art={p.art} tone={p.tone} name={t(p.name)} line={t(p.line)} />
+            ))}
+          </Products>
+          {devices && <DeviceBand title={t('band.title')} line={t('band.intro')} />}
+        </>
+      }
+      tools={
+        <>
+          {!online && <NetworkBanner>{t('home.offline')}</NetworkBanner>}
+          <Menu
+            trigger={
+              <>
+                <Icon name="globe" size={16} />
+                {LANGUAGES.find((l) => l.value === lang)!.label}
+              </>
+            }
+            options={LANGUAGES}
+            value={lang}
+            onSelect={setLang}
+          />
+        </>
+      }
+    >
+      <SignInPanel
+        view={card}
+        onView={onCard}
+        expiredEmail={expiredEmail}
+        disabled={disabled}
+        offline={!online}
+        toast={toast}
+      />
+    </Split>
+  );
+}

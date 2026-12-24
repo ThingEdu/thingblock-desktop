@@ -7,6 +7,16 @@ this file is the one place that says what changed across all of them.
 Entries name the PR that carries the change and whether it is merged or still open, because a
 preview installer can contain work that no `main`/`master` has yet.
 
+## Unreleased
+
+Desktop only (T-434, draft PR, not merged).
+
+- Signing in is required before any product is used; a kept session still works without a network.
+  The shell refuses to open the programming window otherwise.
+- New light look: front page introducing ThingBlock, Thing Notebook, Thing Remote and the class
+  devices; after sign-in a sidebar, a clock bar, a home screen and the account screen.
+- Thing Remote has its place; the driving screen is not built yet.
+
 ## 0.9.0-preview-20261223
 
 Desktop only, macOS arm64 trial build for the team, not published. Editor and link are the commits

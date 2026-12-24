@@ -1,0 +1,52 @@
+import { t, useLang } from './i18n';
+import { PRODUCTS, type ProductId } from './products';
+import type { TileId } from './tiles';
+import { DeviceBand, ProductCard, Products } from './ui';
+import { useDeviceCount } from './useDeviceCount';
+
+/** Signed in: the products side by side, the class devices apart underneath. */
+export function HomeScreen({
+  tiles,
+  offline,
+  onProduct,
+  onDevices,
+}: {
+  tiles: TileId[];
+  offline: boolean;
+  onProduct: (id: ProductId) => void | Promise<unknown>;
+  onDevices: () => void;
+}) {
+  useLang();
+  const devices = tiles.includes('devices');
+  const count = useDeviceCount(devices && !offline);
+  return (
+    <div className="te-content">
+      <h2 className="te-content-title">{t('products.title')}</h2>
+      <Products>
+        {PRODUCTS.filter((p) => tiles.includes(p.id)).map((p) => (
+          <ProductCard
+            key={p.id}
+            art={p.art}
+            tone={p.tone}
+            name={t(p.name)}
+            line={t(p.line)}
+            external={p.external}
+            disabled={p.id === 'notebook' && offline}
+            onPress={() => onProduct(p.id)}
+          />
+        ))}
+      </Products>
+      {devices && (
+        <>
+          <h2 className="te-content-title">{t('home.tile.devices')}</h2>
+          <DeviceBand
+            title={t('band.title')}
+            line={count ? t(count.n === 1 ? 'band.countOne' : 'band.count', { n: count.n, on: count.on }) : undefined}
+            disabled={offline}
+            onPress={onDevices}
+          />
+        </>
+      )}
+    </div>
+  );
+}

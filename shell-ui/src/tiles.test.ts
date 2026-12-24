@@ -4,23 +4,17 @@ import { visibleTiles } from './tiles';
 
 const caps = (devices: boolean, notebook = true) => ({ devices, notebook });
 
-describe('which tiles are shown', () => {
+describe('what a signed-in person is offered', () => {
   it.each([
-    ['guest', null, false, ['thingblock', 'notebook']],
-    ['adult', 'adult', false, ['thingblock', 'notebook']],
-    ['student', 'student', false, ['thingblock', 'notebook']],
-    ['guest', null, true, ['thingblock', 'devices', 'notebook']],
-    ['adult', 'adult', true, ['thingblock', 'devices', 'notebook']],
-    ['student', 'student', true, ['thingblock', 'notebook']],
+    ['adult', 'adult', false, ['thingblock', 'notebook', 'remote']],
+    ['student', 'student', false, ['thingblock', 'notebook', 'remote']],
+    ['adult', 'adult', true, ['thingblock', 'notebook', 'remote', 'devices']],
+    ['student', 'student', true, ['thingblock', 'notebook', 'remote']],
   ] as const)('%s, device service in the build: %s', (_who, kind, devices, want) => {
     expect(visibleTiles(caps(devices), { kind })).toEqual(want);
   });
 
-  it('hides Notebook when the build has no server pair', () => {
-    expect(visibleTiles(caps(false, false), { kind: null })).toEqual(['thingblock']);
-  });
-
-  it('never shows a tile that is not real: ThingBlock alone is the floor', () => {
-    expect(visibleTiles(caps(false, false), { kind: 'student' })).toEqual(['thingblock']);
+  it('hides Thing Notebook when the build has no server pair', () => {
+    expect(visibleTiles(caps(false, false), { kind: null })).toEqual(['thingblock', 'remote']);
   });
 });

@@ -10,7 +10,7 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-/** The guest's language menu, top right. */
+/** The signed-out language menu, top right. */
 async function choose(now: string, next: string) {
   await userEvent.click(screen.getByRole('button', { name: now }));
   await userEvent.click(screen.getByRole('menuitemradio', { name: next }));
@@ -38,14 +38,14 @@ describe('i18n', () => {
     expect(t('login.submit')).toBe('Đăng nhập');
   });
 
-  it('switches the home screen to English at once and back, and the programming tile keeps its name', async () => {
+  it('switches the front page to English at once and back, and the product keeps its name', async () => {
     render(<App />);
     expect(screen.getByLabelText('Email hoặc mã học sinh')).toBeInTheDocument();
     await choose('Tiếng Việt', 'English');
     expect(screen.getByLabelText('Email or student ID')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'ThingBlock' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Notebook/ })).toBeInTheDocument();
+    expect(screen.getByText('ThingBlock')).toBeInTheDocument();
+    expect(screen.getByText('Thing Notebook')).toBeInTheDocument();
     expect(screen.queryByText('Mật khẩu')).toBeNull();
     await choose('English', 'Tiếng Việt');
     expect(screen.getByLabelText('Email hoặc mã học sinh')).toBeInTheDocument();

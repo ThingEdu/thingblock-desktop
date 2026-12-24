@@ -1,137 +1,235 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from './App';
+import { setLang } from './i18n';
 import { called, emit, handlers } from './test/tauriMock';
 
-const adult = { state: 'signed_in', kind: 'adult', displayName: 'Cô Lan', remembered: false };
+const adult = { state: 'signed_in', kind: 'adult', displayName: 'Cô Lan', remembered: true };
+const release = { devices: true, notebook: true, pair: 'release' };
 
-describe('home screen', () => {
-  it('hides the Notebook tile when the build has no server pair, and shows no Devices tile without the service', async () => {
-    handlers.set('shell_capabilities', () => ({ devices: false, notebook: false, pair: null }));
-    render(<App />);
-    expect(await screen.findByRole('button', { name: 'ThingBlock' })).toBeInTheDocument();
-    await waitFor(() => expect(called('shell_capabilities')).toHaveLength(1));
-    expect(screen.queryByRole('button', { name: /Sổ tay/ })).toBeNull();
-    expect(screen.queryByText('Thiết bị')).toBeNull();
-  });
+const main = () => within(screen.getByRole('main'));
+const side = () => within(screen.getByRole('complementary'));
+/** A product card of the home screen (the sidebar has the same names). */
+const card = (name: string) => main().getByRole('button', { name: new RegExp(`^${name}`) });
 
-  it('shows exactly two tiles, no device tile, and the sign-in box for a guest', async () => {
-    render(<App />);
-    const names = screen.getAllByRole('button').map((b) => b.textContent);
-    expect(screen.getByRole('button', { name: 'ThingBlock' })).toBeEnabled();
-    expect(await screen.findByRole('button', { name: /Sổ tay/ })).toBeEnabled();
-    expect(screen.queryByText('Thiết bị')).toBeNull();
-    expect(screen.queryByText('Sắp có')).toBeNull();
-    expect(screen.queryByText('Khách')).toBeNull();
-    expect(screen.getByLabelText('Email hoặc mã học sinh')).toBeInTheDocument();
-    expect(screen.queryByLabelText(/Ghi nhớ/)).toBeNull();
-    expect(names.join(' ')).not.toMatch(/Ghi nhớ/);
-  });
+async function signedIn(extra: object = {}, caps: object = release) {
+  handlers.set('identity_state', () => ({ ...adult, ...extra }));
+  handlers.set('shell_capabilities', () => caps);
+  render(<App />);
+  await screen.findByRole('complementary');
+  await waitFor(() => expect(called('shell_capabilities')).toHaveLength(1));
+}
 
-  it('has no "Bản thử" inside the page (the window title says it), and none of the old lines', async () => {
+function network(online: boolean) {
+  vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(online);
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  setLang('vi');
+});
+
+describe('front page, signed out (AC3)', () => {
+  it('introduces the three products and the devices, with nothing of them to press', async () => {
+    handlers.set('shell_capabilities', () => release);
     render(<App />);
-    await screen.findByRole('button', { name: /Sổ tay/ });
-    for (const gone of ['Bản thử', 'Chưa có tài khoản?', 'Đăng nhập để dùng']) {
-      expect(screen.queryByText(gone)).toBeNull();
+    expect(await screen.findByText('Thiết bị trong lớp')).toBeInTheDocument();
+    expect(screen.getByText('Giáo dục STEM')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Học bằng cách làm.' })).toBeInTheDocument();
+    for (const text of ['ThingBlock', 'Thing Notebook', 'Thing Remote', 'Lập trình kéo thả cho robot.']) {
+      expect(screen.getByText(text).closest('button')).toBeNull();
     }
-    expect(document.body.textContent).not.toContain('🔒');
-    expect(screen.getByRole('img', { name: 'ThingEdu' })).toBeInTheDocument();
-    expect(screen.getAllByRole('img', { name: 'Cần đăng nhập' })).toHaveLength(1);
+    expect(screen.getByText('Thiết bị trong lớp').closest('button')).toBeNull();
+    // Only the language, the sign-in steps and the account web page can be pressed.
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'Tiếng Việt',
+      'Hiện',
+      'Quên mật khẩu?',
+      'Đăng nhập',
+      'Tạo tài khoản',
+    ]);
+    expect(screen.getByRole('heading', { level: 1, name: 'Đăng nhập' })).toBeInTheDocument();
+    expect(screen.queryByRole('complementary')).toBeNull();
   });
 
-  it('opens the programming window without signing in', async () => {
+  it('does not introduce devices in a build without the device service', async () => {
     render(<App />);
-    await userEvent.click(screen.getByRole('button', { name: 'ThingBlock' }));
-    expect(called('open_editor')).toHaveLength(1);
+    await screen.findByText('Thing Remote');
+    await waitFor(() => expect(called('shell_capabilities')).toHaveLength(1));
+    expect(screen.queryByText('Thiết bị trong lớp')).toBeNull();
+  });
+
+  it('without a network the first sign-in waits: pill, line, locked button', async () => {
+    network(false);
+    render(<App />);
+    expect(screen.getByText('Chưa có mạng')).toBeInTheDocument();
+    expect(screen.getByText('Chưa có mạng. Lần đăng nhập đầu cần có mạng.')).toBeInTheDocument();
+    const submit = screen.getByRole('button', { name: 'Đăng nhập' });
+    expect(submit).toBeDisabled();
+    await userEvent.type(screen.getByLabelText('Mật khẩu'), 'x{Enter}');
+    expect(called('identity_login')).toHaveLength(0);
+
+    network(true);
+    await act(async () => void window.dispatchEvent(new Event('online')));
+    expect(submit).toBeEnabled();
+    expect(screen.queryByText('Chưa có mạng')).toBeNull();
+  });
+
+  it('follows the language picked in the system menu, and ignores anything else', async () => {
+    render(<App />);
+    await act(async () => emit('shell://language', 'en'));
+    expect(screen.getByLabelText('Email or student ID')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Learn by making.' })).toBeInTheDocument();
+    await act(async () => emit('shell://language', 'fr'));
+    expect(screen.getByLabelText('Email or student ID')).toBeInTheDocument();
+    await act(async () => emit('shell://language', 'vi'));
+    expect(screen.getByLabelText('Email hoặc mã học sinh')).toBeInTheDocument();
+  });
+});
+
+describe('nothing opens without a sign-in (AC14)', () => {
+  it('a guest has no way to the programming window or to Thing Notebook', async () => {
+    render(<App />);
+    await screen.findByText('ThingBlock');
+    await userEvent.click(screen.getByText('ThingBlock'));
+    await userEvent.click(screen.getByText('Thing Notebook'));
+    expect(called('open_editor')).toHaveLength(0);
     expect(called('notebook_open')).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: /ThingBlock/ })).toBeNull();
+  });
+});
+
+describe('the frame after sign-in (AC5)', () => {
+  it('has the account card, Trang chủ, the two groups and the clock', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 24, 9, 41));
+    await signedIn();
+    expect(side().getByRole('button', { name: 'Tài khoản' })).toHaveTextContent('Cô Lan');
+    expect(side().getByRole('button', { name: 'Trang chủ' })).toHaveAttribute('aria-current', 'page');
+    const products = within(side().getByRole('navigation', { name: 'Sản phẩm' }));
+    expect(products.getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'ThingBlock',
+      'Thing Notebook',
+      'Thing Remote',
+    ]);
+    const devices = within(side().getByRole('navigation', { name: 'Thiết bị' }));
+    expect(devices.getByRole('button', { name: 'Thiết bị trong lớp' })).toBeEnabled();
+    const bar = within(screen.getByRole('banner'));
+    expect(bar.getByText('09:41')).toBeInTheDocument();
+    expect(bar.getByText('Thứ Năm')).toBeInTheDocument();
+    expect(bar.getByText('24/12/2026')).toBeInTheDocument();
+    await act(async () => emit('shell://language', 'en'));
+    expect(bar.getByText('Thursday')).toBeInTheDocument();
+  });
+
+  it('a sign-in lands on the home screen', async () => {
+    render(<App />);
+    await waitFor(() => expect(called('identity_state')).toHaveLength(1));
+    await act(async () => emit('identity://changed', adult));
+    expect(main().getByRole('heading', { name: 'Sản phẩm' })).toBeInTheDocument();
+    expect(called('notebook_open')).toHaveLength(0);
+  });
+
+  it('Thing Remote leads to a placeholder with a way out', async () => {
+    await signedIn();
+    await userEvent.click(card('Thing Remote'));
+    expect(screen.getByRole('heading', { level: 1, name: 'Thing Remote' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Sắp có' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Quay lại' }));
+    await userEvent.click(side().getByRole('button', { name: 'Thing Remote' }));
+    await userEvent.keyboard('{Escape}');
+    expect(card('ThingBlock')).toBeInTheDocument();
+  });
+});
+
+describe('home screen (AC6)', () => {
+  it('three products and the devices apart; a count only once the list was read', async () => {
+    let answer: (list: unknown) => void = () => undefined;
+    handlers.set('devices_state', () => ({ state: 'ready', signedIn: true, thingeduState: 'active' }));
+    handlers.set('devices_list', () => new Promise((resolve) => (answer = resolve)));
+    await signedIn();
+    expect(main().getByRole('button', { name: /^Thiết bị trong lớp/ })).toHaveTextContent(/^Thiết bị trong lớp$/);
+    await waitFor(() => expect(called('devices_list')).toHaveLength(1));
+    await act(async () =>
+      answer({ devices: [{ id: '1', power: 'on' }, { id: '2', power: 'off' }] }),
+    );
+    expect(main().getByText('2 thiết bị · 1 đang bật')).toBeInTheDocument();
   });
 
   it('says so when the programming window cannot be opened', async () => {
     handlers.set('open_editor', () => {
       throw new Error('boom');
     });
-    render(<App />);
-    await userEvent.click(screen.getByRole('button', { name: 'ThingBlock' }));
+    await signedIn();
+    await userEvent.click(card('ThingBlock'));
     expect(await screen.findByText(/Không mở được cửa sổ lập trình/)).toBeInTheDocument();
   });
 
-  it('a guest pressing Sổ tay is sent to the email box, then the tile runs once after sign-in', async () => {
-    handlers.set('notebook_open', () => ({ opened: 'handoff' }));
-    render(<App />);
-    await userEvent.click(await screen.findByRole('button', { name: /Sổ tay/ }));
-    expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveFocus();
-    expect(called('notebook_open')).toHaveLength(0);
-
-    await act(async () => emit('identity://changed', adult));
-    expect(called('notebook_open')).toHaveLength(1);
-    expect(await screen.findByText('Đã mở Sổ tay trong trình duyệt.')).toBeInTheDocument();
-    // Signing in again later does not open it a second time.
-    await act(async () => emit('identity://changed', { ...adult, displayName: 'Cô Lan 2' }));
-    expect(called('notebook_open')).toHaveLength(1);
+  it('opens ThingBlock from the card and from the sidebar', async () => {
+    await signedIn();
+    await userEvent.click(card('ThingBlock'));
+    await userEvent.click(side().getByRole('button', { name: 'ThingBlock' }));
+    expect(called('open_editor')).toHaveLength(2);
   });
 
-  it('a signed-in adult has the first letter top right, three tiles and no sign-out here', async () => {
-    handlers.set('identity_state', () => adult);
-    handlers.set('shell_capabilities', () => ({ devices: true, notebook: true, pair: 'release' }));
+  it('opens Thing Notebook once and says so', async () => {
     handlers.set('notebook_open', () => ({ opened: 'handoff' }));
-    render(<App />);
-    expect(await screen.findByRole('button', { name: 'Tài khoản' })).toHaveTextContent(/^C$/);
-    expect(await screen.findByRole('button', { name: 'Thiết bị' })).toBeEnabled();
-    expect(screen.queryByRole('button', { name: 'Đăng xuất' })).toBeNull();
-    expect(screen.queryByLabelText('Email hoặc mã học sinh')).toBeNull();
-    expect(screen.queryByRole('img', { name: 'Cần đăng nhập' })).toBeNull();
-    const notebook = screen.getByRole('button', { name: 'Sổ tay' });
-    expect(notebook.querySelector('[data-icon="ext"]')).not.toBeNull();
-    expect(notebook).not.toHaveClass('te-tile-wide');
-    await userEvent.click(notebook);
+    await signedIn();
+    await userEvent.click(card('Thing Notebook'));
     expect(called('notebook_open')).toHaveLength(1);
-    expect(await screen.findByText('Đã mở Sổ tay trong trình duyệt.')).toBeInTheDocument();
-  });
-
-  it('a student has no Devices tile and Sổ tay is as wide as ThingBlock', async () => {
-    handlers.set('identity_state', () => ({ ...adult, kind: 'student' }));
-    handlers.set('shell_capabilities', () => ({ devices: true, notebook: true, pair: 'release' }));
-    render(<App />);
-    await screen.findByRole('button', { name: 'Tài khoản' });
-    expect(await screen.findByRole('button', { name: 'Sổ tay' })).toHaveClass('te-tile-wide');
-    expect(screen.queryByRole('button', { name: /Thiết bị/ })).toBeNull();
+    expect(await screen.findByText('Đã mở Thing Notebook trong trình duyệt.')).toBeInTheDocument();
   });
 
   it('keeps the Notebook error sentences', async () => {
-    handlers.set('identity_state', () => adult);
     handlers.set('notebook_open', () => ({ opened: 'none', notice: 'browser' }));
-    render(<App />);
-    await screen.findByRole('button', { name: 'Tài khoản' });
-    await userEvent.click(await screen.findByRole('button', { name: 'Sổ tay' }));
+    await signedIn();
+    await userEvent.click(card('Thing Notebook'));
     expect(await screen.findByText('Không mở được trình duyệt.')).toBeInTheDocument();
   });
 
-  it('offline: the dark pill, Thiết bị and Sổ tay off, ThingBlock works', async () => {
-    handlers.set('identity_state', () => ({ ...adult, state: 'offline' }));
-    handlers.set('shell_capabilities', () => ({ devices: true, notebook: true, pair: 'release' }));
-    render(<App />);
-    expect(await screen.findByText('Chưa có mạng')).toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: 'Thiết bị' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Sổ tay' })).toBeDisabled();
-    await userEvent.click(screen.getByRole('button', { name: 'ThingBlock' }));
+  it('has no Thing Notebook, card or item, when the build has no server pair', async () => {
+    await signedIn({}, { devices: false, notebook: false, pair: null });
+    expect(screen.queryByText('Thing Notebook')).toBeNull();
+    expect(screen.getAllByText('Thing Remote')).toHaveLength(2);
+  });
+});
+
+describe('student (AC7)', () => {
+  it('has the three products and no devices group or strip', async () => {
+    await signedIn({ kind: 'student' });
+    for (const name of ['ThingBlock', 'Thing Notebook', 'Thing Remote']) expect(card(name)).toBeEnabled();
+    expect(screen.queryByRole('navigation', { name: 'Thiết bị' })).toBeNull();
+    expect(screen.queryByText('Thiết bị trong lớp')).toBeNull();
+    expect(called('devices_list')).toHaveLength(0);
+  });
+});
+
+describe('no network, session ended (AC8)', () => {
+  it('a kept session without a network: ThingBlock and Thing Remote work, the rest is off', async () => {
+    await signedIn({ state: 'offline' });
+    expect(screen.getByText('Chưa có mạng')).toBeInTheDocument();
+    expect(card('Thing Notebook')).toBeDisabled();
+    expect(side().getByRole('button', { name: 'Thing Notebook' })).toBeDisabled();
+    expect(card('Thiết bị trong lớp')).toBeDisabled();
+    expect(side().getByRole('button', { name: 'Thiết bị trong lớp' })).toBeDisabled();
+    await userEvent.click(card('ThingBlock'));
     expect(called('open_editor')).toHaveLength(1);
+    await userEvent.click(card('Thing Remote'));
+    expect(screen.getByRole('heading', { level: 1, name: 'Thing Remote' })).toBeInTheDocument();
   });
 
-  it('session ran out: back to the sign-in with the email filled in and a short line', async () => {
-    handlers.set('identity_state', () => adult);
-    render(<App />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Tài khoản' }));
+  it('session ran out: back to the front page with the email filled in and a short line', async () => {
+    await signedIn();
+    await userEvent.click(side().getByRole('button', { name: 'Tài khoản' }));
     await act(async () =>
       emit('identity://changed', { state: 'expired', remembered: false, email: 'co.lan@example.com' }),
     );
     expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveValue('co.lan@example.com');
     expect(screen.getByLabelText('Mật khẩu')).toHaveFocus();
     expect(screen.getByText('Hết phiên đăng nhập.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Đóng' })).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'ThingBlock' }));
-    expect(called('open_editor')).toHaveLength(1);
+    expect(screen.queryByRole('complementary')).toBeNull();
   });
 
   it('session ran out at start-up, with no email: an empty box', async () => {
@@ -141,23 +239,12 @@ describe('home screen', () => {
     expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveValue('');
   });
 
-  it('a disabled account keeps its sentence, on the sign-in card', async () => {
+  it('a disabled account keeps its sentence, on the sign-in column', async () => {
     handlers.set('identity_state', () => ({ state: 'expired', remembered: false, reason: 'disabled' }));
     render(<App />);
     expect(
       await screen.findByText('Tài khoản này đang bị khoá. Liên hệ email hỗ trợ ThingEdu hoặc quản trị trung tâm của bạn.'),
     ).toBeInTheDocument();
     expect(screen.queryByText('Hết phiên đăng nhập.')).toBeNull();
-  });
-
-  it('follows the language picked in the system menu, and ignores anything else', async () => {
-    render(<App />);
-    await screen.findByRole('button', { name: /Sổ tay/ });
-    await act(async () => emit('shell://language', 'en'));
-    expect(screen.getByLabelText('Email or student ID')).toBeInTheDocument();
-    await act(async () => emit('shell://language', 'fr'));
-    expect(screen.getByLabelText('Email or student ID')).toBeInTheDocument();
-    await act(async () => emit('shell://language', 'vi'));
-    expect(screen.getByLabelText('Email hoặc mã học sinh')).toBeInTheDocument();
   });
 });

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { BackButton, Button } from './button';
-import { Avatar, initial, Menu, SegmentedControl, Switch } from './controls';
+import { Avatar, ChipGroup, initial, Menu, Switch } from './controls';
 import { useEscape } from './layout';
 
 const LANGS = [
@@ -42,14 +42,14 @@ describe('buttons', () => {
   });
 });
 
-describe('segmented control', () => {
-  function Seg() {
+describe('chips', () => {
+  function Chips() {
     const [lang, setLang] = useState<'vi' | 'en'>('vi');
-    return <SegmentedControl label="Ngôn ngữ" options={LANGS} value={lang} onChange={setLang} />;
+    return <ChipGroup label="Ngôn ngữ" options={LANGS} value={lang} onChange={setLang} />;
   }
 
   it('is one Tab stop and arrows move the choice', async () => {
-    render(<Seg />);
+    render(<Chips />);
     await userEvent.tab();
     expect(screen.getByRole('radio', { name: 'Tiếng Việt' })).toHaveFocus();
     await userEvent.keyboard('{ArrowRight}');
@@ -119,8 +119,8 @@ describe('avatar and switch', () => {
   it('takes the first letter of the name, accent kept', () => {
     expect(initial('  đỗ An')).toBe('Đ');
     expect(initial('')).toBe('');
-    render(<Avatar name="ân" label="Tài khoản" onPress={() => undefined} />);
-    expect(screen.getByRole('button', { name: 'Tài khoản' })).toHaveTextContent('Â');
+    render(<Avatar name="ân" />);
+    expect(screen.getByText('Â')).toBeInTheDocument();
   });
 
   it('a switch says its state and toggles', async () => {

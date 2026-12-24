@@ -31,19 +31,36 @@ const Pressable = forwardRef<HTMLButtonElement, PressableProps>(function Pressab
   );
 });
 
-/** The main button, 54 high; at most one per screen. `secondary` is the grey one. */
-export const Button = forwardRef<HTMLButtonElement, PressableProps & { variant?: 'primary' | 'secondary' }>(
-  function Button({ variant = 'primary', className = '', ...rest }, ref) {
-    return <Pressable {...rest} ref={ref} className={`te-btn te-btn-${variant} ${className}`.trim()} />;
-  },
-);
+type ButtonProps = PressableProps & {
+  variant?: 'primary' | 'secondary';
+  /** The arrow after the label of a step that goes on. */
+  arrow?: boolean;
+};
 
-/** A blue text link; `external` adds the arrow of things that open in the browser. */
-export function LinkButton({ external, children, ...rest }: PressableProps & { external?: boolean }) {
+/** The pill; at most one primary per screen. `secondary` is the grey one. */
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+  { variant = 'primary', arrow, className = '', children, ...rest },
+  ref,
+) {
   return (
-    <Pressable {...rest} className="te-link">
+    <Pressable {...rest} ref={ref} className={`te-btn te-btn-${variant} ${className}`.trim()}>
       {children}
-      {external && <Icon name="ext" size={16} stroke={2} />}
+      {arrow && <Icon name="arrow" size={16} />}
+    </Pressable>
+  );
+});
+
+/** A blue text button; `external` adds the mark of things that open in the browser. */
+export function LinkButton({
+  external,
+  children,
+  className = '',
+  ...rest
+}: PressableProps & { external?: boolean }) {
+  return (
+    <Pressable {...rest} className={`te-link ${className}`.trim()}>
+      {children}
+      {external && <Icon name="ext" size={14} />}
     </Pressable>
   );
 }
@@ -57,16 +74,16 @@ interface IconButtonProps extends PressableProps {
   children?: ReactNode;
 }
 
-/** A round 44 button with only an icon. */
-export function IconButton({ label, icon, iconSize = 24, tone = 'primary', ...rest }: IconButtonProps) {
+/** A round 40 button with only an icon. */
+export function IconButton({ label, icon, iconSize = 22, tone = 'primary', ...rest }: IconButtonProps) {
   return (
     <Pressable {...rest} className={`te-icon-btn te-icon-btn-${tone}`} aria-label={label} title={label}>
-      <Icon name={icon} size={iconSize} stroke={2} />
+      <Icon name={icon} size={iconSize} />
     </Pressable>
   );
 }
 
-/** The `‹` of every sub-screen and card. */
+/** The back arrow of a sub-screen. */
 export function BackButton({ label, ...rest }: Omit<PressableProps, 'children'> & { label: string }) {
-  return <IconButton {...rest} label={label} icon="back" iconSize={26} />;
+  return <IconButton {...rest} label={label} icon="back" />;
 }

@@ -35,8 +35,8 @@ export interface Option<T extends string> {
   label: string;
 }
 
-/** Two or three choices side by side (Tiếng Việt / English). Arrow keys move the choice. */
-export function SegmentedControl<T extends string>({
+/** Chips of which one is chosen (Tiếng Việt / English). Arrow keys move the choice. */
+export function ChipGroup<T extends string>({
   label,
   options,
   value,
@@ -58,11 +58,12 @@ export function SegmentedControl<T extends string>({
     group.current?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[to]?.focus();
   };
   return (
-    <div ref={group} className="te-seg" role="radiogroup" aria-label={label} onKeyDown={onKeyDown}>
+    <div ref={group} className="te-chips" role="radiogroup" aria-label={label} onKeyDown={onKeyDown}>
       {options.map((o) => (
         <button
           key={o.value}
           type="button"
+          className="te-chip"
           role="radio"
           aria-checked={o.value === value}
           tabIndex={o.value === value ? 0 : -1}
@@ -80,14 +81,10 @@ export function initial(name: string): string {
   return (Array.from(name.trim().normalize('NFC'))[0] ?? '').toLocaleUpperCase('vi');
 }
 
-/** The round letter. With `onPress` it is the 44 button of the home screen; without, the 76 one. */
-export function Avatar({ name, label, onPress }: { name: string; label?: string; onPress?: () => void }) {
-  return onPress ? (
-    <button type="button" className="te-avatar" aria-label={label} title={label} onClick={onPress}>
-      {initial(name)}
-    </button>
-  ) : (
-    <span className="te-avatar te-avatar-large" aria-hidden="true">
+/** The round letter beside a name. */
+export function Avatar({ name }: { name: string }) {
+  return (
+    <span className="te-avatar" aria-hidden="true">
       {initial(name)}
     </span>
   );
@@ -153,7 +150,7 @@ export function Menu<T extends string>({
         onClick={() => setOpen((o) => !o)}
       >
         {trigger}
-        <Icon name="down" size={18} stroke={2} />
+        <Icon name="down" size={16} />
       </button>
       {open && (
         <>
@@ -173,7 +170,7 @@ export function Menu<T extends string>({
                 }}
               >
                 {o.label}
-                {o.value === value && <Icon name="check" size={20} stroke={2.2} />}
+                {o.value === value && <Icon name="check" size={18} />}
               </button>
             ))}
           </div>

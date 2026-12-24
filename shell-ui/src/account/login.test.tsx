@@ -30,7 +30,7 @@ describe('B1 sign-in box on the home screen', () => {
     expect(screen.queryByText(/Chỉ bật trên máy/)).toBeNull();
     expect(screen.queryByText('Vào lớp bằng mã lớp')).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.queryByRole('heading', { name: 'Đăng nhập' })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Đăng nhập' })).toBeInTheDocument();
   });
 
   it('sends what was typed, never a "remember" flag, and clears the password at once', async () => {
@@ -86,9 +86,9 @@ describe('B1 sign-in box on the home screen', () => {
     ['account_disabled', 'co.lan@example.com', 'Tài khoản này đang bị khoá. Liên hệ email hỗ trợ ThingEdu hoặc quản trị trung tâm của bạn.'],
     ['account_support', 'co.lan@example.com', 'Tài khoản này cần được hỗ trợ trước khi dùng. Liên hệ email hỗ trợ ThingEdu hoặc quản trị trung tâm của bạn.'],
     ['offline', 'co.lan@example.com', 'Chưa có mạng. Đăng nhập khi có mạng.'],
-    ['busy', 'co.lan@example.com', 'Máy chủ tài khoản đang bận. Thử lại sau ít phút. ThingBlock vẫn dùng được.'],
-    ['not_configured', 'co.lan@example.com', 'Chưa kết nối được máy chủ tài khoản. ThingBlock vẫn dùng được như khách.'],
-    ['timeout', 'co.lan@example.com', 'Chưa kết nối được máy chủ tài khoản. ThingBlock vẫn dùng được.'],
+    ['busy', 'co.lan@example.com', 'Máy chủ tài khoản đang bận. Thử lại sau ít phút.'],
+    ['not_configured', 'co.lan@example.com', 'Chưa kết nối được máy chủ tài khoản.'],
+    ['timeout', 'co.lan@example.com', 'Chưa kết nối được máy chủ tài khoản.'],
   ])('%s for %s says: %s', async (code, login, text) => {
     handlers.set('identity_login', () => {
       throw { code, retryAfterSec: 900 };
@@ -150,17 +150,10 @@ describe('B1 sign-in box on the home screen', () => {
     expect(screen.getByRole('heading', { name: 'Quên mật khẩu' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('button', { name: 'Quay lại' })).toBeInTheDocument();
-    // The tiles stay usable beside the card.
-    expect(screen.getByRole('button', { name: 'ThingBlock' })).toBeEnabled();
+    // The introduction stays beside the column.
+    expect(screen.getByText('ThingBlock')).toBeInTheDocument();
     await user.keyboard('{Escape}');
     expect(screen.getByLabelText('Email hoặc mã học sinh')).toBeInTheDocument();
-  });
-
-  it('a locked tile pressed during another step brings back the email box', async () => {
-    const user = openLogin();
-    await user.click(screen.getByRole('button', { name: 'Quên mật khẩu?' }));
-    await user.click(await screen.findByRole('button', { name: /Sổ tay/ }));
-    expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveFocus();
   });
 
   it('works from the keyboard alone: Enter sends', async () => {

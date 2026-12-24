@@ -8,7 +8,7 @@ import { identity, type IdentityError, type ResendResult } from './identity';
 import { changeError, codeError, forgotError, loginError, resetError } from './strings';
 import { clock, useCall, useCountdown } from './useCall';
 
-/** Id of the email box, so a locked tile can send the cursor there. */
+/** Id of the email box. */
 export const LOGIN_INPUT_ID = 'home-login-id';
 
 export function Note({ children, status }: { children?: ReactNode; status?: boolean }) {
@@ -32,14 +32,16 @@ function Submit({
   label,
   busyLabel,
   call,
+  disabled,
 }: {
   label: string;
   busyLabel: string;
   call: ReturnType<typeof useCall>;
+  disabled?: boolean;
 }) {
   return (
     <>
-      <Button type="submit" disabled={call.busy}>
+      <Button type="submit" arrow disabled={call.busy || disabled}>
         {call.busy ? busyLabel : label}
       </Button>
       {call.busy && call.slow && <LinkButton onPress={call.cancel}>{t('login.cancel')}</LinkButton>}
@@ -51,6 +53,8 @@ function Submit({
 
 export interface LoginProps {
   initialLogin: string;
+  /** No network and nobody signed in on this computer: signing in cannot work yet. */
+  offline?: boolean;
   notice?: ReactNode;
   onSignedIn: () => void;
   onNeedCode: (email: string) => void;
@@ -73,7 +77,7 @@ export function LoginView(props: LoginProps) {
   const call = useCall();
 
   const submit = async () => {
-    if (call.busy) return;
+    if (call.busy || props.offline) return;
     if (!login.trim() || !password) {
       // Say which box is empty and put the cursor there.
       const which = login.trim() ? 'password' : 'login';
@@ -139,13 +143,18 @@ export function LoginView(props: LoginProps) {
           setMissing(null);
         }}
       />
-      <Submit label={t('login.submit')} busyLabel={t('login.submitting')} call={call} />
-      <div className="te-links">
-        <LinkButton onPress={() => props.onForgot(login)}>{t('login.forgot')}</LinkButton>
-        <LinkButton external onPress={create}>
-          {t('login.create')}
-        </LinkButton>
-      </div>
+      <LinkButton className="te-forgot" onPress={() => props.onForgot(login)}>
+        {t('login.forgot')}
+      </LinkButton>
+      {props.offline && (
+        <p className="te-field-error" role="status">
+          {t('login.firstOffline')}
+        </p>
+      )}
+      <Submit label={t('login.submit')} busyLabel={t('login.submitting')} call={call} disabled={props.offline} />
+      <LinkButton external onPress={create}>
+        {t('login.create')}
+      </LinkButton>
       {address !== null && <AddressFallback address={address} />}
     </Form>
   );
@@ -298,6 +307,7 @@ export function ForgotView(props: { initialEmail: string; onSent: (email: string
     <Form onSubmit={() => void submit()}>
       <TextField
         label={t('forgot.email')}
+        icon="mail"
         type="email"
         placeholder={t('forgot.placeholder')}
         value={email}
@@ -368,6 +378,7 @@ export function ResetView(props: ResetProps) {
     <Form onSubmit={() => void submit()}>
       <CodeField
         label={t('reset.code')}
+        labelHidden
         value={code}
         onChange={setCode}
         autoFocus
@@ -375,6 +386,7 @@ export function ResetView(props: ResetProps) {
       />
       <Password
         label={t('reset.password')}
+        icon="lock"
         placeholder={t('reset.passwordHint')}
         value={password}
         autoComplete="new-password"

@@ -217,7 +217,7 @@ export function DevicesScreen({ onBack }: { onBack: () => void }) {
       </ScreenBody>
     );
   } else if (listed.length === 0) {
-    body = <EmptyState icon="hub" title={t('devices.empty.title')} hint={t('devices.empty.hint')} />;
+    body = <EmptyState icon="devices" title={t('devices.empty.title')} hint={t('devices.empty.hint')} />;
   } else {
     body = (
       <ScreenBody>
