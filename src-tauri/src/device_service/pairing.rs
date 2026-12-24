@@ -107,6 +107,8 @@ pub(super) struct Track {
     starting: Option<(u64, String)>,
     /// The session and the `sub` of the account that started it.
     session: Option<(String, String)>,
+    /// A start that was not answered in time: its session, when it comes, is nobody's.
+    abandoned: bool,
 }
 
 impl DeviceService {
@@ -116,6 +118,14 @@ impl DeviceService {
             return;
         }
         let mut track = self.pair_track();
+        if track.abandoned {
+            track.abandoned = false;
+            if let Some(session) = text(reply, "session") {
+                let this = self.clone();
+                tokio::spawn(async move { this.send_cancel(&session).await });
+            }
+            return;
+        }
         let Some((cancels, sub)) = track.starting.clone() else {
             return;
         };
@@ -275,7 +285,7 @@ where
             },
             "pair_start",
             json!({"hub": hub}),
-            STEP_WAIT,
+            service.timing().pair_wait,
         )
         .await;
     {
@@ -288,6 +298,9 @@ where
         {
             track.starting = None;
         }
+    }
+    if reply.as_ref().err() == Some(&"no_answer") {
+        service.pair_track().abandoned = true;
     }
     let reply = reply?;
     if !ok(&reply) {
@@ -376,7 +389,7 @@ where
             },
             cmd,
             fields,
-            STEP_WAIT,
+            service.timing().pair_wait,
         )
         .await?;
     service.outdate_reads();

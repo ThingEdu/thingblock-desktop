@@ -309,6 +309,24 @@ async fn an_addition_closed_while_it_was_starting_is_cancelled_as_soon_as_it_exi
     f.service.stop().await;
 }
 
+/// F106: the shell stops waiting, the service goes on and would stay busy for minutes.
+#[tokio::test]
+async fn a_start_answered_too_late_is_cancelled() {
+    let mut timing = fast();
+    timing.pair_wait = Duration::from_millis(200);
+    let f = signed_in_fixture("places", timing).await;
+    let current = always(adult("tu_a"));
+    pairing::hubs_for(&f.service, &current).await.unwrap();
+    std::fs::write(f.config.data_dir.join("pair_start_delay"), "0.6").unwrap();
+    assert_eq!(
+        pairing::start_for(&f.service, &current, "gw").await.err(),
+        Some("no_answer")
+    );
+    until("the cancel", || cancels(&f) == 1).await;
+    assert!(steps(&f).is_empty());
+    f.service.stop().await;
+}
+
 #[tokio::test]
 async fn a_service_that_dies_in_the_middle_ends_the_addition() {
     let f = home().await;

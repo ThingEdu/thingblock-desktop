@@ -70,6 +70,8 @@ pub struct Timing {
     pub switch_wait: Duration,
     /// How long a rename, a move or a delete may take.
     pub edit_wait: Duration,
+    /// How long a step of adding a device may take to be answered.
+    pub pair_wait: Duration,
 }
 
 impl Default for Timing {
@@ -86,6 +88,7 @@ impl Default for Timing {
             location_wait: Duration::from_secs(2),
             switch_wait: Duration::from_secs(30),
             edit_wait: admin::EDIT_WAIT,
+            pair_wait: pairing::STEP_WAIT,
         }
     }
 }

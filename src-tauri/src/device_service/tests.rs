@@ -313,6 +313,7 @@ fn fast() -> Timing {
         location_wait: Duration::from_secs(2),
         switch_wait: Duration::from_secs(10),
         edit_wait: Duration::from_secs(10),
+        pair_wait: Duration::from_secs(10),
     }
 }
 
