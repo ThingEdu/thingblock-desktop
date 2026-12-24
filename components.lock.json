@@ -11,16 +11,16 @@
     "commit": "052ac35518dbedfee55b59417aac482eb8aa4e28"
   },
   "deviceService": {
-    "source": "ThingEdges device service T-446 (locations, confirmed commands only, online), macOS arm64 (ThingEdges-Desktop, local branch steam/t-446-locations-and-kinds)",
-    "sourceCommit": "473a491",
-    "filesSha256": "3c2d127b40c47c3d4c0940785c164783265353dcfb8e4ff067100399c250ed38",
+    "source": "ThingEdges device service T-446 (locations, confirmed commands only, online, channel index), macOS arm64 (ThingEdges-Desktop, local branch steam/t-446-locations-and-kinds)",
+    "sourceCommit": "f84d704",
+    "filesSha256": "546d5193bd0462469e52e947d3a46cede3f95ddce0616d1e73a1efc09f1a9eb2",
     "profiles": {
       "test": {
-        "zipSha256": "f99eb04a7a51900f421585e7916e41e4c5500acff4e5afd09b4e66b0b2e891b3",
+        "zipSha256": "a97f2cacf17ac8d1bbab553909783e3bd91920c863b8193bcebc62180ecb920b",
         "pair": "test"
       },
       "release": {
-        "zipSha256": "d62769b13f21068b06d3b0848be9fd5730d86f990a7e11a82971f3756746bc7f",
+        "zipSha256": "0507206da3e592b9ab7ab552b97fad56064e4e1ffda06af29013d5139dbc8007",
         "pair": "release"
       }
     }
