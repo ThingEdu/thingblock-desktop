@@ -209,6 +209,33 @@ describe('an account with two locations', () => {
   });
 });
 
+describe('locations whose number of devices is not known', () => {
+  const unknown = [
+    { id: 'h-test', name: 'Test', deviceCount: null },
+    { id: 'h-tt1', name: 'Tt1', deviceCount: 0 },
+  ];
+  const list = () => ({ devices: [], location: 'Tt1', locationId: 'h-tt1', locations: unknown });
+
+  it('offers to look there without saying there are devices', async () => {
+    await show('h-tt1', list);
+    expect(await screen.findByRole('button', { name: 'Xem Test' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Chưa có thiết bị' })).toBeInTheDocument();
+    expect(screen.queryByText(/Test có/)).toBeNull();
+  });
+
+  it('lists the name without a number', async () => {
+    await show('h-tt1', list);
+    await userEvent.click(await place('Tt1'));
+    expect(screen.getByRole('menuitemradio', { name: 'Test' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitemradio', { name: /Tt1.*0 thiết bị/ })).toBeInTheDocument();
+  });
+
+  it('prefers a location known to have devices', async () => {
+    await show('h-tt1', () => ({ ...list(), locations: [...unknown, { id: 'h-b', name: 'B', deviceCount: 2 }] }));
+    expect(await screen.findByRole('button', { name: 'Chuyển sang B' })).toBeInTheDocument();
+  });
+});
+
 describe('a location that is not open', () => {
   it('is not "no devices": it says so and offers the locations', async () => {
     await show(null);

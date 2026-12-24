@@ -94,7 +94,10 @@ function LocationPicker({ places, onChoose }: { places: Places; onChoose: (to: L
   );
 }
 
-/** Nothing to show in this list: not opened, empty here but not elsewhere, or really empty. */
+/**
+ * Nothing to show in this list: not opened, empty here with devices (or an unknown number of them)
+ * elsewhere, or really empty.
+ */
 function NoDevices({
   places,
   onRetry,
@@ -104,7 +107,6 @@ function NoDevices({
   onRetry: () => void;
   onChoose: (to: LocationRow) => void;
 }) {
-  const count = (l: LocationRow) => l.deviceCount ?? 0;
   if (!places.location) {
     return (
       <div className="te-empty te-empty-warn">
@@ -117,17 +119,28 @@ function NoDevices({
       </div>
     );
   }
+  // The one with the most devices; failing that, one whose number the service does not know.
+  const count = (l: LocationRow) => l.deviceCount ?? 0;
   const other = places.locations
-    .filter((l) => l.id !== places.locationId && count(l) > 0)
+    .filter((l) => l.id !== places.locationId && l.deviceCount !== 0)
     .sort((a, b) => count(b) - count(a))[0];
   if (!other) return <EmptyState icon="devices" title={t('devices.empty.title')} hint={t('devices.empty.hint')} />;
+  const known = count(other) > 0;
+  const heading = known
+    ? t(count(other) === 1 ? 'devices.location.elsewhereOne' : 'devices.location.elsewhere', {
+        name: other.name,
+        n: count(other),
+      })
+    : t('devices.empty.title');
   return (
     <div className="te-empty">
       <span className="te-empty-icon">
         <Icon name="devices" size={30} />
       </span>
-      <h2>{t(count(other) === 1 ? 'devices.location.elsewhereOne' : 'devices.location.elsewhere', { name: other.name, n: count(other) })}</h2>
-      <Button onPress={() => onChoose(other)}>{t('devices.location.go', { name: other.name })}</Button>
+      <h2>{heading}</h2>
+      <Button onPress={() => onChoose(other)}>
+        {t(known ? 'devices.location.go' : 'devices.location.look', { name: other.name })}
+      </Button>
     </div>
   );
 }

@@ -16,6 +16,8 @@ yet). macOS arm64.
   changed; the programming window follows.
 - The home strip reads the devices again every 5 seconds, so it does not keep the empty count of the
   first seconds after a sign-in.
+- A location whose number of devices the service does not know is listed without one, and offered
+  as "Xem <name>".
 - A switch with several channels is a wider card with its channels two by two.
 - "No location could be opened" is no longer shown as "no devices", and an empty location points at
   one that has some.
