@@ -1,3 +1,4 @@
+import { act } from '@testing-library/react';
 import { vi } from 'vitest';
 
 type Handler = (args: Record<string, unknown>) => unknown;
@@ -34,7 +35,12 @@ export function reset() {
   listenMock.mockClear();
   handlers.set('identity_state', () => ({ state: 'guest', remembered: false }));
   handlers.set('editor_is_open', () => false);
+  // No programming window: nothing to close.
+  handlers.set('close_editor_for_sign_out', () => true);
   handlers.set('shell_capabilities', () => ({ devices: false, notebook: true, pair: 'test' }));
 }
 
 export const called = (cmd: string) => calls.filter((c) => c.cmd === cmd);
+
+/** Let the shell's first answers arrive: until then the screen does not know whether anyone is signed in. */
+export const shellAnswered = () => act(async () => {});

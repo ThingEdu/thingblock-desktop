@@ -2,18 +2,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import { useEffect, useState } from 'react';
 
 import { setLang, t, useLang } from '../i18n';
-import {
-  AccountColumn,
-  Avatar,
-  Dialog,
-  ListCard,
-  NavBar,
-  Profile,
-  Row,
-  ScreenBody,
-  SegmentedControl,
-  useEscape,
-} from '../ui';
+import { Avatar, ChipGroup, Dialog, Icon, IconBox, ScreenBody, SettingCard, useEscape } from '../ui';
 import { LANGUAGES } from '../languages';
 import { identity, type IdentityState } from './identity';
 
@@ -23,13 +12,13 @@ export function displayName(state: IdentityState): string {
 
 interface Props {
   state: IdentityState;
-  editorOpen: boolean;
+  /** Esc; the sidebar is the other way out. */
   onBack: () => void;
   onSignedOut: () => void;
 }
 
 /** Who is signed in, the language, the version, and the one place to sign out. */
-export function AccountScreen({ state, editorOpen, onBack, onSignedOut }: Props) {
+export function AccountScreen({ state, onBack, onSignedOut }: Props) {
   const lang = useLang();
   const [confirming, setConfirming] = useState(false);
   const [version, setVersion] = useState('');
@@ -48,7 +37,8 @@ export function AccountScreen({ state, editorOpen, onBack, onSignedOut }: Props)
   // keeps the person signed in.
   const signOut = async () => {
     try {
-      if (editorOpen && !(await identity.closeEditorForSignOut())) return;
+      // Always asked: the shell answers at once when there is no programming window.
+      if (!(await identity.closeEditorForSignOut())) return;
       await identity.logout();
       onSignedOut();
     } finally {
@@ -59,26 +49,26 @@ export function AccountScreen({ state, editorOpen, onBack, onSignedOut }: Props)
   const name = displayName(state);
   return (
     <>
-      <NavBar backLabel={t('common.back')} onBack={onBack} />
       <ScreenBody>
-        <AccountColumn>
-          <Profile avatar={<Avatar name={name} />} name={name} email={state.email ?? undefined} />
-          <ListCard>
-            <Row
-              title={t('account.language')}
-              trailing={
-                <SegmentedControl label={t('account.language')} options={LANGUAGES} value={lang} onChange={setLang} />
-              }
-            />
-            <Row title={t('account.version')} trailing={version} />
-          </ListCard>
-          <ListCard>
-            <Row title={t('account.logout')} onPress={() => setConfirming(true)} />
-          </ListCard>
+        <div className="te-account">
+          <h1>{t('account.label')}</h1>
+          <SettingCard lead={<Avatar name={name} />} title={name} detail={state.email ?? undefined} />
+          <SettingCard
+            lead={<IconBox icon="globe" tone="teal" />}
+            title={t('account.language')}
+            trailing={<ChipGroup label={t('account.language')} options={LANGUAGES} value={lang} onChange={setLang} />}
+          />
+          <SettingCard lead={<IconBox icon="info" />} title={t('account.version')} trailing={version} />
+          <SettingCard
+            lead={<IconBox icon="logout" tone="purple" />}
+            title={t('account.logout')}
+            trailing={<Icon name="arrow" size={18} />}
+            onPress={() => setConfirming(true)}
+          />
           {!state.remembered && state.state === 'signed_in' && (
             <p className="te-note te-note-center">{t('account.keychainDenied')}</p>
           )}
-        </AccountColumn>
+        </div>
       </ScreenBody>
       <Dialog
         open={confirming}

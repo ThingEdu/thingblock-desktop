@@ -1,21 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
 
 import { AccountScreen, displayName } from './account/AccountScreen';
 import { identity, onDevicesChanged, type NotebookResult } from './account/identity';
-import { SignInPanel, type CardView } from './account/SignInPanel';
+import type { CardView } from './account/SignInPanel';
 import { useEditorOpen, useIdentity } from './account/useIdentity';
-import { LOGIN_INPUT_ID } from './account/views';
 import { DevicesScreen } from './devices';
+import { GuestScreen } from './GuestScreen';
+import { HomeScreen } from './HomeScreen';
 import { onLanguageChosen, openEditor, setHomeLanguage } from './host';
 import { setLang, t, useLang } from './i18n';
-import { LANGUAGES } from './languages';
+import { PRODUCTS, type ProductId } from './products';
+import { RemoteScreen } from './remote';
 import { visibleTiles, type Capabilities } from './tiles';
-import { Avatar, HomeLayout, Menu, NetworkBanner, Tile, TopBar, useToast } from './ui';
+import { AccountCard, Brand, ClockBar, Frame, NavGroup, NavItem, NetworkBanner, Sidebar, useToast } from './ui';
 
-type Dest = 'notebook' | 'devices';
+type Screen = 'home' | 'devices' | 'remote' | 'account';
 
-/** What to tell the person after the Notebook tile was pressed. */
+/** What to tell the person after Thing Notebook was pressed. */
 function notebookNotice(result: NotebookResult): string | null {
   if (result.opened !== 'none') {
     const tail =
@@ -29,9 +30,9 @@ function notebookNotice(result: NotebookResult): string | null {
   return null;
 }
 
-/** Which tiles this build can show; the Devices one comes and goes with the device service. */
+/** What this build can show; the class devices come and go with the device service. */
 function useCapabilities(): Capabilities {
-  // Until the shell answers, only the tile that always works.
+  // Until the shell answers, only what is always there.
   const [caps, setCaps] = useState<Capabilities>({ devices: false, notebook: false });
   useEffect(() => {
     const load = () =>
@@ -75,17 +76,39 @@ export function App() {
   const editorOpen = useEditorOpen();
   const caps = useCapabilities();
   const { toast, showToast } = useToast();
-  const [screen, setScreen] = useState<'home' | 'devices' | 'account'>('home');
+  const [screen, setScreen] = useState<Screen>('home');
   const [card, setCard] = useState<CardView>({ name: 'login' });
-  // A tile pressed as a guest runs once, right after the sign-in.
-  const pending = useRef<Dest | null>(null);
   const openingNotebook = useRef(false);
+  // The session ran out with the programming window open: said again after the next sign-in, with
+  // the way back, until that window is closed.
+  const [leftOpen, setLeftOpen] = useState(false);
 
   const state = identityState.state;
+  // A kept session without a network is still a sign-in.
   const signedIn = state === 'signed_in' || state === 'offline';
   const offline = state === 'offline';
   const expired = state === 'expired';
   const tiles = visibleTiles(caps, identityState);
+
+  useEffect(() => {
+    if (!editorOpen) setLeftOpen(false);
+    else if (expired) setLeftOpen(true);
+  }, [editorOpen, expired]);
+
+  useEffect(() => {
+    if (state === 'signed_in') setCard({ name: 'login' });
+    else if (state !== 'offline') setScreen('home');
+    if (state === 'expired') setCard({ name: 'login' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state]);
+
+  const openThingBlock = async () => {
+    try {
+      await openEditor();
+    } catch {
+      showToast(t('home.editorFailed'));
+    }
+  };
 
   const runNotebook = async () => {
     if (openingNotebook.current) return;
@@ -101,127 +124,105 @@ export function App() {
     }
   };
 
-  useEffect(() => {
-    if (state === 'signed_in') {
-      setCard({ name: 'login' });
-      const dest = pending.current;
-      pending.current = null;
-      if (dest === 'notebook') void runNotebook();
-      else if (dest === 'devices' && identityState.kind !== 'student') setScreen('devices');
-    } else if (state !== 'offline') {
-      setScreen('home');
-    }
-    if (state === 'expired') {
-      setCard({ name: 'login' });
-      if (identityState.reason !== 'disabled') showToast(t('session.ended'));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state]);
-
-  const openThingBlock = async () => {
-    try {
-      await openEditor();
-    } catch {
-      showToast(t('home.editorFailed'));
-    }
+  const open = (id: ProductId) => {
+    if (id === 'thingblock') return openThingBlock();
+    if (id === 'notebook') return runNotebook();
+    setScreen('remote');
   };
 
-  const press = (dest: Dest) => {
-    if (!signedIn) {
-      pending.current = dest;
-      flushSync(() => setCard((view) => (view.name === 'login' ? view : { name: 'login' })));
-      document.getElementById(LOGIN_INPUT_ID)?.focus();
-    } else if (dest === 'devices') {
-      setScreen('devices');
-    } else {
-      void runNotebook();
-    }
-  };
-
-  const locked = signedIn ? undefined : t('home.tile.lock');
-  // The tiles under ThingBlock share a row; one alone takes all of it.
-  const alone = tiles.length === 2;
-
-  let body;
-  if (signedIn && screen === 'devices' && identityState.kind !== 'student') {
-    body = <DevicesScreen onBack={() => setScreen('home')} />;
-  } else if (signedIn && screen === 'account') {
-    body = (
-      <AccountScreen
-        state={identityState}
-        editorOpen={editorOpen}
-        onBack={() => setScreen('home')}
-        onSignedOut={() => {
-          pending.current = null;
-          setScreen('home');
-        }}
-      />
-    );
-  } else {
-    body = (
-      <>
-        <TopBar
-          center={offline ? <NetworkBanner>{t('home.offline')}</NetworkBanner> : undefined}
-          right={
-            signedIn ? (
-              <Avatar name={displayName(identityState)} label={t('account.label')} onPress={() => setScreen('account')} />
-            ) : (
-              <Menu
-                trigger={LANGUAGES.find((l) => l.value === lang)!.label}
-                options={LANGUAGES}
-                value={lang}
-                onSelect={setLang}
-              />
-            )
-          }
+  if (!signedIn) {
+    return (
+      <div className="te-root">
+        <GuestScreen
+          devices={caps.devices}
+          restoring={identityState.restoring === true && state === 'guest'}
+          card={card}
+          onCard={setCard}
+          expiredEmail={expired ? (identityState.email ?? '') : ''}
+          disabled={expired && identityState.reason === 'disabled'}
+          ended={expired}
+          editorOpen={editorOpen}
+          onBackToEditor={openThingBlock}
+          toast={showToast}
         />
-        <HomeLayout
-          signedIn={signedIn}
-          tiles={
-            <>
-              <Tile icon="blocks" name={t('home.tile.thingblock')} wide onPress={openThingBlock} />
-              {tiles.includes('devices') && (
-                <Tile
-                  icon="hub"
-                  name={t('home.tile.devices')}
-                  wide={alone}
-                  disabled={offline}
-                  lockedLabel={locked}
-                  onPress={() => press('devices')}
-                />
-              )}
-              {tiles.includes('notebook') && (
-                <Tile
-                  icon="book"
-                  name={t('home.tile.notebook')}
-                  external
-                  wide={alone}
-                  disabled={offline}
-                  lockedLabel={locked}
-                  onPress={() => press('notebook')}
-                />
-              )}
-            </>
-          }
-          aside={
-            signedIn ? undefined : (
-              <SignInPanel
-                view={card}
-                onView={setCard}
-                expiredEmail={expired ? (identityState.email ?? '') : ''}
-                disabled={expired && identityState.reason === 'disabled'}
-                toast={showToast}
-              />
-            )
-          }
-        />
-      </>
+        {toast}
+      </div>
     );
   }
 
+  const home = () => setScreen('home');
+  // A screen that is no longer offered (the service stopped, a student account) falls back home.
+  const shown: Screen = screen === 'devices' && !tiles.includes('devices') ? 'home' : screen;
+  let body;
+  if (shown === 'devices') {
+    body = <DevicesScreen onBack={home} />;
+  } else if (shown === 'remote') {
+    body = <RemoteScreen onBack={home} />;
+  } else if (shown === 'account') {
+    body = <AccountScreen state={identityState} onBack={home} onSignedOut={home} />;
+  } else {
+    body = (
+      <HomeScreen
+        tiles={tiles}
+        offline={offline}
+        onProduct={open}
+        onDevices={() => setScreen('devices')}
+        onBackToEditor={leftOpen && editorOpen ? openThingBlock : undefined}
+      />
+    );
+  }
+
+  const sidebar = (
+    <Sidebar>
+      <Brand sub="Desktop" />
+      <AccountCard
+        name={displayName(identityState)}
+        detail={t('login.account')}
+        label={t('account.label')}
+        onPress={() => setScreen('account')}
+      />
+      <NavGroup>
+        <NavItem icon="home" current={shown === 'home'} onPress={home}>
+          {t('nav.home')}
+        </NavItem>
+      </NavGroup>
+      <NavGroup title={t('products.title')}>
+        {PRODUCTS.filter((p) => tiles.includes(p.id)).map((p) => (
+          <NavItem
+            key={p.id}
+            icon={p.icon}
+            external={p.external}
+            current={shown === p.id}
+            disabled={p.id === 'notebook' && offline}
+            onPress={() => open(p.id)}
+          >
+            {t(p.name)}
+          </NavItem>
+        ))}
+      </NavGroup>
+      {tiles.includes('devices') && (
+        <NavGroup title={t('home.tile.devices')}>
+          <NavItem icon="devices" current={shown === 'devices'} disabled={offline} onPress={() => setScreen('devices')}>
+            {t('band.title')}
+          </NavItem>
+        </NavGroup>
+      )}
+    </Sidebar>
+  );
+
   return (
     <div className="te-root">
-      {body}
+      <Frame
+        sidebar={sidebar}
+        topbar={
+          <ClockBar
+            locale={lang === 'vi' ? 'vi-VN' : 'en-GB'}
+            right={offline ? <NetworkBanner>{t('home.offline')}</NetworkBanner> : undefined}
+          />
+        }
+      >
+        {body}
+      </Frame>
       {toast}
     </div>
   );

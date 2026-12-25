@@ -43,7 +43,7 @@ export function Row({ title, icon, subtitle, trailing, onPress }: RowProps) {
     <>
       {icon && (
         <span className="te-row-icon">
-          <Icon name={icon} size={26} stroke={1.6} />
+          <Icon name={icon} size={22} />
         </span>
       )}
       <span className="te-row-text">
@@ -59,5 +59,50 @@ export function Row({ title, icon, subtitle, trailing, onPress }: RowProps) {
     </button>
   ) : (
     <div className={className}>{inner}</div>
+  );
+}
+
+export type Tone = 'blue' | 'teal' | 'orange' | 'purple' | 'gray';
+
+/** The tinted square an icon sits in. */
+export function IconBox({ icon, tone = 'blue' }: { icon: IconName; tone?: Tone }) {
+  return (
+    <span className={`te-iconbox te-iconbox-${tone}`}>
+      <Icon name={icon} size={22} />
+    </span>
+  );
+}
+
+/** One card of the account screen; with `onPress` the whole card is a button. */
+export function SettingCard({
+  lead,
+  title,
+  detail,
+  trailing,
+  onPress,
+}: {
+  lead: ReactNode;
+  title: ReactNode;
+  detail?: ReactNode;
+  trailing?: ReactNode;
+  onPress?: Press;
+}) {
+  const { pending, press } = usePress(onPress);
+  const inner = (
+    <>
+      {lead}
+      <span className="te-setting-text">
+        <b>{title}</b>
+        {detail && <small>{detail}</small>}
+      </span>
+      {trailing && <span className="te-setting-trailing">{trailing}</span>}
+    </>
+  );
+  return onPress ? (
+    <button type="button" className="te-card te-setting" disabled={pending} onClick={press}>
+      {inner}
+    </button>
+  ) : (
+    <div className="te-card te-setting">{inner}</div>
   );
 }

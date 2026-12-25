@@ -3,32 +3,34 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  Brand,
+  DeviceBand,
   EmptyState,
   ICON_PATHS,
   Icon,
+  ProductCard,
   Row,
   SignInCard,
   SkeletonList,
   StatusDot,
-  Tile,
-  TopBar,
 } from './index';
 
-describe('home tile', () => {
-  it('shows a lock with its name instead of the arrow, and still presses', async () => {
-    const press = vi.fn();
-    render(<Tile icon="hub" name="Thiết bị" lockedLabel="Cần đăng nhập" onPress={press} />);
-    const tile = screen.getByRole('button', { name: /Thiết bị/ });
-    expect(screen.getByRole('img', { name: 'Cần đăng nhập' })).toBeInTheDocument();
-    expect(tile.querySelector('[data-icon="arrow"]')).toBeNull();
-    await userEvent.click(tile);
-    expect(press).toHaveBeenCalledTimes(1);
+describe('product card and devices strip', () => {
+  it('without onPress they only introduce', () => {
+    render(
+      <>
+        <ProductCard art="a.webp" tone="blue" name="ThingBlock" line="Kéo thả." />
+        <DeviceBand title="Thiết bị trong lớp" />
+      </>,
+    );
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(document.querySelector('[data-icon="arrow"]')).toBeNull();
   });
 
-  it('cannot be pressed when disabled', async () => {
+  it('cannot be pressed when disabled, and marks what opens in the browser', async () => {
     const press = vi.fn();
-    render(<Tile icon="book" name="Sổ tay" external disabled onPress={press} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Sổ tay' }));
+    render(<ProductCard art="a.webp" tone="orange" name="Thing Notebook" line="Sổ tay." external disabled onPress={press} />);
+    await userEvent.click(screen.getByRole('button', { name: /Thing Notebook/ }));
     expect(press).not.toHaveBeenCalled();
     expect(document.querySelector('[data-icon="ext"]')).not.toBeNull();
   });
@@ -60,21 +62,22 @@ describe('rows and states', () => {
     expect(document.querySelectorAll('.te-row')).toHaveLength(3);
   });
 
-  it('the logo is a file of the app, and the card has a back button only when asked', () => {
+  it('the mark is a file of the app, and the column has a back button only when asked', () => {
     render(
       <>
-        <TopBar />
+        <Brand />
         <SignInCard>x</SignInCard>
       </>,
     );
-    expect(screen.getByRole('img', { name: 'ThingEdu' }).getAttribute('src')).not.toMatch(/^(data|https?):/);
+    expect(document.querySelector('.te-mark img')!.getAttribute('src')).not.toMatch(/^(data|https?):/);
     expect(screen.queryByRole('button')).toBeNull();
   });
 
   it('every icon draws its path', () => {
     for (const name of Object.keys(ICON_PATHS) as (keyof typeof ICON_PATHS)[]) {
       const { container, unmount } = render(<Icon name={name} />);
-      expect(container.querySelector('path')?.getAttribute('d')).toBe(ICON_PATHS[name]);
+      const drawn = Array.from(container.querySelectorAll('path'), (p) => p.getAttribute('d'));
+      expect(drawn).toEqual([...ICON_PATHS[name]]);
       unmount();
     }
   });

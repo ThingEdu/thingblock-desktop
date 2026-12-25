@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { App } from '../App';
 import { setLang } from '../i18n';
-import { called, emit, handlers, listenMock } from '../test/tauriMock';
+import { called, emit, handlers, listenMock, shellAnswered } from '../test/tauriMock';
 
 // The language is module state: one test switches it.
 afterEach(() => setLang('vi'));
@@ -23,6 +23,7 @@ async function openAccount(extra: object = {}, editorOpen = false) {
   handlers.set('identity_state', () => signedIn(extra));
   handlers.set('editor_is_open', () => editorOpen);
   const view = render(<App />);
+  await shellAnswered();
   await userEvent.click(await screen.findByRole('button', { name: 'Tài khoản' }));
   await waitFor(() => expect(called('editor_is_open')).toHaveLength(1));
   return view;
@@ -36,11 +37,13 @@ const askSignOut = async () => {
 describe('account screen', () => {
   it('shows who, the email, the two languages, the real version and Đăng xuất', async () => {
     await openAccount();
-    expect(screen.getByRole('heading', { level: 1, name: 'Cô Lan' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Tài khoản' })).toBeInTheDocument();
+    expect(within(screen.getByRole('main')).getByText('Cô Lan')).toBeInTheDocument();
     expect(screen.getByText('co.lan@example.com')).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: 'Tiếng Việt' })).toBeChecked();
     expect(await screen.findByText('9.8.7')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Đăng xuất' })).toBeInTheDocument();
+    expect(document.querySelectorAll('.te-account > .te-setting')).toHaveLength(4);
     expect(screen.queryByText('Lần sau sẽ cần đăng nhập lại.')).toBeNull();
     await userEvent.click(screen.getByRole('radio', { name: 'English' }));
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
@@ -49,7 +52,7 @@ describe('account screen', () => {
 
   it('has no email line when there is none', async () => {
     await openAccount({ email: null });
-    expect(document.querySelector('.te-profile p')).toBeNull();
+    expect(document.querySelector('.te-setting-text small')).toBeNull();
   });
 
   it('says, quietly, that the sign-in is not kept when the Keychain refused', async () => {
@@ -57,16 +60,17 @@ describe('account screen', () => {
     expect(screen.getByText('Lần sau sẽ cần đăng nhập lại.')).toBeInTheDocument();
   });
 
-  it('`‹` and Esc go back home', async () => {
+  it('the sidebar and Esc both lead back home', async () => {
     await openAccount();
-    await userEvent.click(screen.getByRole('button', { name: 'Quay lại' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Trang chủ' }));
     await userEvent.click(screen.getByRole('button', { name: 'Tài khoản' }));
     await userEvent.keyboard('{Escape}');
-    expect(screen.getByRole('button', { name: 'ThingBlock' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Sản phẩm' })).toBeInTheDocument();
   });
 
   it('follows changes the shell reports', async () => {
     render(<App />);
+    await shellAnswered();
     await waitFor(() => expect(listenMock).toHaveBeenCalledWith('identity://changed', expect.any(Function)));
     await act(async () => emit('identity://changed', signedIn({ displayName: 'Em Bi', kind: 'student' })));
     expect(screen.getByRole('button', { name: 'Tài khoản' })).toHaveTextContent('E');
@@ -92,14 +96,15 @@ describe('B5 sign out', () => {
     await askSignOut();
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(screen.getByRole('heading', { level: 1, name: 'Cô Lan' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Tài khoản' })).toBeInTheDocument();
   });
 
   it('without a programming window: signs out, goes home, says nothing', async () => {
     await openAccount();
     await userEvent.click(within(await askSignOut()).getByRole('button', { name: 'Đăng xuất' }));
     await waitFor(() => expect(called('identity_logout')).toHaveLength(1));
-    expect(called('close_editor_for_sign_out')).toHaveLength(0);
+    // The shell is asked all the same: the screen's idea of the window may be behind (F50).
+    expect(called('close_editor_for_sign_out')).toHaveLength(1);
     await act(async () => emit('identity://changed', { state: 'guest', remembered: false }));
     expect(screen.queryByText('Cô Lan')).toBeNull();
     expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveValue('');
@@ -120,7 +125,7 @@ describe('B5 sign out', () => {
     await userEvent.click(within(await askSignOut()).getByRole('button', { name: 'Đăng xuất' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(called('identity_logout')).toHaveLength(0);
-    expect(screen.getByRole('heading', { level: 1, name: 'Cô Lan' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Tài khoản' })).toBeInTheDocument();
   });
 });
 
@@ -128,6 +133,7 @@ describe('vocabulary', () => {
   it('the sign-in steps never say "xác minh", "kích hoạt" or "đồng bộ", and "Rogo" only names the sender', async () => {
     handlers.set('identity_login', () => ({ next: 'need_code', email: 'co.lan@example.com' }));
     render(<App />);
+    await shellAnswered();
     const seen: string[] = [];
     const grab = () => seen.push(document.body.textContent ?? '');
     grab();

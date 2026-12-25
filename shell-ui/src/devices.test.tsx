@@ -10,33 +10,26 @@ const lamp = { id: 'l1', name: 'Đèn bàn', kind: 'light', room: 'Lab', power: 
 const ready = { state: 'ready', signedIn: true, thingeduState: 'active', profile: 'test' } as const;
 const adult = { state: 'signed_in', kind: 'adult', displayName: 'Cô Lan', remembered: true };
 
-describe('Devices tile', () => {
-  it('is not there while the device service is not up', async () => {
-    render(<App />);
-    await screen.findByRole('button', { name: /Sổ tay/ });
-    expect(screen.queryByText('Thiết bị')).toBeNull();
-  });
+/** The sidebar item; the home strip has the same name. */
+const sideItem = async () =>
+  within(await screen.findByRole('complementary')).findByRole('button', { name: 'Thiết bị trong lớp' });
+const openDevices = async () => userEvent.click(await sideItem());
+const atHome = () => screen.getByRole('heading', { name: 'Sản phẩm' });
 
-  it('appears when the service reports ready and goes when it stops', async () => {
+describe('class devices in the frame', () => {
+  it('appear when the service reports ready and go when it stops', async () => {
     let devices = false;
     handlers.set('shell_capabilities', () => ({ devices, notebook: true, pair: 'test' }));
+    handlers.set('identity_state', () => adult);
     render(<App />);
-    await screen.findByRole('button', { name: /Sổ tay/ });
-    expect(screen.queryByText('Thiết bị')).toBeNull();
+    await screen.findByRole('complementary');
+    expect(screen.queryByText('Thiết bị trong lớp')).toBeNull();
     devices = true;
     await act(async () => emit('devices://changed', ready));
-    expect(await screen.findByRole('button', { name: /Thiết bị/ })).toBeInTheDocument();
+    expect(await sideItem()).toBeInTheDocument();
     devices = false;
     await act(async () => emit('devices://changed', { ...ready, state: 'stopped' }));
-    expect(screen.queryByRole('button', { name: /Thiết bị/ })).toBeNull();
-  });
-
-  it('a student does not see it, even with the service up', async () => {
-    handlers.set('shell_capabilities', () => ({ devices: true, notebook: true, pair: 'test' }));
-    handlers.set('identity_state', () => ({ ...adult, kind: 'student' }));
-    render(<App />);
-    await screen.findByRole('button', { name: /Sổ tay/ });
-    expect(screen.queryByText('Thiết bị')).toBeNull();
+    expect(screen.queryByText('Thiết bị trong lớp')).toBeNull();
   });
 
   const listed = async (devices: unknown[] | (() => unknown)) => {
@@ -45,25 +38,9 @@ describe('Devices tile', () => {
     handlers.set('devices_state', () => ready);
     handlers.set('devices_list', typeof devices === 'function' ? devices : () => ({ devices }));
     const view = render(<App />);
-    await screen.findByRole('button', { name: 'Tài khoản' });
-    await userEvent.click(await screen.findByRole('button', { name: 'Thiết bị' }));
+    await openDevices();
     return view;
   };
-  const title = () => screen.getByRole('heading', { level: 1, name: 'Thiết bị' });
-
-  it('a guest pressing it is sent to the email box, then the screen opens once after sign-in', async () => {
-    handlers.set('shell_capabilities', () => ({ devices: true, notebook: true, pair: 'test' }));
-    handlers.set('devices_state', () => ready);
-    handlers.set('devices_list', () => ({ devices: [] }));
-    render(<App />);
-    await userEvent.click(await screen.findByRole('button', { name: /Thiết bị/ }));
-    expect(screen.getByLabelText('Email hoặc mã học sinh')).toHaveFocus();
-    await act(async () => emit('identity://changed', adult));
-    expect(title()).toBeInTheDocument();
-    await userEvent.keyboard('{Escape}');
-    expect(screen.queryByRole('heading', { name: 'Thiết bị' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'ThingBlock' })).toBeInTheDocument();
-  });
 
   it('lists by room, read-only: nothing on a row can be pressed, unknown says nothing', async () => {
     await listed([
@@ -72,14 +49,14 @@ describe('Devices tile', () => {
       { id: 'p3', name: 'Ổ cắm', kind: 'plug', room: 'Lab', power: 'off' },
     ]);
     expect(await screen.findByText('Đèn bàn')).toBeInTheDocument();
-    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Lab', 'Chưa xếp phòng']);
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Lab', 'Chưa xếp nhóm']);
     expect(screen.getByText('Bật')).toBeInTheDocument();
     expect(screen.getByText('Tắt')).toBeInTheDocument();
     for (const gone of ['Chưa rõ', 'Ngoại tuyến', 'Đã kết nối']) expect(screen.queryByText(gone)).toBeNull();
     expect(document.querySelectorAll('.te-dot')).toHaveLength(2);
     expect(document.querySelectorAll('input, [role="switch"], button.te-row')).toHaveLength(0);
     // Back and refresh are the only buttons.
-    expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Quay lại', 'Làm mới']);
+    expect(within(screen.getByRole('main')).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Quay lại', 'Làm mới']);
     expect(document.querySelector('[data-icon="bulb"]')).not.toBeNull();
     expect(document.querySelector('[data-icon="plug"]')).not.toBeNull();
   });
@@ -90,10 +67,11 @@ describe('Devices tile', () => {
     const reads = called('devices_state').length;
     await userEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
     expect(await screen.findByText('Đèn bàn')).toBeInTheDocument();
-    expect(called('devices_list')).toHaveLength(2);
+    // Once for the home strip, once for this screen, once for "Làm mới".
+    expect(called('devices_list')).toHaveLength(3);
     expect(called('devices_state').length).toBeGreaterThan(reads);
     await userEvent.click(screen.getByRole('button', { name: 'Quay lại' }));
-    expect(screen.getByRole('button', { name: 'ThingBlock' })).toBeInTheDocument();
+    expect(atHome()).toBeInTheDocument();
   });
 
   it('loading is a skeleton with no words; empty says where to add devices', async () => {
@@ -125,8 +103,7 @@ describe('Devices tile', () => {
     handlers.set('identity_state', () => adult);
     handlers.set('devices_state', () => ({ ...ready, state: service }));
     render(<App />);
-    await screen.findByRole('button', { name: 'Tài khoản' });
-    await userEvent.click(await screen.findByRole('button', { name: 'Thiết bị' }));
+    await openDevices();
     expect(await screen.findByText('Chưa kết nối được thiết bị')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Thử lại' })).toBeInTheDocument();
   });
@@ -153,8 +130,7 @@ describe('the password box on the Devices screen', () => {
 
   const press = async () => {
     render(<App />);
-    await screen.findByRole('button', { name: 'Tài khoản' });
-    await userEvent.click(await screen.findByRole('button', { name: 'Thiết bị' }));
+    await openDevices();
   };
   const open = async () => {
     await press();
@@ -212,7 +188,7 @@ describe('the password box on the Devices screen', () => {
     await userEvent.type(await within(dialog).findByLabelText('Mật khẩu'), 'x');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Huỷ' }));
     expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(screen.getByRole('button', { name: 'ThingBlock' })).toBeInTheDocument();
+    expect(atHome()).toBeInTheDocument();
     expect(called('devices_sign_in')).toHaveLength(0);
   });
 
@@ -223,7 +199,7 @@ describe('the password box on the Devices screen', () => {
     expect(called('devices_sign_in')).toHaveLength(1);
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(screen.getByRole('button', { name: 'ThingBlock' })).toBeInTheDocument();
+    expect(atHome()).toBeInTheDocument();
   });
 
   it('asks for the e-mail once when an older session does not have it', async () => {
@@ -288,12 +264,12 @@ describe('the password box on the Devices screen', () => {
     expect(within(dialog).queryByText('Chưa kết nối được dịch vụ')).toBeNull();
   });
 
-  it('a student has no Devices tile, so no box', async () => {
+  it('a student has no class devices, so no box', async () => {
     setup();
     handlers.set('identity_state', () => ({ ...adult, kind: 'student' }));
     render(<App />);
-    await screen.findByRole('button', { name: /Sổ tay/ });
-    expect(screen.queryByRole('button', { name: /Thiết bị/ })).toBeNull();
+    await screen.findByRole('complementary');
+    expect(screen.queryByText('Thiết bị trong lớp')).toBeNull();
   });
 
   it('an account with no location shows the empty state, not an error', async () => {

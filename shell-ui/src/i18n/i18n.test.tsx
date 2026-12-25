@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../App';
+import { shellAnswered } from '../test/tauriMock';
 import { EDITOR_LOCALE_KEY, TABLES, getLang, setLang, t } from './index';
 
 afterEach(() => {
@@ -10,7 +11,7 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-/** The guest's language menu, top right. */
+/** The signed-out language menu, top right. */
 async function choose(now: string, next: string) {
   await userEvent.click(screen.getByRole('button', { name: now }));
   await userEvent.click(screen.getByRole('menuitemradio', { name: next }));
@@ -38,14 +39,15 @@ describe('i18n', () => {
     expect(t('login.submit')).toBe('Đăng nhập');
   });
 
-  it('switches the home screen to English at once and back, and the programming tile keeps its name', async () => {
+  it('switches the front page to English at once and back, and the product keeps its name', async () => {
     render(<App />);
+    await shellAnswered();
     expect(screen.getByLabelText('Email hoặc mã học sinh')).toBeInTheDocument();
     await choose('Tiếng Việt', 'English');
     expect(screen.getByLabelText('Email or student ID')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'ThingBlock' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Notebook/ })).toBeInTheDocument();
+    expect(screen.getByText('ThingBlock')).toBeInTheDocument();
+    expect(screen.getByText('Thing Notebook')).toBeInTheDocument();
     expect(screen.queryByText('Mật khẩu')).toBeNull();
     await choose('English', 'Tiếng Việt');
     expect(screen.getByLabelText('Email hoặc mã học sinh')).toBeInTheDocument();
@@ -54,6 +56,7 @@ describe('i18n', () => {
   it('tells the shell the language so the window title follows', async () => {
     const { called } = await import('../test/tauriMock');
     render(<App />);
+    await shellAnswered();
     await choose('Tiếng Việt', 'English');
     const langs = called('home_language').map((c) => c.args.lang);
     expect(langs[0]).toBe('vi');
@@ -69,6 +72,7 @@ describe('i18n', () => {
   it('the English sign-in box has at most 22 visible words', async () => {
     setLang('en');
     render(<App />);
+    await shellAnswered();
     const box = document.querySelector('.te-signin') as HTMLElement;
     const words = (box.textContent ?? '').split(/\s+/).filter((w) => /\p{L}/u.test(w));
     expect(words.length).toBeLessThanOrEqual(22);
@@ -92,6 +96,7 @@ describe('i18n', () => {
 
   it('writes the editor language again when the language in use is chosen again', async () => {
     render(<App />);
+    await shellAnswered();
     window.localStorage.setItem(EDITOR_LOCALE_KEY, 'en');
     await choose('Tiếng Việt', 'Tiếng Việt');
     expect(getLang()).toBe('vi');

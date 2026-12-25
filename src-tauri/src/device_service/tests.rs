@@ -975,6 +975,7 @@ async fn the_next_person_never_sees_the_previous_persons_devices() {
         email: None,
         remembered: true,
         reason: None,
+        restoring: false,
     };
     // The Devices screen refuses A's request while the service holds B ...
     assert!(!commands::may_list(&a, marker.as_deref()));
@@ -1640,6 +1641,7 @@ fn adult(sub: &str) -> crate::identity::PublicState {
         email: None,
         remembered: true,
         reason: None,
+        restoring: false,
     }
 }
 

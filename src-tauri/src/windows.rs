@@ -14,6 +14,8 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindo
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::identity::commands::IdentityState;
+use crate::identity::Phase;
 use crate::language_menu;
 use crate::navigation::{self, Decision};
 
@@ -188,10 +190,22 @@ pub fn bring_forward(app: &AppHandle) {
     }
 }
 
-/// Open the editor window, or bring the existing one forward, and hide home.
+/// Using any product takes a sign-in; a kept session counts without a network. A window that is
+/// already open stays reachable after its session ran out, so the work in it can be saved.
+fn may_open_editor(phase: Phase, window_exists: bool) -> bool {
+    window_exists || matches!(phase, Phase::SignedIn | Phase::Offline)
+}
+
+/// Open the editor window, or bring the existing one forward, and hide home. A new window is
+/// refused without a session: this is the only place one is created.
 #[tauri::command]
 pub async fn open_editor(app: AppHandle) -> Result<(), String> {
-    if let Some(editor) = editor_window(&app) {
+    let phase = app.state::<IdentityState>().identity.state().await.state;
+    let existing = editor_window(&app);
+    if !may_open_editor(phase, existing.is_some()) {
+        return Err("sign_in_required".into());
+    }
+    if let Some(editor) = existing {
         editor.show().map_err(|e| e.to_string())?;
         editor.set_focus().map_err(|e| e.to_string())?;
     } else {
@@ -491,6 +505,30 @@ mod tests {
         assert!(is_quit_label("Quit"));
         assert!(!is_quit_label("Hide ThingBlock"));
         assert!(!is_quit_label("Close Window"));
+    }
+
+    #[test]
+    fn a_new_programming_window_needs_a_signed_in_or_offline_session() {
+        assert!(may_open_editor(Phase::SignedIn, false));
+        assert!(may_open_editor(Phase::Offline, false));
+        assert!(!may_open_editor(Phase::Guest, false));
+        assert!(!may_open_editor(Phase::Expired, false));
+    }
+
+    #[test]
+    fn a_window_already_open_can_still_be_reached_to_save_the_work() {
+        assert!(may_open_editor(Phase::Expired, true));
+        assert!(may_open_editor(Phase::Guest, true));
+    }
+
+    // No app exists in a unit test: this guards that the command asks before creating a window.
+    #[test]
+    fn open_editor_asks_the_session_before_it_creates_a_window() {
+        let source = include_str!("windows.rs");
+        let body = source.split("pub async fn open_editor").nth(1).unwrap();
+        let ask = body.find("may_open_editor(").expect("asks the session");
+        let create = body.find("create_editor(").unwrap();
+        assert!(ask < create);
     }
 
     #[test]

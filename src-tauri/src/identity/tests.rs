@@ -1069,6 +1069,135 @@ async fn start_up_without_network_shows_the_remembered_name_as_offline() {
     assert_eq!(state.display_name.as_deref(), Some("Cô Lan"));
 }
 
+/// Wi-Fi without a way to the server: the connection is never answered. Nothing was sent, so the
+/// kept session must stay (review T-434, F43).
+#[tokio::test]
+async fn a_server_that_never_answers_the_connection_is_offline_and_keeps_the_session() {
+    let f = fixture().await;
+    remembered_on_disk(&f).await;
+    let kept = refresh_of(&f.store, SUB);
+    // Not routed anywhere: the TCP handshake gets no reply.
+    let api = ApiClient::new(
+        "http://10.255.255.1:81".parse().unwrap(),
+        "9.9.9",
+        Duration::from_secs(3),
+    );
+    let restarted = Identity::new(
+        Some(api),
+        f.store.clone(),
+        f.dir.path(),
+        f.events.clone(),
+        timing(),
+    );
+
+    let started = std::time::Instant::now();
+    restarted.restore().await;
+
+    assert_eq!(restarted.state().await.state, Phase::Offline);
+    assert_eq!(refresh_of(&f.store, SUB), kept, "the session is kept");
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "one connection attempt, not the re-send schedule: {:?}",
+        started.elapsed()
+    );
+}
+
+/// The account server is down but its front door answers (Cloudflare 530): no refresh token may
+/// be shown to it, and the session is not lost (review T-434, F56).
+#[tokio::test]
+async fn an_error_page_in_front_of_the_service_is_offline_and_keeps_the_session() {
+    let f = fixture().await;
+    remembered_on_disk(&f).await;
+    let kept = f.store.get(SUB).unwrap();
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(530).set_body_string("<html>error code: 1033</html>"))
+        .mount(&f.server)
+        .await;
+    let restarted = new_identity(&f.server, &f.store, &f.events, &f.dir);
+
+    restarted.restore().await;
+
+    assert_eq!(restarted.state().await.state, Phase::Offline);
+    assert_eq!(f.store.get(SUB).unwrap(), kept, "no mark, same token");
+    let requests = f.server.received_requests().await.unwrap();
+    assert_eq!(
+        count(&requests, "/v1/auth/refresh"),
+        0,
+        "the token is not sent"
+    );
+    assert!(requests
+        .iter()
+        .all(|r| !r.headers.contains_key("authorization")));
+}
+
+/// The app is quit while it is still reaching the server: the next start keeps the session
+/// (review T-434, F57).
+#[tokio::test]
+async fn quitting_while_the_server_is_still_being_reached_keeps_the_session() {
+    let f = fixture().await;
+    remembered_on_disk(&f).await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_millis(1500)))
+        .mount(&f.server)
+        .await;
+    let first = new_identity(&f.server, &f.store, &f.events, &f.dir);
+    let running = tokio::spawn(async move { first.restore().await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    running.abort();
+    let _ = running.await;
+    assert_eq!(
+        StoredSession::from_blob(&f.store.get(SUB).unwrap()).first_send_ms,
+        None,
+        "nothing was sent yet, so there is no mark"
+    );
+
+    f.server.reset().await;
+    mock(
+        &f.server,
+        "POST",
+        "/v1/auth/refresh",
+        ok(pair("REFRESH-2", None)),
+    )
+    .await;
+    let second = new_identity(&f.server, &f.store, &f.events, &f.dir);
+    second.restore().await;
+    assert_eq!(second.state().await.state, Phase::SignedIn);
+}
+
+/// The screen must not offer to sign in while the kept session is still being looked for
+/// (review T-434, F44): every state says so, and one event follows however it ends.
+#[tokio::test]
+async fn until_the_kept_session_has_been_looked_for_the_state_says_restoring() {
+    for kept in ["a session", "nothing"] {
+        let f = fixture().await;
+        if kept == "a session" {
+            remembered_on_disk(&f).await;
+            mock(
+                &f.server,
+                "POST",
+                "/v1/auth/refresh",
+                refused(503, "UNAVAILABLE", json!({})),
+            )
+            .await;
+        }
+        let events = Arc::new(Recorder::default());
+        let restarted = new_identity(&f.server, &f.store, &events, &f.dir);
+        assert!(restarted.state().await.restoring, "{kept}");
+
+        restarted.restore_and_announce().await;
+
+        assert!(!restarted.state().await.restoring, "{kept}");
+        let last = events.states().pop().expect("an event however it ended");
+        assert_eq!(last["restoring"], false, "{kept}: {last}");
+        let expected = if kept == "a session" {
+            "offline"
+        } else {
+            "guest"
+        };
+        assert_eq!(last["state"], expected, "{kept}");
+    }
+}
+
 #[tokio::test]
 async fn start_up_when_the_secret_store_is_denied_is_a_plain_guest() {
     let f = fixture().await;

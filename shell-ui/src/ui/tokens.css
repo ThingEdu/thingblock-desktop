@@ -1,53 +1,91 @@
 /*
- * Direction A tokens (design system section 1; values as in the approved desktop mock-up).
- * The `--te-` prefix keeps them apart from the older variables in `../styles.css`.
+ * Light theme tokens of the desktop app (design note `thiet-ke-desktop-te.vi.md`, section "Token").
+ * Values only: no code, icons or images come from the app the look follows.
  */
 :root {
-  --te-bg: #f2f3f5;
+  --te-ink: #14213d;
+  --te-brand: #2563eb;
+  --te-hero: #14213d;
+  --te-canvas: #f5f7fb;
   --te-surface: #ffffff;
-  --te-ink: #10151f;
-  --te-ink-hover: #2a3242;
-  --te-sub: #525b6b;
-  --te-faint: #5f6878;
-  --te-pri: #1f5fd6;
-  --te-on-pri: #ffffff;
-  --te-pri-tint: #e8effc;
-  --te-sec: #e3e6ec;
-  --te-bad: #b3261e;
-  --te-bad-bg: #fbe9e7;
-  --te-ok: #12704f;
-  --te-ok-bg: #e2f3ec;
-  --te-off: #6b7385;
-  --te-sep: #e1e4ea;
-  --te-field-border: #768094;
-  --te-placeholder: #6b7484;
-  --te-toggle-off: #8a92a1;
-  --te-chevron: #7d8696;
-  --te-press: #eef0f4;
-  --te-scrim: rgba(16, 21, 31, 0.45);
-  --te-focus-ring: rgba(31, 95, 214, 0.55);
-  --te-field-glow: 0 0 0 3px rgba(31, 95, 214, 0.18);
+  --te-muted: #64748b;
+  --te-soft-blue: #e8f0ff;
+  --te-soft-teal: #e4f7f4;
+  --te-soft-orange: #fff1dd;
+  --te-soft-purple: #f1eaff;
+  --te-teal: #0f9b8e;
+  --te-amber: #f59e0b;
+  --te-violet: #8b5cf6;
+  --te-danger: #e85353;
+  --te-error: #d92d45;
+  --te-error-container: #fde8ea;
+  --te-on-error-container: #8a1c2b;
+  --te-surface-variant: #f0f3f8;
+  --te-outline: #c5cedb;
+  --te-outline-variant: #e3e8f0;
+  --te-dialog: #f7f9fc;
+  /* Behind the label that sits on a field's edge. */
+  --te-field-bg: #ffffff;
 
-  --te-font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
-    sans-serif;
-  --te-fs-display: 32px;
-  --te-fs-title: 26px;
-  --te-fs-headline: 19px;
-  --te-fs-body: 17px;
-  --te-fs-callout: 15.5px;
-  --te-fs-caption: 14px;
+  --te-on-brand: #ffffff;
+  --te-scrim: rgba(0, 0, 0, 0.32);
+  --te-focus-ring: rgba(37, 99, 235, 0.5);
 
-  --te-space-1: 4px;
-  --te-space-2: 8px;
-  --te-space-3: 12px;
-  --te-space-4: 16px;
-  --te-space-5: 20px;
-  --te-space-6: 24px;
-  --te-space-8: 32px;
+  --te-font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', Roboto, Arial, sans-serif;
+  --te-fs-hero: 29px;
+  --te-lh-hero: 35px;
+  --te-fs-hero-form: 28px;
+  --te-lh-hero-form: 34px;
+  --te-fs-screen: 23px;
+  --te-fs-block: 17px;
+  --te-fs-group: 15px;
+  --te-fs-body: 13px;
+  --te-fs-body-small: 12px;
+  --te-fs-caption: 11px;
+  --te-fs-micro: 10px;
+  --te-caps-tracking: 1.2px;
+  --te-fs-input: 14px;
+  --te-fs-clock: 22px;
 
-  --te-r-field: 12px;
-  --te-r-button: 14px;
-  --te-r-card: 18px;
+  --te-r-field: 14px;
+  --te-r-menu: 14px;
+  --te-r-card: 16px;
+  --te-r-choice: 18px;
+  --te-r-glass: 20px;
+  --te-r-glass-cell: 13px;
+  --te-r-iconbox: 13px;
+  --te-iconbox: 42px;
+  --te-r-pill: 999px;
+  --te-button-pad: 13px;
+  --te-r-dialog: 28px;
+  --te-dialog-pad: 24px;
 
-  --te-elevation: 0 0 0 1px rgba(16, 21, 31, 0.07), 0 1px 2px rgba(16, 21, 31, 0.05), 0 6px 16px rgba(16, 21, 31, 0.06);
+  --te-sidebar: 248px;
+  --te-sidebar-pad: 16px;
+  --te-topbar: 64px;
+  --te-content-x: 28px;
+  --te-content-y: 18px;
+  --te-gap: 14px;
+  --te-card-min: 225px;
+  --te-hero-pad: 34px;
+  --te-pane: 380px;
+}
+
+/* The smallest window (900 x 600). */
+@media (max-width: 1000px) {
+  :root {
+    --te-sidebar: 208px;
+    --te-topbar: 56px;
+    --te-content-x: 20px;
+    --te-content-y: 14px;
+    --te-card-min: 260px;
+    --te-hero-pad: 22px;
+    --te-pane: 332px;
+  }
+}
+
+@media (min-width: 1400px) {
+  :root {
+    --te-pane: 460px;
+  }
 }

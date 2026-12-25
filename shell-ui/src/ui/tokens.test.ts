@@ -4,39 +4,74 @@ import { describe, expect, it } from 'vitest';
 
 const read = (name: string) => readFileSync(resolve(__dirname, name), 'utf8');
 
-describe('direction A tokens', () => {
+describe('design tokens', () => {
   const tokens = read('tokens.css');
+  // The defaults only: the media queries below them narrow a few for the smallest window.
+  const base = tokens.slice(0, tokens.indexOf('@media'));
 
   it.each([
-    ['bg', '#f2f3f5'],
+    ['ink', '#14213d'],
+    ['brand', '#2563eb'],
+    ['hero', '#14213d'],
+    ['canvas', '#f5f7fb'],
     ['surface', '#ffffff'],
-    ['ink', '#10151f'],
-    ['sub', '#525b6b'],
-    ['faint', '#5f6878'],
-    ['pri', '#1f5fd6'],
-    ['on-pri', '#ffffff'],
-    ['pri-tint', '#e8effc'],
-    ['sec', '#e3e6ec'],
-    ['bad', '#b3261e'],
-    ['ok', '#12704f'],
-    ['ok-bg', '#e2f3ec'],
-    ['off', '#6b7385'],
-    ['sep', '#e1e4ea'],
-    ['field-border', '#768094'],
-    ['placeholder', '#6b7484'],
-    ['toggle-off', '#8a92a1'],
-    ['chevron', '#7d8696'],
-    ['fs-display', '32px'],
-    ['fs-title', '26px'],
-    ['fs-headline', '19px'],
-    ['fs-body', '17px'],
-    ['fs-callout', '15.5px'],
-    ['fs-caption', '14px'],
-    ['r-field', '12px'],
-    ['r-button', '14px'],
-    ['r-card', '18px'],
+    ['muted', '#64748b'],
+    ['soft-blue', '#e8f0ff'],
+    ['soft-teal', '#e4f7f4'],
+    ['soft-orange', '#fff1dd'],
+    ['soft-purple', '#f1eaff'],
+    ['teal', '#0f9b8e'],
+    ['amber', '#f59e0b'],
+    ['violet', '#8b5cf6'],
+    ['danger', '#e85353'],
+    ['error', '#d92d45'],
+    ['error-container', '#fde8ea'],
+    ['on-error-container', '#8a1c2b'],
+    ['surface-variant', '#f0f3f8'],
+    ['outline', '#c5cedb'],
+    ['outline-variant', '#e3e8f0'],
+    ['dialog', '#f7f9fc'],
+    ['fs-hero', '29px'],
+    ['lh-hero', '35px'],
+    ['fs-hero-form', '28px'],
+    ['lh-hero-form', '34px'],
+    ['fs-screen', '23px'],
+    ['fs-block', '17px'],
+    ['fs-group', '15px'],
+    ['fs-body', '13px'],
+    ['fs-body-small', '12px'],
+    ['fs-caption', '11px'],
+    ['fs-micro', '10px'],
+    ['fs-input', '14px'],
+    ['fs-clock', '22px'],
+    ['r-field', '14px'],
+    ['r-menu', '14px'],
+    ['r-card', '16px'],
+    ['r-choice', '18px'],
+    ['r-glass', '20px'],
+    ['r-glass-cell', '13px'],
+    ['r-iconbox', '13px'],
+    ['iconbox', '42px'],
+    ['r-dialog', '28px'],
+    ['dialog-pad', '24px'],
+    ['button-pad', '13px'],
+    ['sidebar', '248px'],
+    ['sidebar-pad', '16px'],
+    ['topbar', '64px'],
+    ['content-x', '28px'],
+    ['content-y', '18px'],
+    ['gap', '14px'],
+    ['card-min', '225px'],
+    ['hero-pad', '34px'],
   ])('--te-%s is %s', (name, value) => {
-    expect(tokens).toContain(`--te-${name}: ${value};`);
+    expect(base).toContain(`--te-${name}: ${value};`);
+  });
+
+  it('narrows the frame for the smallest window', () => {
+    const small = tokens.slice(tokens.indexOf('@media (max-width: 1000px)'));
+    for (const line of ['--te-sidebar: 208px;', '--te-topbar: 56px;', '--te-card-min: 260px;']) {
+      expect(small).toContain(line);
+    }
   });
 
   it('every variable used by the components exists', () => {

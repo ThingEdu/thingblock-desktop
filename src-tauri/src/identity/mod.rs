@@ -52,6 +52,8 @@ pub struct PublicState {
     pub remembered: bool,
     /// Why the session ended when it was not the person's doing: `disabled`.
     pub reason: Option<String>,
+    /// The kept session is still being looked for: `guest` does not mean signed out yet.
+    pub restoring: bool,
 }
 
 /// The e-mail is left out: it must not reach a log.
@@ -64,6 +66,7 @@ impl std::fmt::Debug for PublicState {
             .field("display_name", &self.display_name)
             .field("remembered", &self.remembered)
             .field("reason", &self.reason)
+            .field("restoring", &self.restoring)
             .finish_non_exhaustive()
     }
 }
@@ -305,6 +308,7 @@ impl Session {
             email: self.email(),
             remembered: self.remembered,
             reason: self.reason.map(str::to_string),
+            restoring: false,
         }
     }
 }
@@ -364,7 +368,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 }
 
 impl Identity {
-    /// `api` is `None` when the build has no account server address: the app then runs as a guest.
+    /// `api` is `None` when the build has no account server address: nobody can then sign in.
     pub fn new(
         api: Option<ApiClient>,
         store: Arc<dyn SecretStore>,
@@ -392,7 +396,9 @@ impl Identity {
     }
 
     pub async fn state(&self) -> PublicState {
-        self.shared.session.lock().await.public()
+        let mut state = self.shared.session.lock().await.public();
+        state.restoring = !self.is_restored();
+        state
     }
 
     pub fn client(&self) -> Option<&ApiClient> {
@@ -417,7 +423,9 @@ impl Identity {
     }
 
     fn emit(&self, state: &PublicState) {
-        self.shared.events.changed(state);
+        let mut state = state.clone();
+        state.restoring = !self.is_restored();
+        self.shared.events.changed(&state);
     }
 
     // ---- sign-in calls -------------------------------------------------------------------
@@ -825,29 +833,35 @@ impl Identity {
             let elapsed_ms = (now_ms() - first).max(0) as u64;
             unit.mul_f64(elapsed_ms as f64 / 1000.0)
         });
-        let mark = resume_first.unwrap_or_else(now_ms);
-        // The mark is written BEFORE the first request leaves, so a restart in the middle can
-        // tell whether a re-send is still allowed.
         let superseded = || self.shared.generation.load(Ordering::SeqCst) != generation;
-        if superseded() {
-            return;
-        }
-        if let (true, Some(sub), None) = (remembered, sub.as_ref(), resume_first) {
-            let marked = StoredSession {
-                refresh: token.expose().to_string(),
-                window_sec,
-                first_send_ms: Some(mark),
-            };
-            self.store_save(sub, &marked).await;
-            // Signed out between the check above and the write: take back what was just written.
-            if superseded() && self.shared.session.lock().await.profile.is_none() {
-                self.forget_stored().await;
+        // Before the token is marked as sent: is the service there at all? A front door answering
+        // for a service that is down, or a quit while still connecting, must not leave a mark that
+        // costs the session. A refresh already marked is a re-send and follows the schedule.
+        let outcome = if resume_first.is_none() && !api.reachable().await {
+            refresh::Outcome::NotRotated(ApiFailure::Network)
+        } else {
+            let mark = resume_first.unwrap_or_else(now_ms);
+            // The mark is written BEFORE the first request leaves, so a restart in the middle can
+            // tell whether a re-send is still allowed.
+            if superseded() {
                 return;
             }
-        }
-        let schedule = refresh::Schedule { unit, window_sec };
-        let outcome =
-            refresh::run(schedule, resume, superseded, || api.refresh(token.expose())).await;
+            if let (true, Some(sub), None) = (remembered, sub.as_ref(), resume_first) {
+                let marked = StoredSession {
+                    refresh: token.expose().to_string(),
+                    window_sec,
+                    first_send_ms: Some(mark),
+                };
+                self.store_save(sub, &marked).await;
+                // Signed out between the check above and the write: take back what was just written.
+                if superseded() && self.shared.session.lock().await.profile.is_none() {
+                    self.forget_stored().await;
+                    return;
+                }
+            }
+            let schedule = refresh::Schedule { unit, window_sec };
+            refresh::run(schedule, resume, superseded, || api.refresh(token.expose())).await
+        };
 
         let mut session = self.shared.session.lock().await;
         if session.generation != generation {
@@ -1035,11 +1049,19 @@ impl Identity {
         }
     }
 
-    /// Restore, then keep the session fresh for as long as the app runs.
-    pub async fn run(self) {
+    /// Look for the kept session and say that it was done, found or not: the screen waits for
+    /// this before it offers to sign in.
+    pub async fn restore_and_announce(&self) {
         self.restore().await;
         self.shared.restored.store(true, Ordering::SeqCst);
         self.shared.events.restored();
+        let state = self.state().await;
+        self.emit(&state);
+    }
+
+    /// Restore, then keep the session fresh for as long as the app runs.
+    pub async fn run(self) {
+        self.restore_and_announce().await;
         loop {
             tokio::time::sleep(self.shared.timing.tick).await;
             self.tick().await;

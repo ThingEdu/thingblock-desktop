@@ -252,7 +252,8 @@ impl ApiClient {
             // A redirect would send the body again (a password, a refresh token) to wherever the
             // answer points, and for a refresh token that is a send outside the schedule.
             .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(timeout.min(Duration::from_secs(10)))
+            // Shorter than the whole call, so "could not connect" is told apart from "no answer".
+            .connect_timeout((timeout * 2 / 3).min(Duration::from_secs(10)))
             .user_agent(format!("thingblock-desktop/{version}"))
             .build()
             .expect("a client with a timeout and a user agent always builds");
@@ -270,10 +271,24 @@ impl ApiClient {
         url
     }
 
+    /// Is the service itself answering? Asked with no token at all, before a refresh token is
+    /// put on the wire. `GET /v1/me` is a public route: without a token the service refuses it.
+    /// A refusal (4xx) means the request gets through; no answer, a 5xx (the edge in front of a
+    /// service that is down answers 530) or a page that is not the service's (a captive portal)
+    /// means it does not.
+    pub async fn reachable(&self) -> bool {
+        match self.send(self.http.get(self.url("/v1/me"))).await {
+            Ok(body) => body.get("ok").and_then(Value::as_bool).is_some(),
+            Err(ApiFailure::Refused(e)) => e.status < 500,
+            Err(ApiFailure::Server { status }) => (400..500).contains(&status),
+            Err(ApiFailure::Network | ApiFailure::Timeout | ApiFailure::Lost) => false,
+        }
+    }
+
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<Value, ApiFailure> {
         let response = request.send().await.map_err(|e| {
-            if e.is_connect() && !e.is_timeout() {
-                // Never got a connection: nothing was sent.
+            if e.is_connect() {
+                // Never got a connection (refused, no route, or no answer in time): nothing was sent.
                 ApiFailure::Network
             } else if e.is_timeout() {
                 ApiFailure::Timeout

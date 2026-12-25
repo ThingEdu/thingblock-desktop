@@ -13,6 +13,8 @@ export interface IdentityState {
   remembered: boolean;
   /** `disabled` when the account was switched off while signed in. */
   reason?: string | null;
+  /** The kept session is still being looked for: `guest` does not mean signed out yet. */
+  restoring?: boolean;
 }
 
 export const GUEST: IdentityState = { state: 'guest', remembered: false };

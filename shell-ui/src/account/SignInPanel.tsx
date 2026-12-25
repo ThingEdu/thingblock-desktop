@@ -18,11 +18,13 @@ interface Props {
   expiredEmail?: string;
   /** The account was switched off while signed in. */
   disabled?: boolean;
+  /** No network, so a first sign-in cannot work. */
+  offline?: boolean;
   toast: (text: string) => void;
 }
 
-/** The card right of the tiles: sign in, and the steps around it, in place (no boxes on top). */
-export function SignInPanel({ view, onView, expiredEmail = '', disabled, toast }: Props) {
+/** The white half: sign in, and the steps around it, in place (no boxes on top). */
+export function SignInPanel({ view, onView, expiredEmail = '', disabled, offline, toast }: Props) {
   useLang();
   const toLogin = (login: string, notice?: Key) => onView({ name: 'login', login, notice });
   const back =
@@ -42,7 +44,7 @@ export function SignInPanel({ view, onView, expiredEmail = '', disabled, toast }
           ? t('code.title')
           : view.name === 'change'
             ? t('change.title')
-            : undefined;
+            : t('login.submit');
 
   let body;
   switch (view.name) {
@@ -55,6 +57,7 @@ export function SignInPanel({ view, onView, expiredEmail = '', disabled, toast }
             // A new email to start from (the session ran out) means a fresh form.
             key={initial === expiredEmail ? `expired:${expiredEmail}` : 'login'}
             initialLogin={initial}
+            offline={offline}
             notice={view.notice ? t(view.notice) : undefined}
             onSignedIn={() => undefined}
             onNeedCode={(email) => onView({ name: 'code', email, initialWait: 0 })}
@@ -111,7 +114,7 @@ export function SignInPanel({ view, onView, expiredEmail = '', disabled, toast }
       title={title}
       backLabel={t('common.back')}
       onBack={back ?? undefined}
-      email={view.name === 'reset' ? view.email : undefined}
+      sub={view.name === 'reset' ? view.email : view.name === 'login' ? t('login.account') : undefined}
     >
       {body}
     </SignInCard>

@@ -8,7 +8,7 @@ import {
 } from 'react';
 
 import { FormPending } from './button';
-import { Icon } from './icons';
+import { Icon, type IconName } from './icons';
 import { usePress, type Press } from './usePress';
 
 /**
@@ -39,7 +39,7 @@ export function FieldError({ id, children }: { id?: string; children?: ReactNode
   if (!children) return null;
   return (
     <p id={id} className="te-field-error" role="alert">
-      <Icon name="alert" size={18} stroke={2} />
+      <Icon name="alert" size={16} />
       <span>{children}</span>
     </p>
   );
@@ -50,13 +50,15 @@ export interface TextFieldProps extends Omit<InputHTMLAttributes<HTMLInputElemen
   value: string;
   onChange: (value: string) => void;
   error?: ReactNode;
+  /** Inside the box, before the input. */
+  icon?: IconName;
   /** Inside the box, after the input. */
   trailing?: ReactNode;
 }
 
-/** A 54 high box with its label above. */
+/** A 52 high box; its label sits on the top edge. */
 export const TextField = forwardRef<HTMLInputElement, TextFieldProps>(function TextField(
-  { label, value, onChange, error, trailing, id, ...rest },
+  { label, value, onChange, error, icon, trailing, id, ...rest },
   ref,
 ) {
   const own = useId();
@@ -68,6 +70,7 @@ export const TextField = forwardRef<HTMLInputElement, TextFieldProps>(function T
         {label}
       </label>
       <div className="te-field-box">
+        {icon && <Icon name={icon} size={18} />}
         <input
           autoCapitalize="none"
           autoCorrect="off"
@@ -134,11 +137,13 @@ export interface CodeFieldProps {
   error?: ReactNode;
   autoFocus?: boolean;
   disabled?: boolean;
+  /** The boxes speak for themselves: the label is for screen readers only. */
+  labelHidden?: boolean;
 }
 
 /** Six boxes drawn over one real input, so typing, pasting and one-time-code fill just work. */
 export const CodeField = forwardRef<HTMLInputElement, CodeFieldProps>(function CodeField(
-  { label, value, onChange, error, autoFocus, disabled },
+  { label, value, onChange, error, autoFocus, disabled, labelHidden },
   ref,
 ) {
   const id = useId();
@@ -148,8 +153,8 @@ export const CodeField = forwardRef<HTMLInputElement, CodeFieldProps>(function C
   const shown = cleanCode(composing ?? value);
   const current = Math.min(shown.length, CODE_LENGTH - 1);
   return (
-    <div className={`te-field${error ? ' te-field-invalid' : ''}`}>
-      <label className="te-label" htmlFor={id}>
+    <div className={`te-field te-code-field${error ? ' te-field-invalid' : ''}`}>
+      <label className={labelHidden ? 'te-label te-visually-hidden' : 'te-label'} htmlFor={id}>
         {label}
       </label>
       <div className="te-code">
