@@ -59,14 +59,16 @@ if mode in ("qa_account", "restored", "slow_info"):
 # Two locations: "Test" (a controller, a light, a four-button switch) and "Tt1" (nothing).
 PLACES = [{"id": "h-test", "name": "Test", "deviceCount": 3}, {"id": "h-tt1", "name": "Tt1", "deviceCount": 0}]
 # `places`: the service opened one. `places_closed`: it opened none. `no_location`: it gives no token
-# either. `old_closed`: the pinned service, which opens nothing and cannot say what there is.
-NEW = mode in ("places", "places_closed", "no_location")
+# either. `zero_places`: an account that has no location at all. `old_closed`: the pinned service, which opens nothing and cannot say what there is.
+NEW = mode in ("places", "places_closed", "no_location", "zero_places")
 CHANNELS = [{"element": e, "label": "Nut %d" % e} for e in (1, 2, 3, 4)]
 HOME = {"h-test": [
     {"id": "gw", "name": "Neo One-2", "kind": "gateway", "room": None, "channels": [], "capabilities": []},
     {"id": "at20", "name": "Den am tran AT20", "kind": "light", "room": None, "channels": [{"element": 1}], "capabilities": ["power"]},
     {"id": "athena", "name": "Cong tac Athena", "kind": "switch", "room": None, "channels": CHANNELS, "capabilities": ["power"]}],
     "h-tt1": []}
+if mode == "zero_places":
+    PLACES, HOME = [], {}
 def place():
     return rd("place", "h-test" if mode == "places" else "") or None
 def named(i):
@@ -183,7 +185,7 @@ for line in sys.stdin:
             out({"event": "reply", "cmd": cmd, "ok": False, "error": "needs req"})
         elif not state["signed"]:
             out({"event": "reply", "cmd": cmd, "req": req, "ok": False, "error": "not_signed_in"})
-        elif mode == "no_location":
+        elif mode in ("no_location", "zero_places"):
             out({"event": "reply", "cmd": cmd, "req": req, "ok": False, "error": "no_location"})
         elif c.get("app") != "ThingEdu Desktop" or c.get("replace") is not True:
             out({"event": "reply", "cmd": cmd, "req": req, "ok": False, "error": "already_paired"})
@@ -1992,6 +1994,24 @@ async fn a_location_that_is_not_open_is_listed_as_none_with_the_others_to_choose
     assert!(list.devices.is_empty() && list.locations.is_empty());
     assert_eq!(list.location, None);
     old.service.stop().await;
+}
+
+#[tokio::test]
+async fn an_account_without_any_location_is_told_apart_from_one_that_is_not_open() {
+    for (mode, none) in [
+        ("zero_places", true),
+        ("places_closed", false),
+        ("no_location", false),
+        // A service that cannot say what there is has not said there is nothing.
+        ("old_closed", false),
+    ] {
+        let f = signed_in_fixture(mode, fast()).await;
+        let list = commands::list_for_shell(&f.service, &adult("tu_a"))
+            .await
+            .unwrap();
+        assert_eq!(list.no_locations, none, "{mode}");
+        f.service.stop().await;
+    }
 }
 
 #[tokio::test]

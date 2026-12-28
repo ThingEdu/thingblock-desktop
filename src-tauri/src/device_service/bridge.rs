@@ -67,6 +67,8 @@ pub struct DeviceList {
     pub location_id: Option<String>,
     /// Every location of the account; empty from a service that cannot say.
     pub locations: Vec<Location>,
+    /// The service said the account has no location at all: `locations` being empty is not enough.
+    pub no_locations: bool,
 }
 
 /// One location (home) of the account.
@@ -84,6 +86,8 @@ pub struct Place {
     pub name: Option<String>,
     pub id: Option<String>,
     pub locations: Vec<Location>,
+    /// `locations` answered with an empty list.
+    pub none: bool,
 }
 
 /// The one place that knows the service's words for locations: `GET /v1/info`
@@ -126,10 +130,15 @@ pub fn place_of(body: &Value) -> Place {
             let open = locations.iter().find(|l| Some(&l.id) == id.as_ref())?;
             Some(open.name.clone())
         });
+    let none = body
+        .get("locations")
+        .and_then(Value::as_array)
+        .is_some_and(Vec::is_empty);
     Place {
         name,
         id,
         locations,
+        none,
     }
 }
 

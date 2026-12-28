@@ -333,11 +333,13 @@ pub async fn list_for_shell(
     shell: &crate::identity::PublicState,
 ) -> Result<DeviceList, &'static str> {
     allowed(service, shell)?;
+    let mut no_locations = false;
     let reading = match service.read().await {
         Ok(reading) => reading,
         // No location is open, so there is no token: the list of them is asked over stdio.
         Err(BridgeError::NoLocation) => {
             let place = service.locations().await;
+            no_locations = place.none;
             Reading {
                 devices: Vec::new(),
                 location: None,
@@ -353,6 +355,7 @@ pub async fn list_for_shell(
         location: reading.location,
         location_id: reading.location_id,
         locations: reading.locations,
+        no_locations,
     })
 }
 

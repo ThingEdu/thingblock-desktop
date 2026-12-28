@@ -168,6 +168,8 @@ impl IdentityError {
                     "WEAK_PASSWORD" => "weak_password",
                     "VALIDATION_FAILED" | "BAD_REQUEST" => "validation",
                     "PASSWORD_CHANGE_REQUIRED" => "change_expired",
+                    "EMAIL_ALREADY_REGISTERED" => "email_registered",
+                    "EMAIL_NOT_VERIFIED" => "email_not_verified",
                     "PROVIDER_UNAVAILABLE"
                     | "PROVIDER_ERROR"
                     | "UNAVAILABLE"

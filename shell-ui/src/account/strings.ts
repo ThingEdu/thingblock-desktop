@@ -13,6 +13,10 @@ function common(e: IdentityError): string | null {
     busy: 'login.err.busy',
     account_disabled: 'login.err.disabled',
     account_support: 'login.err.support',
+    email_registered: 'login.err.emailRegistered',
+    email_not_verified: 'login.err.emailNotVerified',
+    // A refusal this build does not know: not the server being busy.
+    unknown: 'login.err.other',
   };
   const key = keys[e.code];
   return key ? t(key) : null;

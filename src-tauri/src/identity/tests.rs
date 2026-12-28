@@ -607,6 +607,11 @@ fn service_refusals_map_to_stable_codes() {
     assert_eq!(code(400, "CODE_INVALID_OR_EXPIRED").code, "code_invalid");
     assert_eq!(code(403, "PASSWORD_CHANGE_REQUIRED").code, "change_expired");
     assert_eq!(code(503, "PROVIDER_UNAVAILABLE").code, "busy");
+    assert_eq!(
+        code(409, "EMAIL_ALREADY_REGISTERED").code,
+        "email_registered"
+    );
+    assert_eq!(code(403, "EMAIL_NOT_VERIFIED").code, "email_not_verified");
     assert_eq!(IdentityError::from_api(ApiFailure::Network).code, "offline");
     assert_eq!(IdentityError::from_api(ApiFailure::Timeout).code, "timeout");
     assert_eq!(

@@ -120,6 +120,18 @@ function NoDevices({
   onRetry: () => void;
   onChoose: (to: LocationRow) => void;
 }) {
+  if (places.none) {
+    return (
+      <div className="te-empty">
+        <span className="te-empty-icon">
+          <Icon name="home" size={30} />
+        </span>
+        <h2>{t('devices.location.none')}</h2>
+        <p className="te-note">{t('devices.location.none.hint')}</p>
+        <Button onPress={onRetry}>{t('devices.retry')}</Button>
+      </div>
+    );
+  }
   if (!places.location) {
     return (
       <div className="te-empty te-empty-warn">
