@@ -27,7 +27,8 @@ export function AccountScreen({ state, onBack, onSignedOut }: Props) {
   useEffect(() => {
     let alive = true;
     getVersion()
-      .then((v) => alive && setVersion(v))
+      // People read the release number; the full preview string stays in the bundle's Info.plist.
+      .then((v) => alive && setVersion(v.split('-')[0]))
       .catch(() => undefined);
     return () => {
       alive = false;
