@@ -279,3 +279,26 @@ describe('a location that is not open', () => {
     expect(screen.queryByText('Chưa mở được địa điểm')).toBeNull();
   });
 });
+
+describe('an account with no location at all (T-458)', () => {
+  const nothing = () => ({ devices: [], location: null, locationId: null, locations: [], noLocations: true });
+  const line = 'Tạo một địa điểm (ví dụ: Lớp học, Nhà) trong app ThingEdu trên điện thoại để thêm thiết bị thông minh.';
+
+  it('says so, says where to create one, and can look again', async () => {
+    await show(null, nothing);
+    expect(await screen.findByRole('heading', { name: 'Chưa có địa điểm' })).toBeInTheDocument();
+    expect(main().getByText(line)).toBeInTheDocument();
+    expect(main().getByRole('button', { name: 'Thử lại' })).toBeInTheDocument();
+    expect(screen.queryByText('Chưa mở được địa điểm')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Thêm thiết bị' })).toBeNull();
+  });
+
+  it('home is reached, with the three products, and its strip says so', async () => {
+    shell(null, nothing);
+    render(<App />);
+    expect(await screen.findByText('Chưa có địa điểm')).toBeInTheDocument();
+    for (const name of [/ThingBlock/, /Thing Notebook/, /Thing Remote/]) {
+      expect(main().getByRole('button', { name })).toBeEnabled();
+    }
+  });
+});

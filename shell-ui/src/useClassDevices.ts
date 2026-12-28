@@ -33,6 +33,8 @@ export interface Places {
   locations: LocationRow[];
   /** Another location was chosen and the service has not answered yet. */
   switching: boolean;
+  /** The account has no location at all, as opposed to none being open. */
+  none?: boolean;
 }
 
 export const NOWHERE: Places = { location: null, locationId: null, locations: [], switching: false };
@@ -42,6 +44,7 @@ const placesOf = (list: DevicesList): Places => ({
   locationId: list.locationId ?? null,
   locations: list.locations ?? [],
   switching: false,
+  none: list.noLocations === true,
 });
 
 /** How long a press shows as on its way; after that it is "not confirmed" and nothing else changes. */

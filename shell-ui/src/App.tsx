@@ -312,6 +312,7 @@ export function App() {
         count={count}
         location={known ? devices.places.location : null}
         notOpen={closed}
+        noLocations={devices.places.none}
         onProduct={open}
         onDevices={() => setScreen('devices')}
         onBackToEditor={leftOpen && editorOpen ? openThingBlock : undefined}

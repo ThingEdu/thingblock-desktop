@@ -79,6 +79,8 @@ export interface DevicesList {
   locationId?: string | null;
   /** Every location of the account; absent or empty from a service that cannot say. */
   locations?: LocationRow[];
+  /** The account has no location at all. */
+  noLocations?: boolean;
 }
 
 export interface LocationRow {
