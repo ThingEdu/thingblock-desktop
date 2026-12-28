@@ -8,7 +8,7 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: (cmd: string, args?: Record<string, unknown>) => invokeMock(cmd, args),
 }));
 vi.mock('@tauri-apps/api/app', () => ({
-  getVersion: async () => '9.8.7',
+  getVersion: async () => '9.8.7-preview-20260101.3',
 }));
 vi.mock('@tauri-apps/api/event', () => ({
   listen: (name: string, callback: (event: { payload: unknown }) => void) => listenMock(name, callback),

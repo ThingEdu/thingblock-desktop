@@ -35,7 +35,7 @@ const askSignOut = async () => {
 };
 
 describe('account screen', () => {
-  it('shows who, the email, the two languages, the real version and Đăng xuất', async () => {
+  it('shows who, the email, the two languages, the short version number and Đăng xuất', async () => {
     await openAccount();
     expect(screen.getByRole('heading', { level: 1, name: 'Tài khoản' })).toBeInTheDocument();
     expect(within(screen.getByRole('main')).getByText('Cô Lan')).toBeInTheDocument();

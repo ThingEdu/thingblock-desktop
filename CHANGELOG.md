@@ -9,6 +9,13 @@ preview installer can contain work that no `main`/`master` has yet.
 
 ## Unreleased
 
+Preview 20261228.10 (draft PRs, not merged). macOS arm64.
+
+- New robot art (T-455); "Chưa có địa điểm" for an account with no location and honest sign-in
+  errors (T-458).
+- The Account screen shows the short version number; ThingBot no longer has a "Tìm hiểu thêm" link
+  (editor, T-460).
+
 Full device management on the computer (T-448, draft PR on top of T-447, not merged, no bundle built
 yet). macOS arm64.
 

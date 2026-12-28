@@ -1,9 +1,9 @@
 {
   "comment": "Pinned components that are not built from this repo. Scripts refuse anything that does not match; never 'latest'.",
   "editor": {
-    "source": "https://github.com/ThingEdu/thingblock-editor, branch fix/f109-upload-stale-code (draft PR 81: one commit on the trial branch integration/thingedu-desktop-trial-2; none merged yet)",
+    "source": "https://github.com/ThingEdu/thingblock-editor, branch fix/t-460-thingbot-help-link (draft PR 82, on draft PR 81, on the trial branch integration/thingedu-desktop-trial-2; none merged yet)",
     "sibling": "thingblock-editor",
-    "commit": "2ed702acd747a903a36d0cd601486522c0e57b74"
+    "commit": "41975dedeac332f692f47c452d5063c0ce66f17f"
   },
   "link": {
     "source": "https://github.com/ThingEdu/thingblock-link, branch feat/t-325c-quit-clean (Bluetooth/macOS fixes not yet on develop)",
