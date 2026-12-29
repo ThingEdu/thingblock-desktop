@@ -56,12 +56,22 @@ cp -R "$EDITOR_DIR/packages/thingblock-resource/dist/thingblock-resource" "$RES_
 # is staged here; cross-platform packaging is a CI concern.
 echo "Staging host arduino-cli..."
 case "$TARGET_TRIPLE" in
+    x86_64-apple-darwin) CLI_SRC="" ;;
     *apple-darwin*)  CLI_SRC="arduino-cli_mac_arm64/arduino-cli" ;;
     aarch64-*linux*) CLI_SRC="arduino-cli_linux_arm64/arduino-cli" ;;
     *)               CLI_SRC="arduino-cli_linux_64bit/arduino-cli" ;;
 esac
 mkdir -p "$RES_DIR/bin"
-cp -p "$LINK_DIR/arduino-cli-binaries/$CLI_SRC" "$RES_DIR/bin/arduino-cli"
+if [ -n "$CLI_SRC" ]; then
+    cp -p "$LINK_DIR/arduino-cli-binaries/$CLI_SRC" "$RES_DIR/bin/arduino-cli"
+else
+    # The link repo has no Intel Mac binary: take the official release of the version it ships.
+    CLI_TAR="$(mktemp)"
+    curl -sSfL -o "$CLI_TAR" https://github.com/arduino/arduino-cli/releases/download/v1.5.1/arduino-cli_1.5.1_macOS_64bit.tar.gz
+    echo "c982e940027996bea9901050e95fae99c59c1dcfee54beedecaf28141e7bf2e7  $CLI_TAR" | shasum -a 256 -c -
+    tar -xzf "$CLI_TAR" -C "$RES_DIR/bin" arduino-cli
+    rm -f "$CLI_TAR"
+fi
 
 # The daemon needs arduino-cli.yaml and a data/ bundle (--config-dir contract in
 # the link's daemon.rs). Stage the yaml plus a seed with the arduino:avr core

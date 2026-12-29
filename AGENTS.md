@@ -387,7 +387,9 @@ base `tauri.conf.json` is Linux (`deb`/`rpm`), `tauri.macos.conf.json` is `dmg`,
 `stage-sidecar.ps1` (the sidecar binary and `arduino-cli` carry `.exe`; `lib.rs` resolves the
 `.exe` name under `cfg!(windows)`), so no Git Bash is required on Windows.
 
-CI: `.github/workflows/release.yml` builds macOS (`aarch64-apple-darwin`), Windows
+CI: `.github/workflows/release.yml` builds macOS (`aarch64-apple-darwin` and
+`x86_64-apple-darwin`; neither embeds Rogo keys, and only a `scripts/build-macos.sh` build has the
+device service), Windows
 (`x86_64-pc-windows-msvc`), and Linux (`x86_64-unknown-linux-gnu` → deb, rpm) on a version
 tag (`v*`) and drafts a GitHub Release with the installers (`workflow_dispatch` builds without
 releasing and uploads them as artifacts). The Linux job apt-installs webkit2gtk/GTK.

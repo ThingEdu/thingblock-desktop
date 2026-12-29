@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md"
+    }
+  }
+}
